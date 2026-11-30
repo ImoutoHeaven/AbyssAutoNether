@@ -76,7 +76,7 @@ reject_product_literal 'KeyCode.F9'
 reject_product_literal 'KeyCode.F11'
 reject_product_literal 'AbyssMod.Services'
 
-require_literal AutoNether/Patches/NetherBattleStartTaskCapturePatch.cs '[HarmonyPriority(Priority.Last)]'
-require_literal AutoNether/Patches/NetherBattleStartTaskCapturePatch.cs 'NetherRuntimeBridge.ObserveBattleStartTask(__result);'
+require_literal AutoNether/Patches/NetherBattleStartTaskCapturePatch.cs 'INativeDetour.CreateAndApply('
+require_literal AutoNether/Patches/NetherBattleStartTaskCapturePatch.cs 'NetherRuntimeBridge.ObserveBattleStartTask(task);'
 
 echo 'product isolation: PASS'

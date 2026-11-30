@@ -11,7 +11,6 @@ public static class PatchManager
     {
         typeof(NetherAutoClimbPatch),
         typeof(NetherAutoClimbBattleSettingsDestroyPrefixPatch),
-        typeof(NetherBattleStartTaskCapturePatch),
         typeof(NetherBattleTerminalPatch),
         typeof(NetherAutoClimbStartStatusTaskPatch),
         typeof(NetherAutoClimbResultPatch),
@@ -22,9 +21,13 @@ public static class PatchManager
 
     public static void Initialize()
     {
+        NetherBattleStartTaskCapturePatch.PreparedTarget battleStartTarget =
+            NetherBattleStartTaskCapturePatch.Prepare();
+
         foreach (Type patchType in PatchTypes)
             Harmony.CreateAndPatchAll(patchType);
         NetherAutoClimbStartStatusLifecycleDetour.Install();
+        NetherBattleStartTaskCapturePatch.Install(battleStartTarget);
 
         NetherAutoClimbController.LogDiagnostic(
             "patch-manager",

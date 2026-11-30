@@ -62,12 +62,13 @@ public sealed class NetherBattleLifecyclePatchSafetyTests
         Assert.Single(
             Regex.Matches(
                 battleStartPatch,
-                Regex.Escape("NetherRuntimeBridge.ObserveBattleStartTask(__result)")
+                Regex.Escape("NetherRuntimeBridge.ObserveBattleStartTask(task)")
             ).Cast<Match>()
         );
         Assert.DoesNotContain("NetherRuntimeBridge.ObserveBattleClearTask", battleStartPatch);
         Assert.DoesNotContain("NetherRuntimeBridge.ObserveBattleCloseTask", battleStartPatch);
-        Assert.Contains("ref UniTask<BattleSessionStatusResponseEntity> __result", battleStartPatch);
+        Assert.Contains("INativeDetour.CreateAndApply(", battleStartPatch);
+        Assert.DoesNotContain("[HarmonyPatch", battleStartPatch);
         Assert.DoesNotContain("ref UniTask<IFinishQuestResponseEntity> __result", battleStartPatch);
 
         Assert.Contains("NetherNativeBindingCatalog.BattleTerminal", terminalPatch);

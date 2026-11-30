@@ -271,7 +271,6 @@ public class NetherCodeLifecyclePatchRegistrationTests
                     NetherLifecycleInteropBindings.BattleSettingsOwnerDestroy,
                     NetherLifecycleInteropBindings.StartStatusTask,
                     NetherLifecycleInteropBindings.CodeListInitializationTask,
-                    NetherNativeBindingCatalog.BattleStartTask,
                     NetherNativeBindingCatalog.BattleTerminal,
                     NetherNativeBindingCatalog.ResultTask,
                     NetherNativeBindingCatalog.BattleResultViewInitialization,

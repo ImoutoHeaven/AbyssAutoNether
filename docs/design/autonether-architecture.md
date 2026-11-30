@@ -41,7 +41,7 @@ Popup readiness is polled only while its owner remains current. Candidate-local 
 
 ## Battle tasks and settings
 
-The `Priority.Last` battle-start postfix captures the final Nether `StartQuestAsync` task after optional F11 wrapping. AutoNether waits while it is pending, continues once after successful reconciliation, and pauses on fault or cancellation. F12 does not read or change F11 state, cancel its work, or replay its request.
+The native ABI battle-start detour (installed after AbyssMod via `SoftDependency`) captures the final Nether `StartQuestAsync` task after optional F11 wrapping. AutoNether waits while it is pending, continues once after successful reconciliation, and pauses on fault or cancellation. F12 does not read or change F11 state, cancel its work, or replay its request.
 
 Battle-setting leases temporarily enable native Auto and maximum speed. Restoration is required at battle termination, F12 disable, terminal pause, unload, and crash recovery. The record lives at `BepInEx/config/Abyss.AutoNether/battle-settings-lease.json`. Exact native accessors must confirm restoration before the record is removed; unresolved restoration blocks route mutation.
 

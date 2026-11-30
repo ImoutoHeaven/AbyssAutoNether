@@ -11,8 +11,9 @@ public sealed class AutoNetherBattleInteropContractTests
     {
         string patch = Read("AutoNether", "Patches", "NetherBattleStartTaskCapturePatch.cs");
 
-        Assert.Contains("HarmonyPriority(Priority.Last)", patch);
-        Assert.Contains("ObserveBattleStartTask(__result)", patch);
+        Assert.Contains("INativeDetour.CreateAndApply(", patch);
+        Assert.Contains("ObserveBattleStartTask(task)", patch);
+        Assert.DoesNotContain("[HarmonyPatch", patch);
         Assert.DoesNotContain("RunNether", patch);
         Assert.DoesNotContain("HasActiveNetherOperation", patch);
     }
