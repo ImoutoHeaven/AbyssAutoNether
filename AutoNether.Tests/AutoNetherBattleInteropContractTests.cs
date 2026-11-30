@@ -12,6 +12,7 @@ public sealed class AutoNetherBattleInteropContractTests
         string patch = Read("AutoNether", "Patches", "NetherBattleStartTaskCapturePatch.cs");
 
         Assert.Contains("INativeDetour.CreateAndApply(", patch);
+        Assert.Contains("DotAbyss.NativeDetour.StartQuestAsync.PostObservers.", patch);
         Assert.Contains("ObserveBattleStartTask(task)", patch);
         Assert.DoesNotContain("[HarmonyPatch", patch);
         Assert.DoesNotContain("RunNether", patch);

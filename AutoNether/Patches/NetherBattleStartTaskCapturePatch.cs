@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using AutoNether.Services;
@@ -20,14 +21,17 @@ namespace AutoNether.Patches;
 /// Observes the final StartQuest task returned to the native battle-scene caller using a
 /// Windows x64 native ABI detour. Harmony's Il2CppDetourMethodPatcher misboxes the inline
 /// 8-byte CancellationToken parameter on 64-bit Windows, corrupting m_source and crashing
-/// inside il2cpp_runtime_invoke. Because AutoNether soft-depends on AbyssMod, installing
-/// this native detour second wraps AbyssMod's detour and still observes the final task
-/// after optional F11 reroll wrapping.
+/// inside il2cpp_runtime_invoke. Because Dobby cannot safely chain two independent detours
+/// on the same native MethodPointer (causing trampoline self-recursion), when another plugin
+/// has already installed the native detour and published a post-observer list via AppDomain,
+/// this patch attaches as a post-observer instead of double-hooking Dobby.
 /// </summary>
 internal static unsafe class NetherBattleStartTaskCapturePatch
 {
     private const int ExpectedCancellationTokenSize = 8;
     private const int ExpectedUniTaskResultSize = 24;
+    private const string PostObserverKeyPrefix =
+        "DotAbyss.NativeDetour.StartQuestAsync.PostObservers.";
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr StartQuestAsyncDelegate(
@@ -49,6 +53,7 @@ internal static unsafe class NetherBattleStartTaskCapturePatch
         internal IntPtr UniTaskClassPtr { get; }
     }
 
+    private static bool _installed;
     private static INativeDetour? _detour;
     private static StartQuestAsyncDelegate? _detourCallback;
     private static StartQuestAsyncDelegate? _trampoline;
@@ -109,16 +114,34 @@ internal static unsafe class NetherBattleStartTaskCapturePatch
 
     internal static void Install(PreparedTarget prepared)
     {
-        if (_detour != null)
+        if (_installed)
             return;
 
         _uniTaskClassPtr = prepared.UniTaskClassPtr;
+
+        string observerKey =
+            PostObserverKeyPrefix + prepared.MethodPointer.ToInt64().ToString("X16");
+        if (
+            AppDomain.CurrentDomain.GetData(observerKey)
+            is List<Action<IntPtr, IntPtr>> existingObservers
+        )
+        {
+            lock (existingObservers)
+            {
+                existingObservers.Add(ObserveStartQuestResult);
+            }
+
+            _installed = true;
+            return;
+        }
+
         _detourCallback = DetourStartQuestAsync;
         _detour = INativeDetour.CreateAndApply(
             prepared.MethodPointer,
             _detourCallback,
             out _trampoline
         );
+        _installed = true;
     }
 
     private static IntPtr DetourStartQuestAsync(
@@ -138,23 +161,29 @@ internal static unsafe class NetherBattleStartTaskCapturePatch
             cancellationTokenSourcePtr,
             methodInfo
         );
+        ObserveStartQuestResult(returned, instancePtr);
+        return returned;
+    }
+
+    private static void ObserveStartQuestResult(IntPtr returned, IntPtr instancePtr)
+    {
         if (returned == IntPtr.Zero || instancePtr == IntPtr.Zero)
-            return returned;
+            return;
 
         try
         {
             ExplorationQuestPreserveAPIService? instance =
                 Il2CppObjectPool.Get<ExplorationQuestPreserveAPIService>(instancePtr);
             if (instance?._apiService == null)
-                return returned;
+                return;
 
             NetherAPIService? netherApi = instance._apiService.TryCast<NetherAPIService>();
             if (netherApi == null)
-                return returned;
+                return;
 
             IntPtr boxedTask = IL2CPP.il2cpp_value_box(_uniTaskClassPtr, returned);
             if (boxedTask == IntPtr.Zero)
-                return returned;
+                return;
 
             var task = new UniTask<BattleSessionStatusResponseEntity>(boxedTask);
             NetherRuntimeBridge.ObserveBattleStartTask(task);
@@ -169,7 +198,5 @@ internal static unsafe class NetherBattleStartTaskCapturePatch
         {
             Logger.Error("[F12][AutoNether] final battle task observation failed: " + ex);
         }
-
-        return returned;
     }
 }
