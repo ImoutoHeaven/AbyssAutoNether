@@ -54,7 +54,8 @@ internal static class NetherAutoClimbResultPatch
     {
         try
         {
-            // Observation only: the coordinator polls this task later from Hotkey.Update.
+            // Preserve() memoizes the pooled UniTask so native await does not recycle its token before polling.
+            __result = __result.Preserve();
             NetherRuntimeBridge.ObserveResult(__result);
         }
         catch (Exception ex)
@@ -248,6 +249,7 @@ internal static class NetherAutoClimbStartStatusTaskPatch
     {
         try
         {
+            __result = __result.Preserve();
             NetherRuntimeBridge.ObserveStartStatusTask(__instance, __result);
         }
         catch (Exception ex)
@@ -275,6 +277,7 @@ internal static class NetherAutoClimbBattleResultLifecyclePatch
     {
         try
         {
+            __result = __result.Preserve();
             NetherRuntimeBridge.ObserveBattleResultView(__instance, __result);
         }
         catch (Exception ex)
@@ -300,6 +303,7 @@ internal static class NetherAutoClimbFloorEventSequenceLifecyclePatch
     {
         try
         {
+            __result = __result.Preserve();
             NetherRuntimeBridge.ObserveFloorEventSequenceTask(__instance, __result);
         }
         catch (Exception ex)

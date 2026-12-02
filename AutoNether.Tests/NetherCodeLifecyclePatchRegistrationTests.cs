@@ -112,6 +112,37 @@ public class NetherCodeLifecyclePatchRegistrationTests
         Assert.Single(Regex.Matches(initializationPatch, Regex.Escape(preserve)).Cast<Match>());
     }
 
+    [Theory]
+    [InlineData("NetherAutoClimbResultPatch", "NetherRuntimeBridge.ObserveResult(__result);")]
+    [InlineData("NetherAutoClimbStartStatusTaskPatch", "NetherRuntimeBridge.ObserveStartStatusTask(__instance, __result);")]
+    [InlineData("NetherAutoClimbBattleResultLifecyclePatch", "NetherRuntimeBridge.ObserveBattleResultView(__instance, __result);")]
+    [InlineData("NetherAutoClimbFloorEventSequenceLifecyclePatch", "NetherRuntimeBridge.ObserveFloorEventSequenceTask(__instance, __result);")]
+    public void Shared_unitask_lifecycle_postfixes_preserve_pooled_tasks_before_observation(
+        string patchClassName,
+        string observeCall
+    )
+    {
+        string patch = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(),
+            "AutoNether",
+            "Patches",
+            "NetherAutoClimbPatch.cs"
+        ));
+        int classStart = patch.IndexOf("internal static class " + patchClassName, StringComparison.Ordinal);
+        Assert.True(classStart >= 0, "missing patch class " + patchClassName);
+        int nextClass = patch.IndexOf("internal static class ", classStart + 1, StringComparison.Ordinal);
+        string body = nextClass > classStart
+            ? patch.Substring(classStart, nextClass - classStart)
+            : patch.Substring(classStart);
+
+        const string preserve = "__result = __result.Preserve();";
+        int preserveIndex = body.IndexOf(preserve, StringComparison.Ordinal);
+        int observeIndex = body.IndexOf(observeCall, StringComparison.Ordinal);
+
+        Assert.True(preserveIndex >= 0, patchClassName + " shares a raw pooled UniTask without Preserve()");
+        Assert.True(observeIndex > preserveIndex, patchClassName + " must Preserve() before observing __result");
+    }
+
     [Fact]
     public void Keep_cancel_starts_and_retains_the_exact_task_without_callback_observer()
     {

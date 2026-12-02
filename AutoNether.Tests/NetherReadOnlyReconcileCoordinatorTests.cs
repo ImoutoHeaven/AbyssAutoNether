@@ -82,6 +82,46 @@ public class NetherReadOnlyReconcileCoordinatorTests
         Assert.Equal(new[] { "Il2CppSystem.Threading.CancellationToken" }, descriptor.ParameterTypeNames);
     }
 
+    [Fact]
+    public void Runtime_bridge_polls_read_only_refresh_task_independently_of_result_scene_and_resets_stale_result_on_authoritative_floor_replacement()
+    {
+        string repoRoot = FindRepositoryRoot();
+        string bridge = File.ReadAllText(Path.Combine(repoRoot, "AutoNether", "Services", "NetherRuntimeBridge.cs"));
+
+        int beginStart = bridge.IndexOf("public NetherNativeActionResult BeginGetOnlyRefresh()", StringComparison.Ordinal);
+        int pollStart = bridge.IndexOf("public NetherNativeActionResult PollGetOnlyRefresh()", beginStart, StringComparison.Ordinal);
+        int captureStart = bridge.IndexOf("public NetherReadOnlySnapshotResult TryCaptureAppliedSnapshot()", pollStart, StringComparison.Ordinal);
+        Assert.True(beginStart >= 0 && pollStart > beginStart && captureStart > pollStart);
+
+        string beginBody = bridge.Substring(beginStart, pollStart - beginStart);
+        string pollBody = bridge.Substring(pollStart, captureStart - pollStart);
+
+        Assert.Contains("_readOnlyRefreshTask = null;", beginBody, StringComparison.Ordinal);
+        Assert.Contains("registerNativeActionTask: false", beginBody, StringComparison.Ordinal);
+        Assert.Contains("observeTask: RegisterReadOnlyRefreshTask", beginBody, StringComparison.Ordinal);
+        Assert.Contains("PollResultTask(_readOnlyRefreshTask)", pollBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("PollNativeFlow()", pollBody, StringComparison.Ordinal);
+
+        int replaceStart = bridge.IndexOf("replaced = !ReferenceEquals(_floorSelectionController, controller);", StringComparison.Ordinal);
+        int replaceEnd = bridge.IndexOf("_floorSelectionController = controller;", replaceStart, StringComparison.Ordinal);
+        Assert.True(replaceStart >= 0 && replaceEnd > replaceStart);
+        string replaceBody = bridge.Substring(replaceStart, replaceEnd - replaceStart);
+        Assert.Contains("if (authoritativeSceneRegistration)", replaceBody, StringComparison.Ordinal);
+        Assert.Contains("_resultScene.Reset();", replaceBody, StringComparison.Ordinal);
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (DirectoryInfo? current = new DirectoryInfo(AppContext.BaseDirectory);
+             current != null;
+             current = current.Parent)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "AutoNether.sln")))
+                return current.FullName;
+        }
+        throw new InvalidOperationException("Unable to locate repository root from " + AppContext.BaseDirectory);
+    }
+
     private static NetherSnapshot Snapshot(NetherSessionStatus status, long mapId = 2, long floorId = 10) => new()
     {
         Status = status,

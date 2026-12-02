@@ -335,6 +335,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private PopupRegistration? _floorEventHintPopup;
     private CheckpointControllerRegistration? _returnScrollController;
     private object? _nativeActionTask;
+    private object? _readOnlyRefreshTask;
     private object? _treasureSkipTask;
     private object? _codeKeepCancelTask;
     private object? _codeSelectionTask;
@@ -3020,6 +3021,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     /// </summary>
     public NetherNativeActionResult BeginGetOnlyRefresh()
     {
+        lock (_gate)
+            _readOnlyRefreshTask = null;
+
         UserData? userData = Engine.Get<UserData>();
         NetherDataStore? dataStore = userData?.NetherDataStore;
         if (dataStore == null)
@@ -3029,11 +3033,25 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             dataStore,
             NetherReadOnlyReconcileNativeBinding.SyncDescriptor,
             new object[] { new CancellationToken() },
-            "read-only-nether-sync"
+            "read-only-nether-sync",
+            registerNativeActionTask: false,
+            observeTask: RegisterReadOnlyRefreshTask
         );
     }
 
-    public NetherNativeActionResult PollGetOnlyRefresh() => PollNativeFlow();
+    public NetherNativeActionResult PollGetOnlyRefresh()
+    {
+        lock (_gate)
+        {
+            if (_readOnlyRefreshTask == null)
+                return NetherNativeActionResult.Completed("no-pending-read-only-refresh");
+
+            NetherNativeActionResult result = PollResultTask(_readOnlyRefreshTask);
+            if (result.Kind != NetherNativeActionResultKind.Started)
+                _readOnlyRefreshTask = null;
+            return result;
+        }
+    }
 
     public NetherReadOnlySnapshotResult TryCaptureAppliedSnapshot()
     {
@@ -3798,6 +3816,14 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
 
             if (_resultScene.HasResultEvidence)
                 return ToNativeResult(_resultScene.Pump(PollResultTask));
+
+            if (_readOnlyRefreshTask != null)
+            {
+                NetherNativeActionResult result = PollResultTask(_readOnlyRefreshTask);
+                if (result.Kind != NetherNativeActionResultKind.Started)
+                    _readOnlyRefreshTask = null;
+                return result;
+            }
 
             if (_nativeActionTask != null)
             {
@@ -4941,6 +4967,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             _floorEventHintPopup = null;
             _returnScrollController = null;
             _nativeActionTask = null;
+            _readOnlyRefreshTask = null;
             ResetOwnedPopupStages();
             ClearCodeKeepCancelFlow();
             ClearCodeSelectionFlow();
@@ -5005,6 +5032,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 _sceneEnteredRuntimeGeneration = 0;
                 _recoveredFloorEventTaskLease.Reset();
                 _recoveredFloorEventSequenceTaskFlow.Reset();
+                if (authoritativeSceneRegistration)
+                {
+                    _resultScene.Reset();
+                    _readOnlyRefreshTask = null;
+                }
                 _contentAcquiredConfirmLease.Reset();
                 _erosionPointNotificationConfirmLease.Reset();
                 _floorEventHintConfirmLease.Reset();
@@ -5197,6 +5229,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     _returnConfirmPopup = null;
                     _returnScrollController = null;
                     _nativeActionTask = null;
+                    _readOnlyRefreshTask = null;
                 }
                 _resultScene.ObserveFloorSelectionTerminated();
                 terminatedCurrentOwner = true;
@@ -9185,6 +9218,14 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return;
         lock (_gate)
             _nativeActionTask = task;
+    }
+
+    private void RegisterReadOnlyRefreshTask(object? task)
+    {
+        if (task == null)
+            return;
+        lock (_gate)
+            _readOnlyRefreshTask = task;
     }
 
     private void RegisterCheckpointParentTask(object? task)
