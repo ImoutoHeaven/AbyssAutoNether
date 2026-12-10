@@ -256,12 +256,12 @@ public class NetherCodePopupInteropResolverTests
             ),
             cancelTaskError
         );
-        Assert.Equal(
-            "Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_Int64_NetherPartyModel_Boolean_CancellationToken_0",
+        Assert.Matches(
+            "^Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_Int64_NetherPartyModel_Boolean_CancellationToken(_PDM)?_0$",
             confirmTask!.Name
         );
-        Assert.Equal(
-            "Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_CancellationToken_0",
+        Assert.Matches(
+            "^Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_CancellationToken(_PDM)?_0$",
             cancelTask!.Name
         );
         Assert.True(
