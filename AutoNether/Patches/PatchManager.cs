@@ -27,6 +27,7 @@ public static class PatchManager
         foreach (Type patchType in PatchTypes)
             Harmony.CreateAndPatchAll(patchType);
         NetherAutoClimbStartStatusLifecycleDetour.Install();
+        NetherAutoClimbFloorEventSequenceLifecycleDetour.Install();
         NetherBattleStartTaskCapturePatch.Install(battleStartTarget);
 
         NetherAutoClimbController.LogDiagnostic(

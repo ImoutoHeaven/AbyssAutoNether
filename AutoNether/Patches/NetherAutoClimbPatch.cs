@@ -106,35 +106,44 @@ internal static class NetherAutoClimbBattleSettingsDestroyPrefixPatch
 }
 
 /// <summary>
-/// Hooks the generated FloorSelection startup/resume value-type state machine directly at its
-/// native function pointer. Harmony's Il2CppDetourMethodPatcher boxes Il2CppSystem.ValueType
+/// Hooks a generated IL2CPP value-type async state machine's MoveNext directly at its native
+/// function pointer. Harmony's Il2CppDetourMethodPatcher boxes Il2CppSystem.ValueType
 /// receivers without copying mutations back to the caller's struct pointer, which freezes
-/// multi-await state transitions across Elevator Skip and recovered Code-offer resumptions.
+/// multi-await state transitions.
 /// </summary>
-internal static unsafe class NetherAutoClimbStartStatusLifecycleDetour
+internal sealed unsafe class NetherValueTypeStateMachineMoveNextDetour
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void MoveNextDelegate(IntPtr thisPtr, IntPtr methodInfo);
 
-    private static INativeDetour? _detour;
-    private static MoveNextDelegate? _detourCallback;
-    private static MoveNextDelegate? _trampoline;
-    private static IntPtr _stateMachineClassPtr;
-    private static int _stateMachineValueSize;
-    private static ConstructorInfo? _wrapperConstructor;
+    private readonly string _logLabel;
+    private readonly Action<object>? _onEnter;
+    private readonly Action<object> _onExit;
+    private INativeDetour? _detour;
+    private MoveNextDelegate? _detourCallback;
+    private MoveNextDelegate? _trampoline;
+    private IntPtr _stateMachineClassPtr;
+    private int _stateMachineValueSize;
+    private ConstructorInfo? _wrapperConstructor;
 
-    internal static void Install()
+    internal NetherValueTypeStateMachineMoveNextDetour(
+        string logLabel,
+        Action<object>? onEnter,
+        Action<object> onExit
+    )
+    {
+        _logLabel = logLabel;
+        _onEnter = onEnter;
+        _onExit = onExit;
+    }
+
+    internal void Install(MethodBase? target, string missingTargetMessage)
     {
         if (_detour != null)
             return;
 
-        if (NetherRuntimeBridge.GetStartStatusStateMachinePatchTarget() is not MethodInfo moveNext
-            || moveNext.DeclaringType == null)
-        {
-            throw new MissingMethodException(
-                "Missing required StartStatus state-machine MoveNext target."
-            );
-        }
+        if (target is not MethodInfo moveNext || moveNext.DeclaringType == null)
+            throw new MissingMethodException(missingTargetMessage);
 
         Type stateMachineType = moveNext.DeclaringType;
         FieldInfo methodInfoPtrField =
@@ -147,7 +156,7 @@ internal static unsafe class NetherAutoClimbStartStatusLifecycleDetour
         if (methodInfoPtr == IntPtr.Zero)
         {
             throw new InvalidOperationException(
-                "Null native MethodInfo pointer for StartStatus state-machine MoveNext."
+                "Null native MethodInfo pointer for " + stateMachineType.FullName + ".MoveNext."
             );
         }
 
@@ -169,7 +178,7 @@ internal static unsafe class NetherAutoClimbStartStatusLifecycleDetour
         if (nativeMethod.MethodPointer == IntPtr.Zero)
         {
             throw new InvalidOperationException(
-                "Null native MethodPointer for StartStatus state-machine MoveNext."
+                "Null native MethodPointer for " + stateMachineType.FullName + ".MoveNext."
             );
         }
 
@@ -184,7 +193,7 @@ internal static unsafe class NetherAutoClimbStartStatusLifecycleDetour
         );
     }
 
-    private static void DetourMoveNext(IntPtr thisPtr, IntPtr methodInfo)
+    private void DetourMoveNext(IntPtr thisPtr, IntPtr methodInfo)
     {
         MoveNextDelegate? trampoline = _trampoline;
         if (trampoline == null)
@@ -197,41 +206,85 @@ internal static unsafe class NetherAutoClimbStartStatusLifecycleDetour
 
         IntPtr boxedSnapshot = IntPtr.Zero;
         object? stateMachineSnapshot = null;
-        try
+        if (_onEnter != null)
         {
-            boxedSnapshot = IL2CPP.il2cpp_value_box(_stateMachineClassPtr, thisPtr);
-            if (boxedSnapshot != IntPtr.Zero && _wrapperConstructor != null)
+            try
             {
-                stateMachineSnapshot = _wrapperConstructor.Invoke(new object[] { boxedSnapshot });
-                NetherRuntimeBridge.ObserveStartStatusStateMachineEnter(stateMachineSnapshot);
+                boxedSnapshot = IL2CPP.il2cpp_value_box(_stateMachineClassPtr, thisPtr);
+                if (boxedSnapshot != IntPtr.Zero && _wrapperConstructor != null)
+                {
+                    stateMachineSnapshot = _wrapperConstructor.Invoke(new object[] { boxedSnapshot });
+                    _onEnter(stateMachineSnapshot);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("[F12][AutoNether] " + _logLabel + " state-machine enter observation failed: " + ex);
             }
         }
-        catch (Exception ex)
-        {
-            Logger.Error("[F12][AutoNether] start-status state-machine enter observation failed: " + ex);
-        }
-
-        trampoline(thisPtr, methodInfo);
-
-        if (stateMachineSnapshot == null || boxedSnapshot == IntPtr.Zero)
-            return;
 
         try
         {
-            IntPtr unboxedSnapshot = IL2CPP.il2cpp_object_unbox(boxedSnapshot);
-            Buffer.MemoryCopy(
-                thisPtr.ToPointer(),
-                unboxedSnapshot.ToPointer(),
-                _stateMachineValueSize,
-                _stateMachineValueSize
-            );
-            NetherRuntimeBridge.ObserveStartStatusStateMachineExit(stateMachineSnapshot);
+            trampoline(thisPtr, methodInfo);
         }
-        catch (Exception ex)
+        finally
         {
-            Logger.Error("[F12][AutoNether] start-status state-machine exit observation failed: " + ex);
+            try
+            {
+                if (boxedSnapshot == IntPtr.Zero)
+                {
+                    boxedSnapshot = IL2CPP.il2cpp_value_box(_stateMachineClassPtr, thisPtr);
+                    if (boxedSnapshot != IntPtr.Zero && _wrapperConstructor != null)
+                        stateMachineSnapshot = _wrapperConstructor.Invoke(new object[] { boxedSnapshot });
+                }
+                else if (stateMachineSnapshot != null)
+                {
+                    IntPtr unboxedSnapshot = IL2CPP.il2cpp_object_unbox(boxedSnapshot);
+                    Buffer.MemoryCopy(
+                        thisPtr.ToPointer(),
+                        unboxedSnapshot.ToPointer(),
+                        _stateMachineValueSize,
+                        _stateMachineValueSize
+                    );
+                }
+
+                if (stateMachineSnapshot != null)
+                    _onExit(stateMachineSnapshot);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("[F12][AutoNether] " + _logLabel + " state-machine exit observation failed: " + ex);
+            }
         }
     }
+}
+
+internal static class NetherAutoClimbStartStatusLifecycleDetour
+{
+    private static readonly NetherValueTypeStateMachineMoveNextDetour Detour = new(
+        "start-status",
+        stateMachine => NetherRuntimeBridge.ObserveStartStatusStateMachineEnter(stateMachine),
+        stateMachine => NetherRuntimeBridge.ObserveStartStatusStateMachineExit(stateMachine)
+    );
+
+    internal static void Install() => Detour.Install(
+        NetherRuntimeBridge.GetStartStatusStateMachinePatchTarget(),
+        "Missing required StartStatus state-machine MoveNext target."
+    );
+}
+
+internal static class NetherAutoClimbFloorEventSequenceLifecycleDetour
+{
+    private static readonly NetherValueTypeStateMachineMoveNextDetour Detour = new(
+        "floor-event-sequence",
+        stateMachine => NetherRuntimeBridge.ObserveFloorEventSequenceStateMachineEnter(stateMachine),
+        stateMachine => NetherRuntimeBridge.ObserveFloorEventSequenceStateMachineExit(stateMachine)
+    );
+
+    internal static void Install() => Detour.Install(
+        NetherRuntimeBridge.GetFloorEventSequenceStateMachinePatchTarget(),
+        "Missing required FloorEventSequence state-machine MoveNext target."
+    );
 }
 
 /// <summary>

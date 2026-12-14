@@ -14,9 +14,20 @@ internal static class NetherFloorEventSequenceNativeBinding
     public const string ControllerTypeName =
         "Project.Nether.FloorSelection.SubViewController";
 
+    // The native floor-click UniTaskVoid inlines ExecuteCurrentFloorEventSequenceAsync and
+    // calls this state machine's MoveNext directly, bypassing the method wrapper.
+    public const string StateMachineTypeName =
+        "Project.Nether.FloorSelection.SubViewController+_ExecuteCurrentFloorEventSequenceAsync_d__57";
+
     public static NetherNativeMethodDescriptor SequenceDescriptor { get; } = new(
         "ExecuteCurrentFloorEventSequenceAsync",
         Array.Empty<string>(),
         "Cysharp.Threading.Tasks.UniTask"
+    ) { IsStatic = false };
+
+    public static NetherNativeMethodDescriptor StateMachineMoveNextDescriptor { get; } = new(
+        "MoveNext",
+        Array.Empty<string>(),
+        "System.Void"
     ) { IsStatic = false };
 }

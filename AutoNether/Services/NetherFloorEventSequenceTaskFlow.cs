@@ -17,6 +17,9 @@ internal sealed class NetherFloorEventSequenceTaskFlow
     private object? _clickTask;
     private object? _eventSequenceTask;
     private bool _clickCompleted;
+    private bool _eventSequenceStateMachineObserved;
+    private long _eventSequenceRunnerIdentity;
+    private NetherNativeActionResult? _eventSequenceTerminalResult;
 
     public NetherFloorEventSequenceTaskFlow(int maximumMissingPolls)
     {
@@ -45,7 +48,11 @@ internal sealed class NetherFloorEventSequenceTaskFlow
     /// has already performed the floor click in this case, so polling starts at the sequence
     /// task and can never replay the click.
     /// </summary>
-    public bool BeginRecovered(object? sequenceTask)
+    public bool BeginRecovered(
+        object? sequenceTask,
+        bool stateMachineObserved = false,
+        long runnerIdentity = 0
+    )
     {
         if (IsActive || sequenceTask == null)
             return false;
@@ -53,6 +60,14 @@ internal sealed class NetherFloorEventSequenceTaskFlow
         ResetCore();
         IsActive = true;
         _clickCompleted = true;
+        if (stateMachineObserved)
+        {
+            _eventSequenceTask = sequenceTask;
+            _eventSequenceStateMachineObserved = true;
+            _eventSequenceRunnerIdentity = runnerIdentity > 0 ? runnerIdentity : 0;
+            _eventSequenceTaskWait.ObserveRegistration();
+            return true;
+        }
         return ObserveEventSequenceTask(sequenceTask);
     }
 
@@ -72,11 +87,82 @@ internal sealed class NetherFloorEventSequenceTaskFlow
     {
         if (!IsActive || task == null)
             return false;
+        if (_eventSequenceStateMachineObserved)
+            return true;
         if (_eventSequenceTask != null)
             return ReferenceEquals(_eventSequenceTask, task);
 
         _eventSequenceTask = task;
         _eventSequenceTaskWait.ObserveRegistration();
+        return true;
+    }
+
+    public bool ObserveEventSequenceStateMachineExit(
+        object? task,
+        long runnerIdentity,
+        int state,
+        string taskStatus,
+        string builderException,
+        bool recycledTerminal = false
+    )
+    {
+        if (!IsActive || task == null)
+            return false;
+        if (_eventSequenceRunnerIdentity > 0
+            && (runnerIdentity <= 0 || runnerIdentity != _eventSequenceRunnerIdentity))
+        {
+            return false;
+        }
+        if (_eventSequenceTerminalResult != null)
+            return true;
+
+        if (runnerIdentity > 0)
+            _eventSequenceRunnerIdentity = runnerIdentity;
+        _eventSequenceTask = task;
+        _eventSequenceStateMachineObserved = true;
+        _eventSequenceTaskWait.ObserveRegistration();
+
+        if (!string.IsNullOrEmpty(builderException))
+        {
+            _eventSequenceTerminalResult = NetherNativeActionResult.UnknownOutcome(
+                "floor-event-sequence-exception:" + builderException
+            );
+        }
+        else if (recycledTerminal)
+        {
+            _eventSequenceTerminalResult = NetherNativeActionResult.UnknownOutcome(
+                "floor-event-sequence-terminal-recycled"
+            );
+        }
+        else if (state == -2)
+        {
+            if (string.Equals(taskStatus, "Faulted", StringComparison.Ordinal))
+            {
+                _eventSequenceTerminalResult = NetherNativeActionResult.UnknownOutcome(
+                    "floor-event-sequence-terminal-faulted"
+                );
+            }
+            else if (string.Equals(taskStatus, "Canceled", StringComparison.Ordinal))
+            {
+                _eventSequenceTerminalResult = NetherNativeActionResult.UnknownOutcome(
+                    "floor-event-sequence-terminal-canceled"
+                );
+            }
+            else if (string.Equals(taskStatus, "Succeeded", StringComparison.Ordinal))
+            {
+                _eventSequenceTerminalResult = NetherNativeActionResult.Completed(
+                    "floor-event-sequence-terminal:Succeeded"
+                );
+            }
+            else
+            {
+                string statusLabel = string.IsNullOrEmpty(taskStatus) ? "empty" : taskStatus;
+                _eventSequenceTerminalResult = NetherNativeActionResult.UnknownOutcome(
+                    "floor-event-sequence-terminal-unverified:" + statusLabel
+                );
+            }
+        }
+
         return true;
     }
 
@@ -108,6 +194,16 @@ internal sealed class NetherFloorEventSequenceTaskFlow
         if (_eventSequenceTask == null)
             return AwaitOrReset(_eventSequenceTaskWait, "floor-event-sequence");
 
+        if (_eventSequenceStateMachineObserved)
+        {
+            if (_eventSequenceTerminalResult is NetherNativeActionResult terminal)
+            {
+                Reset();
+                return terminal;
+            }
+            return NetherNativeActionResult.Started("awaiting-native-floor-event-sequence-state-machine");
+        }
+
         NetherNativeActionResult sequence = pollTask(_eventSequenceTask);
         if (sequence.Kind == NetherNativeActionResultKind.Started)
             return sequence;
@@ -135,6 +231,9 @@ internal sealed class NetherFloorEventSequenceTaskFlow
         _clickTask = null;
         _eventSequenceTask = null;
         _clickCompleted = false;
+        _eventSequenceStateMachineObserved = false;
+        _eventSequenceRunnerIdentity = 0;
+        _eventSequenceTerminalResult = null;
         _clickTaskWait.Clear();
         _eventSequenceTaskWait.Clear();
     }

@@ -113,6 +113,11 @@ internal static class NetherNativeBindingCatalog
         NetherFloorEventSequenceNativeBinding.SequenceDescriptor
     );
 
+    public static NetherInteropPatchBinding FloorEventSequenceStateMachineMoveNext { get; } = Instance(
+        NetherFloorEventSequenceNativeBinding.StateMachineTypeName,
+        NetherFloorEventSequenceNativeBinding.StateMachineMoveNextDescriptor
+    );
+
     public static NetherInteropPatchBinding StartRun { get; } = Static(
         NetherUtilityType,
         "TransitionNetherFloorSelectionSceneFromPartyAsync",
@@ -289,6 +294,7 @@ internal static class NetherNativeBindingCatalog
                 ResultTask,
                 BattleResultViewInitialization,
                 FloorEventSequence,
+                FloorEventSequenceStateMachineMoveNext,
                 StartRun,
                 ReadOnlySync,
                 FloorClick,
@@ -406,6 +412,14 @@ internal static class NetherNativeBindingCatalog
             (NetherLifecycleInteropBindings.StartStatusStateMachineMoveNext.TypeName, "__t__builder.ex", "Il2CppSystem.Exception"),
             (NetherLifecycleInteropBindings.StartStatusStateMachineMoveNext.TypeName, "__t__builder.Task.Status", "Cysharp.Threading.Tasks.UniTaskStatus"),
             (NetherLifecycleInteropBindings.StartStatusStateMachineMoveNext.TypeName, "__t__builder.Task.source", "Cysharp.Threading.Tasks.IUniTaskSource"),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__4__this", FloorControllerType),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__t__builder", "Cysharp.Threading.Tasks.CompilerServices.AsyncUniTaskMethodBuilder"),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__t__builder.Task", UniTask),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__1__state", "System.Int32"),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__t__builder.runnerPromise", "Cysharp.Threading.Tasks.CompilerServices.IStateMachineRunnerPromise"),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__t__builder.ex", "Il2CppSystem.Exception"),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__t__builder.Task.Status", "Cysharp.Threading.Tasks.UniTaskStatus"),
+            (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__t__builder.Task.source", "Cysharp.Threading.Tasks.IUniTaskSource"),
             ("Project.Nether.FloorSelection.SubScene", "_subViewController", FloorControllerType),
             (FloorControllerType, "_netherModel", NetherModel),
             (NetherModel, "MNetherId", "System.Int64"),

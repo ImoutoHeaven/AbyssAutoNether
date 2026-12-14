@@ -152,6 +152,38 @@ public sealed class NetherLifecycleInteropBindingsTests
         Assert.Equal("ExecuteCurrentFloorEventSequenceAsync", method!.Name);
         Assert.Empty(method.GetParameters());
         Assert.Equal("Cysharp.Threading.Tasks.UniTask", method.ReturnType.FullName);
+
+        NetherInteropPatchBinding stateMachineBinding =
+            NetherNativeBindingCatalog.FloorEventSequenceStateMachineMoveNext;
+        Type stateMachine = packaged.RequireType(stateMachineBinding.TypeName);
+        Assert.True(
+            NetherLifecycleInteropBindings.TryResolveExactMethod(
+                stateMachine,
+                stateMachineBinding.Method,
+                stateMachineBinding.Flags,
+                out string stateMachineError,
+                out MethodInfo? moveNext
+            ),
+            stateMachineError
+        );
+        Assert.NotNull(moveNext);
+        Assert.Empty(moveNext!.GetParameters());
+        Assert.Equal(typeof(void), moveNext.ReturnType);
+        Assert.Contains(
+            stateMachine.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),
+            property => property.Name == "__4__this"
+                && property.PropertyType.FullName == NetherFloorEventSequenceNativeBinding.ControllerTypeName
+        );
+        Assert.Contains(
+            stateMachine.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),
+            property => property.Name == "__t__builder"
+                && property.PropertyType.FullName == "Cysharp.Threading.Tasks.CompilerServices.AsyncUniTaskMethodBuilder"
+        );
+        Assert.Contains(
+            stateMachine.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),
+            property => property.Name == "__1__state"
+                && property.PropertyType == typeof(int)
+        );
     }
 
     [Fact]
@@ -235,6 +267,16 @@ public sealed class NetherLifecycleInteropBindingsTests
         );
         Assert.Contains(
             "typeof(NetherAutoClimbStartStatusTaskPatch)",
+            source,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "NetherAutoClimbFloorEventSequenceLifecycleDetour.Install();",
+            source,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "typeof(NetherAutoClimbFloorEventSequenceLifecyclePatch)",
             source,
             StringComparison.Ordinal
         );

@@ -267,6 +267,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private readonly NetherRecoveredFloorEventTaskLease _recoveredFloorEventTaskLease = new();
     private readonly NetherFloorEventSequenceTaskFlow _recoveredFloorEventSequenceTaskFlow =
         new(maximumMissingPolls: 600);
+    [ThreadStatic]
+    private static Stack<FloorEventSequenceMoveNextFrame>? _floorEventSequenceMoveNextStack;
     private readonly NetherContentAcquiredConfirmLease _contentAcquiredConfirmLease = new();
     private readonly NetherContentAcquiredConfirmLease _erosionPointNotificationConfirmLease = new();
     private readonly NetherContentAcquiredConfirmLease _floorEventHintConfirmLease = new();
@@ -777,6 +779,12 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     public static void ObserveFloorEventSequenceTask(object controller, object sequenceTask) =>
         Instance.ObserveFloorEventSequenceTaskCore(controller, sequenceTask);
 
+    public static void ObserveFloorEventSequenceStateMachineEnter(object stateMachine) =>
+        Instance.ObserveFloorEventSequenceStateMachineEnterCore(stateMachine);
+
+    public static void ObserveFloorEventSequenceStateMachineExit(object stateMachine) =>
+        Instance.ObserveFloorEventSequenceStateMachineExitCore(stateMachine);
+
     /// <summary>
     /// Observes the exact generated confirmation task behind an Abyss code-offer Receive click.
     /// The task is started by the native controller callback and is never synthesized here.
@@ -867,16 +875,29 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
     }
 
-    internal static MethodBase? GetStartStatusStateMachinePatchTarget()
+    internal static MethodBase? GetStartStatusStateMachinePatchTarget() =>
+        ResolveBindingPatchTarget(
+            NetherLifecycleInteropBindings.StartStatusStateMachineMoveNext,
+            "start-status-state-machine"
+        );
+
+    internal static MethodBase? GetFloorEventSequenceStateMachinePatchTarget() =>
+        ResolveBindingPatchTarget(
+            NetherNativeBindingCatalog.FloorEventSequenceStateMachineMoveNext,
+            "floor-event-sequence-state-machine"
+        );
+
+    private static MethodBase? ResolveBindingPatchTarget(
+        NetherInteropPatchBinding binding,
+        string family
+    )
     {
-        NetherInteropPatchBinding binding =
-            NetherLifecycleInteropBindings.StartStatusStateMachineMoveNext;
         Type? type = ResolveLoadedType(binding.TypeName);
         if (type == null)
         {
             NetherAutoClimbController.LogDiagnostic(
                 "binding",
-                new("family", "start-status-state-machine"),
+                new("family", family),
                 new("outcome", "missing-type"),
                 new("type", binding.TypeName),
                 new("method", binding.Method.Name)
@@ -892,7 +913,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         );
         NetherAutoClimbController.LogDiagnostic(
             "binding",
-            new("family", "start-status-state-machine"),
+            new("family", family),
             new("outcome", method != null ? "resolved" : "missing-method"),
             new("type", binding.TypeName),
             new("method", binding.Method.Name),
@@ -6313,18 +6334,18 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             }
             else if (_runtimeGeneration > 0)
             {
+                bool hadBoundPopup = _recoveredFloorEventTaskLease.HasBoundPopup;
                 accepted = _recoveredFloorEventTaskLease.ObserveSequence(
                     controller,
                     _runtimeGeneration,
                     sequenceTask,
                     _popupSequence
                 );
-                if (accepted)
+                if (accepted
+                    && !hadBoundPopup
+                    && !_recoveredFloorEventTaskLease.IsStateMachineObserved)
                 {
-                    _contentAcquiredConfirmLease.Reset();
-                    _erosionPointNotificationConfirmLease.Reset();
-                    _floorEventHintConfirmLease.Reset();
-                    ClearTreasureConfirmationFlow();
+                    ResetFloorEventConfirmationLeases();
                 }
                 mode = "recovered-candidate";
                 detail = accepted
@@ -6347,6 +6368,254 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             new("accepted", accepted.ToString()),
             new("controllerType", controller.GetType().FullName ?? controller.GetType().Name),
             new("taskType", sequenceTask.GetType().FullName ?? sequenceTask.GetType().Name),
+            new("mode", mode),
+            new("generation", generation.ToString()),
+            new("floorId", floorId.ToString()),
+            new("detail", detail)
+        );
+    }
+
+    private readonly record struct FloorEventSequenceMoveNextFrame(
+        object StateMachine,
+        object? Controller,
+        object? Task,
+        long RunnerIdentity,
+        int PreState
+    );
+
+    private readonly record struct StateMachineExitMetadata(
+        int State,
+        string TaskStatus,
+        string BuilderException
+    );
+
+    private void ResetFloorEventConfirmationLeases()
+    {
+        _contentAcquiredConfirmLease.Reset();
+        _erosionPointNotificationConfirmLease.Reset();
+        _floorEventHintConfirmLease.Reset();
+        ClearTreasureConfirmationFlow();
+    }
+
+    private static StateMachineExitMetadata ReadStateMachineExitMetadata(
+        object stateMachine,
+        object? builder,
+        object? parentTask
+    )
+    {
+        int state = TryReadMember(stateMachine, "__1__state", out object? rawState)
+            && rawState != null
+            && TryConvertInt32(rawState, out int parsedState)
+                ? parsedState
+                : int.MinValue;
+        string taskStatus = parentTask != null
+            && TryReadMember(parentTask, "Status", out object? rawStatus)
+            && rawStatus != null
+                ? rawStatus.ToString() ?? string.Empty
+                : string.Empty;
+        string builderException = builder != null
+            ? TryReadBuilderException(builder)
+            : string.Empty;
+        return new StateMachineExitMetadata(state, taskStatus, builderException);
+    }
+
+    private void ObserveFloorEventSequenceStateMachineEnterCore(object stateMachine)
+    {
+        if (stateMachine == null)
+            return;
+
+        _ = TryReadMember(stateMachine, "__4__this", out object? controller);
+        _ = TryReadMember(stateMachine, "__t__builder", out object? builder);
+        object? preTask = null;
+        if (builder != null)
+            _ = TryReadMember(builder, "Task", out preTask);
+        long runnerIdentity = TryGetStateMachineRunnerIdentity(stateMachine, builder);
+        if (runnerIdentity <= 0 && preTask != null)
+            runnerIdentity = TryGetUniTaskSourceIdentity(preTask);
+        int preState = TryReadMember(stateMachine, "__1__state", out object? rawState)
+            && rawState != null
+            && TryConvertInt32(rawState, out int parsedState)
+                ? parsedState
+                : int.MinValue;
+
+        _floorEventSequenceMoveNextStack ??= new Stack<FloorEventSequenceMoveNextFrame>();
+        _floorEventSequenceMoveNextStack.Push(
+            new FloorEventSequenceMoveNextFrame(
+                stateMachine,
+                controller,
+                preTask,
+                runnerIdentity,
+                preState
+            )
+        );
+    }
+
+    private static FloorEventSequenceMoveNextFrame? PopFloorEventSequenceMoveNextFrame(
+        object stateMachine
+    )
+    {
+        Stack<FloorEventSequenceMoveNextFrame>? stack = _floorEventSequenceMoveNextStack;
+        if (stack == null || stack.Count == 0)
+            return null;
+        if (!ReferenceEquals(stack.Peek().StateMachine, stateMachine))
+            return null;
+        return stack.Pop();
+    }
+
+    private void ObserveFloorEventSequenceStateMachineExitCore(object stateMachine)
+    {
+        if (stateMachine == null)
+            return;
+
+        FloorEventSequenceMoveNextFrame? preFrame = PopFloorEventSequenceMoveNextFrame(stateMachine);
+        _ = TryReadMember(stateMachine, "__4__this", out object? controller);
+        _ = TryReadMember(stateMachine, "__t__builder", out object? builder);
+        object? parentTask = null;
+        if (builder != null)
+            _ = TryReadMember(builder, "Task", out parentTask);
+
+        long postRunnerIdentity = TryGetStateMachineRunnerIdentity(stateMachine, builder);
+        if (postRunnerIdentity <= 0 && parentTask != null)
+            postRunnerIdentity = TryGetUniTaskSourceIdentity(parentTask);
+        StateMachineExitMetadata exitMetadata = ReadStateMachineExitMetadata(
+            stateMachine,
+            builder,
+            parentTask
+        );
+
+        bool recycledTerminal = controller == null
+            && postRunnerIdentity == 0
+            && exitMetadata.State == 0
+            && preFrame is { Controller: not null, RunnerIdentity: > 0 };
+
+        long runnerIdentity = postRunnerIdentity;
+        int state = exitMetadata.State;
+        string taskStatus = exitMetadata.TaskStatus;
+        string builderException = exitMetadata.BuilderException;
+        if (recycledTerminal)
+        {
+            FloorEventSequenceMoveNextFrame capturedFrame = preFrame!.Value;
+            controller = capturedFrame.Controller!;
+            runnerIdentity = capturedFrame.RunnerIdentity;
+            parentTask ??= capturedFrame.Task ?? stateMachine;
+            taskStatus = string.Empty;
+        }
+        else if (controller == null || builder == null || parentTask == null)
+        {
+            NetherAutoClimbController.LogDiagnostic(
+                "runtime-lifecycle",
+                new("action", "floor-event-sequence-state-machine-exit"),
+                new("accepted", "False"),
+                new("stateMachineType", stateMachine.GetType().FullName ?? stateMachine.GetType().Name),
+                new("detail", "missing-generated-controller-or-builder-task")
+            );
+            return;
+        }
+
+        bool isTerminal = state == -2
+            || recycledTerminal
+            || !string.IsNullOrEmpty(builderException);
+        string terminalDetail = recycledTerminal
+            ? "state-machine-terminal-recycled"
+            : (isTerminal ? "state-machine-terminal" : "state-machine-pending");
+
+        bool accepted;
+        long generation;
+        long floorId;
+        string mode;
+        string detail;
+        lock (_gate)
+        {
+            generation = _floorParentAction != null
+                ? _floorParentGeneration
+                : _runtimeGeneration;
+            floorId = _floorParentAction?.FloorId ?? 0;
+            if (!ReferenceEquals(controller, _floorSelectionController))
+            {
+                accepted = false;
+                mode = "ignored";
+                detail = "controller-not-current";
+            }
+            else if (_floorParentAction != null && _floorParentGeneration > 0)
+            {
+                accepted = _floorEventSequenceTaskFlow.ObserveEventSequenceStateMachineExit(
+                    parentTask,
+                    runnerIdentity,
+                    state,
+                    taskStatus,
+                    builderException,
+                    recycledTerminal
+                );
+                mode = "owned-floor-parent";
+                detail = accepted ? terminalDetail : "state-machine-not-accepted";
+            }
+            else if (_recoveredFloorEventSequenceTaskFlow.IsActive)
+            {
+                accepted = _recoveredFloorEventSequenceTaskFlow.ObserveEventSequenceStateMachineExit(
+                    parentTask,
+                    runnerIdentity,
+                    state,
+                    taskStatus,
+                    builderException,
+                    recycledTerminal
+                );
+                mode = "recovered-active";
+                detail = accepted ? terminalDetail : "state-machine-not-accepted";
+            }
+            else if (_runtimeGeneration > 0)
+            {
+                if (isTerminal)
+                {
+                    _recoveredFloorEventTaskLease.InvalidateRunner(
+                        controller,
+                        _runtimeGeneration,
+                        runnerIdentity
+                    );
+                    accepted = false;
+                    mode = "recovered-candidate";
+                    detail = recycledTerminal
+                        ? "recovered-sequence-terminal-recycled"
+                        : "recovered-sequence-already-terminal";
+                }
+                else
+                {
+                    bool hadBoundPopup = _recoveredFloorEventTaskLease.HasBoundPopup;
+                    accepted = _recoveredFloorEventTaskLease.ObserveSequence(
+                        controller,
+                        _runtimeGeneration,
+                        parentTask,
+                        _popupSequence,
+                        stateMachineObserved: true,
+                        runnerIdentity: runnerIdentity
+                    );
+                    if (accepted && !hadBoundPopup)
+                        ResetFloorEventConfirmationLeases();
+                    mode = "recovered-candidate";
+                    detail = accepted
+                        ? (_recoveredFloorEventTaskLease.HasBoundPopup
+                            ? "correlated-existing-popup"
+                            : "awaiting-correlated-popup")
+                        : "recovered-sequence-not-accepted";
+                }
+            }
+            else
+            {
+                accepted = false;
+                mode = "ignored";
+                detail = "missing-floor-runtime-generation";
+            }
+        }
+
+        NetherAutoClimbController.LogDiagnostic(
+            "runtime-lifecycle",
+            new("action", "floor-event-sequence-state-machine-exit"),
+            new("accepted", accepted.ToString()),
+            new("controllerType", controller.GetType().FullName ?? controller.GetType().Name),
+            new("stateMachineType", stateMachine.GetType().FullName ?? stateMachine.GetType().Name),
+            new("runnerIdentity", runnerIdentity.ToString(CultureInfo.InvariantCulture)),
+            new("state", state.ToString(CultureInfo.InvariantCulture)),
+            new("taskStatus", string.IsNullOrEmpty(taskStatus) ? "-" : taskStatus),
+            new("builderException", string.IsNullOrEmpty(builderException) ? "-" : builderException),
             new("mode", mode),
             new("generation", generation.ToString()),
             new("floorId", floorId.ToString()),
@@ -6401,7 +6670,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         bool adoptedExistingPopup = false;
         long generation = 0;
         long runtimeGeneration;
-        long runnerIdentity = TryGetStartStatusRunnerIdentity(stateMachine);
+        long runnerIdentity = TryGetStateMachineRunnerIdentity(stateMachine);
         string detail;
         CheckpointStartStatusParentSource parentSource;
         lock (_gate)
@@ -6588,17 +6857,15 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return;
         }
 
-        long runnerIdentity = TryGetStartStatusRunnerIdentity(stateMachine, builder);
-        int state = TryReadMember(stateMachine, "__1__state", out object? rawState)
-            && rawState != null
-            && TryConvertInt32(rawState, out int parsedState)
-                ? parsedState
-                : int.MinValue;
-        string taskStatus = TryReadMember(parentTask, "Status", out object? rawStatus)
-            && rawStatus != null
-                ? rawStatus.ToString() ?? string.Empty
-                : string.Empty;
-        string builderException = TryReadBuilderException(builder);
+        long runnerIdentity = TryGetStateMachineRunnerIdentity(stateMachine, builder);
+        StateMachineExitMetadata exitMetadata = ReadStateMachineExitMetadata(
+            stateMachine,
+            builder,
+            parentTask
+        );
+        int state = exitMetadata.State;
+        string taskStatus = exitMetadata.TaskStatus;
+        string builderException = exitMetadata.BuilderException;
         bool terminalFaultObserved = string.Equals(taskStatus, "Faulted", StringComparison.Ordinal)
             || string.Equals(taskStatus, "Canceled", StringComparison.Ordinal)
             || !string.IsNullOrEmpty(builderException);
@@ -6719,7 +6986,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
     }
 
-    private static long TryGetStartStatusRunnerIdentity(
+    private static long TryGetStateMachineRunnerIdentity(
         object stateMachine,
         object? knownBuilder = null
     )
@@ -7009,10 +7276,16 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                         _runtimeGeneration,
                         registration.Popup,
                         registration.Sequence,
-                        out object? recoveredTask
+                        out object? recoveredTask,
+                        out bool recoveredStateMachineObserved,
+                        out long recoveredRunnerIdentity
                     )
                     || recoveredTask == null
-                    || !_recoveredFloorEventSequenceTaskFlow.BeginRecovered(recoveredTask))
+                    || !_recoveredFloorEventSequenceTaskFlow.BeginRecovered(
+                        recoveredTask,
+                        recoveredStateMachineObserved,
+                        recoveredRunnerIdentity
+                    ))
                 {
                     return NetherNativeActionResult.BindingUnavailable(
                         "direct-wait-event-sequence-task-unavailable"
