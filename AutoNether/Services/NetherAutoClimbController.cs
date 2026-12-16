@@ -808,6 +808,13 @@ internal static class NetherAutoClimbController
         switch (native.Kind)
         {
             case NetherNativeActionResultKind.Started:
+                if (State.IsEnabled
+                    && State.PendingAction?.Kind == NetherActionKind.SelectEventOption
+                    && _bridge.HasRecoveredCodeOffer)
+                {
+                    ActivePopupReadiness.Clear();
+                    ObserveRecoveredCodeOffer();
+                }
                 return;
             case NetherNativeActionResultKind.Completed:
                 if (State.PendingAction?.Kind == NetherActionKind.FinishAtCheckpoint)
@@ -1604,7 +1611,7 @@ internal static class NetherAutoClimbController
                 _lockedCombatLane = step.LockedLane ?? _lockedCombatLane;
                 AuditSnapshot(step.Snapshot, "recovered-checkpoint-handoff");
                 LogSnapshotDiagnostic(step.Snapshot, "recovered-checkpoint-handoff");
-                State.ObserveStable(step.Snapshot.Fingerprint);
+                State.CompleteRecoveredCodeOffer(step.Snapshot.Fingerprint);
                 if (State.Phase != NetherAutoClimbPhase.Stable)
                 {
                     FailClosed(
@@ -1632,13 +1639,14 @@ internal static class NetherAutoClimbController
                 _lockedCombatLane = step.LockedLane ?? _lockedCombatLane;
                 AuditSnapshot(step.Snapshot, "recovered-code-completed");
                 LogSnapshotDiagnostic(step.Snapshot, "recovered-code-completed");
-                State.ObserveStable(step.Snapshot.Fingerprint);
+                State.CompleteRecoveredCodeOffer(step.Snapshot.Fingerprint);
                 LogTransition("RECOVERED_CODE completed parent-terminal-and-get");
                 return;
             case NetherRecoveredCodeOfferStepKind.CanceledBeforeInvoke:
                 LogTransition("OFF recovered-code-canceled-before-invoke");
                 return;
             case NetherRecoveredCodeOfferStepKind.CanceledAfterDrain:
+                State.CompleteRecoveredCodeOfferCanceledAfterDrain();
                 LogTransition("OFF recovered-code-canceled-after-native-drain");
                 return;
             case NetherRecoveredCodeOfferStepKind.BindingUnavailable:

@@ -431,6 +431,44 @@ internal sealed class NetherAutoClimbStateMachine
     public bool EnableFromRecoveredCodeOffer() =>
         EnableFromForeground(NetherAutoClimbPhase.Stable);
 
+    /// <summary>
+    /// Completes a recovered HandleStartEventByStatusAsync Code Offer, including one opened as a
+    /// child of a recovered Wait-boundary SelectEventOption sequence, and settles on the fresh
+    /// GET-verified snapshot.
+    /// </summary>
+    public void CompleteRecoveredCodeOffer(NetherSnapshotFingerprint fingerprint)
+    {
+        if (_pendingAction?.Kind == NetherActionKind.SelectEventOption
+            && Phase == NetherAutoClimbPhase.ExecutingNativeAction)
+        {
+            _pendingAction = null;
+            _preActionFingerprint = null;
+            _preActionSnapshot = null;
+        }
+
+        ObserveStable(fingerprint);
+    }
+
+    /// <summary>
+    /// Completes user-disabled draining after a recovered Code Offer opened from a recovered
+    /// SelectEventOption sequence has already finished its native parent and GET refresh.
+    /// </summary>
+    public void CompleteRecoveredCodeOfferCanceledAfterDrain()
+    {
+        if (_pendingAction?.Kind != NetherActionKind.SelectEventOption
+            || Phase != NetherAutoClimbPhase.ExecutingNativeAction)
+        {
+            return;
+        }
+
+        _pendingAction = null;
+        _preActionFingerprint = null;
+        _preActionSnapshot = null;
+        Phase = NetherAutoClimbPhase.Disabled;
+        PauseReason = NetherPauseReason.UserDisabled;
+        PauseDetail = "user-disabled";
+    }
+
     private bool EnableFromForeground(NetherAutoClimbPhase phase)
     {
         if (IsEnabled || _pendingAction != null || IsDrainPhase(Phase))

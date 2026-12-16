@@ -4793,6 +4793,197 @@ public class NetherAutoClimbControllerEndToEndTests
         }
     }
 
+    private static ScriptedRuntimeBridge CreateRecoveredEventCodeOfferBridge() =>
+        new()
+        {
+            CurrentSnapshot = new ScriptedRuntimeBridge().WaitForInteractivePopup,
+            ActivePopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.None,
+                HasRecoveredFloorEventTaskEvidence = true,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                Options = new[]
+                {
+                    new NetherEventOption(1, new[] { new NetherEffect(NetherEffectKind.NetherGoldGain, 1) }),
+                },
+            },
+            EventOptionOpensRecoveredCodeOffer = true,
+            RecoveredCodePopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOffer,
+                OwnerAction = NetherActionKind.RecoveredCodeOffer,
+                OwnerGeneration = 1,
+                Sequence = 1,
+            },
+            CodeCandidates = SafeCodeCandidates(30024),
+        };
+
+    [Fact]
+    public void Production_controller_drives_recovered_code_offer_opened_by_recovered_event_option()
+    {
+        var bridge = CreateRecoveredEventCodeOfferBridge();
+        bridge.RecoveredCodeNativeSteps.Enqueue(
+            NetherBattleResultCodeNativeStep.Completed("scripted-recovered-code-terminal")
+        );
+        bridge.RecoveredCodeParentSteps.Enqueue(
+            NetherNativeActionResult.Completed("scripted-start-status-parent-terminal")
+        );
+        bridge.RecoveredCodeRefreshSteps.Enqueue(
+            NetherNativeActionResult.Completed("scripted-recovered-get-terminal")
+        );
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectEventOption -> ExecutingNativeAction + HasRecoveredCodeOffer
+            Assert.Equal(new[] { NetherActionKind.SelectEventOption }, bridge.Invocations);
+            Assert.Equal(NetherAutoClimbPhase.ExecutingNativeAction, NetherAutoClimbController.Phase);
+            Assert.True(bridge.HasRecoveredCodeOffer);
+
+            NetherAutoClimbController.Update(); // PollPendingNativeAction hands off -> SelectCode
+            Assert.Equal(NetherActionKind.SelectCode, Assert.Single(bridge.RecoveredCodeActions).Kind);
+
+            NetherAutoClimbController.Update(); // code native terminal -> parent
+            NetherAutoClimbController.Update(); // parent terminal -> GET refresh
+            NetherAutoClimbController.Update(); // GET refresh terminal -> Stable
+
+            Assert.False(bridge.HasRecoveredCodeOffer);
+            Assert.Equal(1, bridge.RecoveredCodeCompletedCount);
+            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+            Assert.True(NetherAutoClimbController.IsEnabled);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_hands_off_to_checkpoint_from_recovered_event_code_offer()
+    {
+        var bridge = CreateRecoveredEventCodeOfferBridge();
+        NetherSnapshot checkpoint = bridge.SleepCheckpoint with
+        {
+            Codes = new[]
+            {
+                new NetherCodeState(30024, NetherCodeFamily.Safe, 1)
+                {
+                    Category = NetherCodeCategory.ErosionResistance,
+                    Rarity = 1,
+                },
+            },
+            CodeHash = "30024:1:1",
+        };
+        bridge.RecoveredCheckpointObservation = NetherRecoveredCheckpointObservation.Ready(
+            checkpoint,
+            "scripted-existing-continue-popup"
+        );
+        bridge.RecoveredCodeNativeSteps.Enqueue(
+            NetherBattleResultCodeNativeStep.Completed("scripted-recovered-code-terminal")
+        );
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectEventOption -> ExecutingNativeAction + HasRecoveredCodeOffer
+            NetherAutoClimbController.Update(); // hands off -> SelectCode
+            NetherAutoClimbController.Update(); // code terminal -> parent
+            NetherAutoClimbController.Update(); // parent pending + CheckpointReady -> Continue
+
+            Assert.Equal(NetherActionKind.SelectCode, Assert.Single(bridge.RecoveredCodeActions).Kind);
+            Assert.Equal(1, bridge.RecoveredCheckpointHandoffCount);
+            Assert.False(bridge.HasRecoveredCodeOffer);
+            Assert.Equal(1, bridge.ContinueNativeInvokeCount);
+            Assert.Equal(NetherActionKind.Continue, bridge.Invocations.Last());
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_drains_and_disables_when_f12_turns_off_after_recovered_event_code_invoke()
+    {
+        var bridge = CreateRecoveredEventCodeOfferBridge();
+        bridge.RecoveredCodeNativeSteps.Enqueue(
+            NetherBattleResultCodeNativeStep.Completed("scripted-recovered-code-terminal")
+        );
+        bridge.RecoveredCodeParentSteps.Enqueue(
+            NetherNativeActionResult.Completed("scripted-start-status-parent-terminal")
+        );
+        bridge.RecoveredCodeRefreshSteps.Enqueue(
+            NetherNativeActionResult.Completed("scripted-recovered-get-terminal")
+        );
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectEventOption
+            NetherAutoClimbController.Update(); // hands off -> SelectCode
+            Assert.Equal(NetherActionKind.SelectCode, Assert.Single(bridge.RecoveredCodeActions).Kind);
+
+            NetherAutoClimbController.Toggle(); // user disables mid-flight
+            Assert.False(NetherAutoClimbController.IsEnabled);
+
+            NetherAutoClimbController.Update(); // code terminal -> parent
+            NetherAutoClimbController.Update(); // parent terminal -> refresh
+            NetherAutoClimbController.Update(); // refresh terminal -> CanceledAfterDrain -> Disabled
+
+            Assert.False(bridge.HasRecoveredCodeOffer);
+            Assert.Equal(1, bridge.RecoveredCodeCompletedCount);
+            Assert.Equal(NetherAutoClimbPhase.Disabled, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherPauseReason.UserDisabled, NetherAutoClimbController.PauseReason);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_does_not_invoke_recovered_event_code_offer_when_f12_already_disabled()
+    {
+        var bridge = CreateRecoveredEventCodeOfferBridge();
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectEventOption -> ExecutingNativeAction + HasRecoveredCodeOffer
+            NetherAutoClimbController.Toggle(); // user disables before RecoveredCodeFlow adopts popup
+
+            NetherAutoClimbController.Update();
+            Assert.Empty(bridge.RecoveredCodeActions);
+            Assert.False(NetherAutoClimbController.IsEnabled);
+            Assert.Equal(NetherAutoClimbPhase.ExecutingNativeAction, NetherAutoClimbController.Phase);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
     [Fact]
     public void Production_controller_keeps_unproven_foreground_event_fail_closed_while_play()
     {
@@ -5434,6 +5625,7 @@ public class NetherAutoClimbControllerEndToEndTests
         public List<NetherPlannedAction> BattleResultCodeActions { get; } = new();
         public Queue<NetherBattleResultCodeNativeStep> BattleResultCodeNativeSteps { get; } = new();
         public bool HasRecoveredCodeOffer { get; set; }
+        public bool EventOptionOpensRecoveredCodeOffer { get; set; }
         public NetherRuntimePopupContext? RecoveredCodePopup { get; set; }
         public List<NetherPlannedAction> RecoveredCodeActions { get; } = new();
         public Queue<NetherBattleResultCodeNativeStep> RecoveredCodeNativeSteps { get; } = new();
@@ -6128,6 +6320,8 @@ public class NetherAutoClimbControllerEndToEndTests
                     ActivePopup = InteractivePopup;
                     CurrentSnapshot = AfterInteractive;
                     _eventNativePending = true;
+                    if (EventOptionOpensRecoveredCodeOffer)
+                        HasRecoveredCodeOffer = true;
                     return NetherNativeActionResult.Started("native-event-option");
                 case NetherActionKind.SelectFloor:
                     if (!DelayBattleSnapshotUntilStartTerminal)
@@ -6160,6 +6354,8 @@ public class NetherAutoClimbControllerEndToEndTests
             }
             if (!_eventNativePending)
                 return NetherNativeActionResult.Started("no-direct-native-terminal-yet");
+            if (EventOptionOpensRecoveredCodeOffer && HasRecoveredCodeOffer)
+                return NetherNativeActionResult.Started("awaiting-native-floor-event-sequence-state-machine");
             _eventNativePending = false;
             return NetherNativeActionResult.Completed("native-event-option-terminal");
         }

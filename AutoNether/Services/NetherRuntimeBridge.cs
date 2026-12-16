@@ -3339,6 +3339,13 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     "recovered-code-parent-owner-lost"
                 );
             }
+
+            if (_recoveredFloorEventSequenceTaskFlow.IsActive)
+            {
+                NetherNativeActionResult trailing = ConfirmRecoveredFloorEventTrailingPopups();
+                if (trailing.Kind != NetherNativeActionResultKind.Completed)
+                    return trailing;
+            }
         }
 
         NetherNativeActionResult result = observation.State switch
@@ -3463,6 +3470,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             }
 
             _recoveredCheckpointHandoffPrepared = true;
+            ResetRecoveredFloorEventFlow();
             return NetherNativeActionResult.Completed(
                 "existing-checkpoint-handoff-prepared:sequence=" + registration.Sequence
             );
@@ -3509,6 +3517,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         {
             generation = _startStatusCodeGeneration;
             ClearRecoveredCodeOfferCore();
+            ResetRecoveredFloorEventFlow();
         }
         NetherAutoClimbController.LogDiagnostic(
             "runtime-lifecycle",
@@ -3792,34 +3801,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     return treasureConfirm;
                 }
 
-                NetherNativeActionResult contentConfirm = ConfirmContentAcquiredPopupIfNeeded(
-                    recovered: true
-                );
-                if (contentConfirm.Kind != NetherNativeActionResultKind.Completed)
-                {
-                    if (contentConfirm.Kind != NetherNativeActionResultKind.Started)
-                        ResetRecoveredFloorEventFlow();
-                    return contentConfirm;
-                }
-
-                NetherNativeActionResult hintConfirm = ConfirmFloorEventHintPopupIfNeeded(
-                    recovered: true
-                );
-                if (hintConfirm.Kind != NetherNativeActionResultKind.Completed)
-                {
-                    if (hintConfirm.Kind != NetherNativeActionResultKind.Started)
-                        ResetRecoveredFloorEventFlow();
-                    return hintConfirm;
-                }
-
-                NetherNativeActionResult erosionNotificationConfirm =
-                    ConfirmErosionPointNotificationPopupIfNeeded(recovered: true);
-                if (erosionNotificationConfirm.Kind != NetherNativeActionResultKind.Completed)
-                {
-                    if (erosionNotificationConfirm.Kind != NetherNativeActionResultKind.Started)
-                        ResetRecoveredFloorEventFlow();
-                    return erosionNotificationConfirm;
-                }
+                NetherNativeActionResult trailing = ConfirmRecoveredFloorEventTrailingPopups();
+                if (trailing.Kind != NetherNativeActionResultKind.Completed)
+                    return trailing;
 
                 NetherNativeActionResult recovered = _recoveredFloorEventSequenceTaskFlow.Pump(
                     PollResultTask
@@ -7138,6 +7122,40 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             new("popupType", popup.GetType().FullName ?? popup.GetType().Name),
             new("taskType", resultTask.GetType().FullName ?? resultTask.GetType().Name)
         );
+    }
+
+    private NetherNativeActionResult ConfirmRecoveredFloorEventTrailingPopups()
+    {
+        NetherNativeActionResult contentConfirm = ConfirmContentAcquiredPopupIfNeeded(
+            recovered: true
+        );
+        if (contentConfirm.Kind != NetherNativeActionResultKind.Completed)
+        {
+            if (contentConfirm.Kind != NetherNativeActionResultKind.Started)
+                ResetRecoveredFloorEventFlow();
+            return contentConfirm;
+        }
+
+        NetherNativeActionResult hintConfirm = ConfirmFloorEventHintPopupIfNeeded(
+            recovered: true
+        );
+        if (hintConfirm.Kind != NetherNativeActionResultKind.Completed)
+        {
+            if (hintConfirm.Kind != NetherNativeActionResultKind.Started)
+                ResetRecoveredFloorEventFlow();
+            return hintConfirm;
+        }
+
+        NetherNativeActionResult erosionNotificationConfirm =
+            ConfirmErosionPointNotificationPopupIfNeeded(recovered: true);
+        if (erosionNotificationConfirm.Kind != NetherNativeActionResultKind.Completed)
+        {
+            if (erosionNotificationConfirm.Kind != NetherNativeActionResultKind.Started)
+                ResetRecoveredFloorEventFlow();
+            return erosionNotificationConfirm;
+        }
+
+        return NetherNativeActionResult.Completed("no-recovered-floor-event-trailing-popups");
     }
 
     private void ResetRecoveredFloorEventFlow()
