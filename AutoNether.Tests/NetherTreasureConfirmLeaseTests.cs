@@ -192,6 +192,50 @@ public sealed class NetherTreasureConfirmLeaseTests
         }
     }
 
+    [Fact]
+    public void Pending_and_faulted_treasure_confirm_task_gate_skip_invocation_and_surface_fault()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            InitializeOwnedFloorParent(bridge);
+            ObserveFloorEventSequenceTask(bridge, new MutableNativeTask { Status = "Pending" });
+
+            object popup = new object();
+            RegisterTreasurePopup(bridge, popup, ownerAction: NetherActionKind.SelectFloor, ownerGeneration: 7);
+
+            NetherTreasureConfirmLease lease = GetPrivateField<NetherTreasureConfirmLease>(bridge, "_treasureConfirmLease");
+            var owner = new NetherTreasureConfirmOwner(
+                popup,
+                NetherActionKind.SelectFloor,
+                OwnerGeneration: 7,
+                RuntimeGeneration: GetPrivateField<long>(bridge, "_runtimeGeneration"),
+                Sequence: GetPrivateField<long>(bridge, "_popupSequence")
+            );
+            Assert.True(lease.Begin(owner));
+
+            var confirmTask = new MutableNativeTask { Status = "Pending" };
+            SetPrivateField(bridge, "_treasureConfirmTask", confirmTask);
+
+            NetherNativeActionResult pending = bridge.PollFloorParent();
+            Assert.Equal(NetherNativeActionResultKind.Started, pending.Kind);
+            Assert.Equal("awaiting-native-result", pending.Detail);
+            Assert.Equal(NetherTreasureConfirmStage.AwaitingSkipInvocation, lease.Stage);
+            Assert.Same(confirmTask, GetPrivateField<object?>(bridge, "_treasureConfirmTask"));
+
+            confirmTask.Status = "Faulted";
+            NetherNativeActionResult faulted = bridge.PollFloorParent();
+            Assert.Equal(NetherNativeActionResultKind.UnknownOutcome, faulted.Kind);
+            Assert.Equal("native-result-faulted", faulted.Detail);
+            Assert.Equal(NetherTreasureConfirmStage.AwaitingSkipInvocation, lease.Stage);
+            Assert.Null(GetPrivateField<object?>(bridge, "_treasureConfirmTask"));
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
     private static void InitializeOwnedFloorParent(NetherRuntimeBridge bridge)
     {
         RegisterFloorSelection(bridge);
