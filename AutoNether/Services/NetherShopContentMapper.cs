@@ -49,18 +49,36 @@ internal static class NetherShopContentMapper
 {
     private const int ItemContentType = 30;
     private const int LimitedItemContentType = 31;
+    private const long Nether2LensItemId = 110001;
+    private const int Nether2LensItemType = 110;
+    private const long Nether2GoldBagFirstItemId = 210421;
+    private const long Nether2GoldBagLastItemId = 210428;
+    private const int Nether2GoldBagCost = 300;
+    private const int EquipmentBagItemType = 91;
 
     private static bool IsKnownNonItem(NetherRawShopContent row) => row.RawContentType switch
     {
-        160 => NetherEventNativeMapping.IsCodeOfferContentId(row.ItemId),
+        160 => NetherEventNativeMapping.IsShopCodeContentId(row.ItemId),
         165 or 166 => NetherEventNativeMapping.IsValidResourceContentId(row.ItemId),
         _ => false,
     };
 
+    private static bool IsNether2GoldBag(
+        NetherRawShopContent row,
+        NetherShopItemMaster item,
+        NetherRunKind runKind
+    ) => runKind == NetherRunKind.Nether2
+        && row.UsesNetherGold
+        && row.Price == Nether2GoldBagCost
+        && item.ItemType == EquipmentBagItemType
+        && item.ItemId is >= Nether2GoldBagFirstItemId and <= Nether2GoldBagLastItemId
+        && item.Rarity == NetherRewardRarity.Gold;
+
     public static NetherShopContentMapResult Map(
         IReadOnlyList<NetherRawShopContent> rows,
         IReadOnlyDictionary<long, NetherShopItemMaster> itemById,
-        NetherStrategyTypedSemanticProviderEvidence? typedSemanticProvider = null
+        NetherStrategyTypedSemanticProviderEvidence? typedSemanticProvider = null,
+        NetherRunKind runKind = NetherRunKind.Nether1
     )
     {
         if (rows == null)
@@ -128,18 +146,35 @@ internal static class NetherShopContentMapper
                 out int typedItemType,
                 out NetherRewardRarity typedRarity
             );
+            bool isNether2GoldBag = !typedCanonical && IsNether2GoldBag(row, item, runKind);
+            bool isKnownLens = item.ItemId == Nether2LensItemId && item.ItemType == Nether2LensItemType;
+            NetherCanonicalRewardTier resolvedTier = typedCanonical
+                ? tier
+                : isNether2GoldBag
+                    ? NetherCanonicalRewardTier.Nether2GoldBag
+                    : NetherCanonicalRewardTier.Unknown;
+            int resolvedItemType = typedCanonical
+                ? typedItemType
+                : isNether2GoldBag || isKnownLens
+                    ? item.ItemType
+                    : 0;
+            NetherRewardRarity resolvedRarity = typedCanonical
+                ? typedRarity
+                : isNether2GoldBag
+                    ? item.Rarity
+                    : NetherRewardRarity.NoEffect;
             mapped.Add(new NetherShopContent(
                 row.ContentId,
                 row.ItemId,
-                typedCanonical ? typedItemType : 0,
-                typedCanonical ? typedRarity : NetherRewardRarity.NoEffect,
+                resolvedItemType,
+                resolvedRarity,
                 row.Price,
                 row.UsesNetherGold,
                 row.Amount,
                 known: true
             )
             {
-                CanonicalRewardTier = typedCanonical ? tier : NetherCanonicalRewardTier.Unknown,
+                CanonicalRewardTier = resolvedTier,
                 RawItemType = item.ItemType,
                 RawRarity = item.Rarity,
                 RawContentType = row.RawContentType,

@@ -7,6 +7,11 @@ using System.Linq;
 
 namespace AutoNether.Services;
 
+internal readonly record struct NetherFloorEventRelationMasterRow(
+    long MapFloorMasterId,
+    long EventId
+);
+
 /// <summary>
 /// Exact non-localized fields copied from one <c>MNetherFloorEvents</c> row.  The four part
 /// fields are option references, not effect targets. The selected row is resolved with the same
@@ -45,6 +50,12 @@ internal readonly record struct NetherFloorEventPartMasterRow(
 )
 {
     public bool HasRequiredFields { get; init; } = true;
+    public int ConditionType { get; init; }
+    public long ConditionParameter { get; init; }
+    public long SuccessEventPartId { get; init; }
+    public long FailureEventPartId { get; init; }
+    public long LotteryContentId { get; init; }
+    public int LotteryAmount { get; init; }
 }
 
 internal enum NetherInteractivePartialDeathObjectiveKind
@@ -151,6 +162,11 @@ internal sealed record NetherInteractiveFloorPreEntrySafetyInput(
     /// </summary>
     public IReadOnlyList<NetherStrategyItemMasterRow>? ItemRows { get; init; }
     public IReadOnlyList<NetherStrategyBattleMasterRow>? BattleRows { get; init; }
+    /// <summary>
+    /// Optional <c>MNetherFloorEventRelations</c> rows. When <c>FloorExtendId == 0</c>, relation
+    /// links resolve the real possible events (e.g. Map 2 Treasures 715/716 instead of dummy rows).
+    /// </summary>
+    public IReadOnlyList<NetherFloorEventRelationMasterRow>? EventRelationRows { get; init; }
     /// <summary>
     /// Optional authoritative semantic provider. The native capture currently supplies no
     /// provider because its item/battle rows expose only raw fields; absent or ambiguous evidence
@@ -478,6 +494,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 input.EventRows,
                 input.FloorMasterId,
                 input.FloorExtendId,
+                input.EventRelationRows,
                 out IReadOnlyList<NetherFloorEventMasterRow>? resolvedRows,
                 out string eventError
             ))
@@ -565,6 +582,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         IReadOnlyList<NetherFloorEventMasterRow>? rows,
         long floorMasterId,
         long floorExtendId,
+        IReadOnlyList<NetherFloorEventRelationMasterRow>? relationRows,
         out IReadOnlyList<NetherFloorEventMasterRow>? possibleRows,
         out string error
     )
@@ -579,6 +597,43 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         {
             error = "missing-m-nether-floor-events";
             return false;
+        }
+
+        if (floorExtendId == 0 && relationRows != null && relationRows.Count > 0)
+        {
+            HashSet<long> linkedEventIds = relationRows
+                .Where(relation => relation.MapFloorMasterId == floorMasterId && relation.EventId > 0)
+                .Select(relation => relation.EventId)
+                .ToHashSet();
+            if (linkedEventIds.Count > 0)
+            {
+                var linked = new List<NetherFloorEventMasterRow>();
+                foreach (NetherFloorEventMasterRow row in rows)
+                {
+                    if (!linkedEventIds.Contains(row.EventId))
+                        continue;
+                    if (!row.HasRequiredFields
+                        || row.EventId <= 0
+                        || row.MapFloorMasterId <= 0
+                        || row.Weight < 0
+                        || row.Type < 0)
+                    {
+                        error = "invalid-resolved-m-nether-floor-event:"
+                            + row.EventId.ToString(CultureInfo.InvariantCulture);
+                        return false;
+                    }
+                    linked.Add(row);
+                }
+                if (linked.Count == 0)
+                {
+                    error = "missing-relation-m-nether-floor-event:"
+                        + floorMasterId.ToString(CultureInfo.InvariantCulture);
+                    return false;
+                }
+                possibleRows = linked;
+                error = string.Empty;
+                return true;
+            }
         }
 
         NetherFloorEventMasterRow? resolved = null;

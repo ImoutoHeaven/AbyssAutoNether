@@ -34,13 +34,27 @@ internal static class NetherEventNativeMapping
             return true;
         }
 
-        if (rawType is < 1 or > 8 || parameter < 0 || parameter > int.MaxValue)
+        if (rawType is < 1 or > 18 || parameter < 0 || parameter > int.MaxValue)
         {
             detail = "unsupported-event-target-type-or-parameter:" + rawType;
             return false;
         }
 
-        kind = (NetherEffectKind)rawType;
+        kind = rawType switch
+        {
+            <= 8 => (NetherEffectKind)rawType,
+            9 => NetherEffectKind.AddHappeningCode,
+            10 => NetherEffectKind.SubHappeningCode,
+            11 => NetherEffectKind.SubNetherGoldRatio,
+            12 => NetherEffectKind.SellCode,
+            13 => NetherEffectKind.LimitHp,
+            14 => NetherEffectKind.AddRandomCode,
+            15 => NetherEffectKind.ToRoulette,
+            16 => NetherEffectKind.ToDamageCheckBattle,
+            17 => NetherEffectKind.ToTimeAttackBattle,
+            18 => NetherEffectKind.ChangeRoute,
+            _ => NetherEffectKind.Unknown,
+        };
         if (kind == NetherEffectKind.AbyssCodeTransform && parameter != 0)
         {
             // Fresh native evidence proves only the raw integer fields and the target_type=7
@@ -57,6 +71,49 @@ internal static class NetherEventNativeMapping
     }
 
     public static bool IsCodeOfferContentId(long contentId) => contentId == 0;
+
+    public static bool IsShopCodeContentId(long contentId) => contentId >= 0;
+
+    public static bool IsZeroEffectPart(NetherFloorEventPartMasterRow part) =>
+        part.TargetType1 == 0 && part.SelectParameter1 == 0
+        && part.TargetType2 == 0 && part.SelectParameter2 == 0
+        && part.TargetType3 == 0 && part.SelectParameter3 == 0
+        && part.ContentType == 0 && part.ContentId == 0 && part.Amount == 0
+        && part.LotteryContentId == 0 && part.LotteryAmount == 0;
+
+    /// <summary>
+    /// Exact port of MNetherFloorEventPartsExtensions.IsChoiceSelectable (RVA 0x4AC3C90).
+    /// ConditionType: 1=NetherGoldOver, 2=HasHappeningCode, 3=HasCode (normal only), 4=NetherKeyOver.
+    /// Target SubHappeningCode(10) also requires happeningCodeCount >= select parameter.
+    /// </summary>
+    public static bool IsChoiceSelectable(
+        NetherFloorEventPartMasterRow part,
+        int gold,
+        int key,
+        int normalCodeCount,
+        int happeningCodeCount
+    )
+    {
+        bool conditionMet = part.ConditionType switch
+        {
+            0 => true,
+            1 => gold >= part.ConditionParameter,
+            2 => happeningCodeCount >= part.ConditionParameter,
+            3 => normalCodeCount >= part.ConditionParameter,
+            4 => key >= part.ConditionParameter,
+            _ => false,
+        };
+        if (!conditionMet)
+            return false;
+
+        if (part.TargetType1 == 10 && happeningCodeCount < part.SelectParameter1)
+            return false;
+        if (part.TargetType2 == 10 && happeningCodeCount < part.SelectParameter2)
+            return false;
+        if (part.TargetType3 == 10 && happeningCodeCount < part.SelectParameter3)
+            return false;
+        return true;
+    }
 
     public static bool IsValidResourceContentId(long contentId) => contentId >= 0;
 

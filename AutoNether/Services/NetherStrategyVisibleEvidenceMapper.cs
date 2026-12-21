@@ -446,6 +446,8 @@ internal static class NetherStrategyVisibleEvidenceMapper
                     break;
                 case NetherFloorNodeType.Event:
                 case NetherFloorNodeType.Recovery:
+                case NetherFloorNodeType.Roulette:
+                case NetherFloorNodeType.GreedAltar:
                     AppendFloorEvents(
                         rows,
                         floor,
@@ -803,7 +805,36 @@ internal static class NetherStrategyVisibleEvidenceMapper
     {
         if (part.ContentType == 0)
         {
-            bool knownAbsent = part.ContentId == 0 && part.Amount == 0;
+            if (part.LotteryContentId > 0 && part.LotteryAmount > 0)
+            {
+                return new NetherStrategyVisibleEventEffectEvidence(
+                    NetherStrategyVisibleEventEffectSource.Content,
+                    part.ContentType,
+                    part.LotteryContentId
+                )
+                {
+                    ContentId = part.LotteryContentId,
+                    Amount = part.LotteryAmount,
+                    EffectKind = NetherEffectKind.OpaqueLotteryReward,
+                    IsPresent = true,
+                    IsKnown = true,
+                };
+            }
+            bool knownAbsent = part.ContentId == 0 && part.Amount == 0
+                && part.LotteryContentId == 0 && part.LotteryAmount == 0;
+            if (knownAbsent && NetherEventNativeMapping.IsZeroEffectPart(part))
+            {
+                return new NetherStrategyVisibleEventEffectEvidence(
+                    NetherStrategyVisibleEventEffectSource.Content,
+                    part.ContentType,
+                    0
+                )
+                {
+                    EffectKind = NetherEffectKind.NoOp,
+                    IsPresent = false,
+                    IsKnown = true,
+                };
+            }
             return new NetherStrategyVisibleEventEffectEvidence(
                 NetherStrategyVisibleEventEffectSource.Content,
                 part.ContentType,
