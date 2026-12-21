@@ -100,6 +100,21 @@ internal static class NetherCanonicalRewardTierProvider
         && content.Price == 300
         && content.CanonicalRewardTier == NetherCanonicalRewardTier.GoldRankFive;
 
+    internal static bool IsEligibleNether2GoldBagShopContent(NetherShopContent content) =>
+        content.Known
+        && content.ContentId > 0
+        && content.ItemId > 0
+        && content.ItemType == 91
+        && content.Amount > 0
+        && content.UsesNetherGold
+        && content.Price == 300
+        && content.CanonicalRewardTier == NetherCanonicalRewardTier.Nether2GoldBag;
+
+    internal static bool IsEligibleBagShopContent(NetherShopContent content, NetherRunKind runKind) =>
+        runKind == NetherRunKind.Nether2
+            ? IsEligibleNether2GoldBagShopContent(content)
+            : IsCanonicalGoldRankFiveShopContent(content);
+
     internal static bool IsCanonicalGoldRankFiveShopRow(NetherStrategyVisibleContentRow? row) =>
         row != null
         && row.Kind == NetherStrategyVisibleContentKind.ShopInventory
@@ -111,6 +126,23 @@ internal static class NetherCanonicalRewardTierProvider
         && row.Cost == 300
         && row.UsesNetherGold
         && row.CanonicalRewardTier == NetherCanonicalRewardTier.GoldRankFive;
+
+    internal static bool IsEligibleNether2GoldBagShopRow(NetherStrategyVisibleContentRow? row) =>
+        row != null
+        && row.Kind == NetherStrategyVisibleContentKind.ShopInventory
+        && row.IsKnown
+        && row.MasterRowId > 0
+        && row.ContentId > 0
+        && row.ItemType == 91
+        && row.Amount > 0
+        && row.Cost == 300
+        && row.UsesNetherGold
+        && row.CanonicalRewardTier == NetherCanonicalRewardTier.Nether2GoldBag;
+
+    internal static bool IsEligibleBagShopRow(NetherStrategyVisibleContentRow? row, NetherRunKind runKind) =>
+        runKind == NetherRunKind.Nether2
+            ? IsEligibleNether2GoldBagShopRow(row)
+            : IsCanonicalGoldRankFiveShopRow(row);
 
     internal static bool IsAuthoritativeShopKeyRow(NetherStrategyVisibleContentRow? row) =>
         row != null
@@ -199,6 +231,7 @@ internal sealed record NetherRankFiveKeyProcurementInput(
     IReadOnlyList<NetherStrategyVisibleContentRow> ContentRows
 )
 {
+    public NetherTreasureMode EffectiveTreasureMode { get; init; } = NetherTreasureMode.KeyOnly;
     /// <summary>
     /// The selected route includes the already-entered current node so that source and objective
     /// identities retain their exact path positions. That node is context, not a future action;
@@ -255,6 +288,14 @@ internal sealed class NetherRankFiveKeyProcurementPolicy
             || input.ContentRows == null)
         {
             return NetherRankFiveKeyProcurementDecision.Unknown("rank-five-procurement-input-invalid");
+        }
+        if (input.EffectiveTreasureMode == NetherTreasureMode.Avoid)
+        {
+            return new NetherRankFiveKeyProcurementDecision
+            {
+                IsKnown = true,
+                Detail = "treasure-mode-avoid:zero-key-commitments",
+            };
         }
         if (input.CurrentTreasureKeys > 0)
         {

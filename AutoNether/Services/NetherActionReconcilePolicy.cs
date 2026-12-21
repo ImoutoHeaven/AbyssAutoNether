@@ -321,14 +321,20 @@ internal static class NetherActionReconcilePolicy
 
         try
         {
-            if (action.EventCommitment is NetherEventCommitment exactCommitment
-                && (after.ErosionPoint != exactCommitment.ProjectedErosion
-                    || exactCommitment.ProjectedNetherGold is not int projectedGold
-                    || after.NetherGold != projectedGold
-                    || exactCommitment.ProjectedTreasureKeys is not int projectedKeys
-                    || after.TreasureKeyCount != projectedKeys))
+            bool hasOpaqueLottery = action.ExpectedEffects.Any(effect =>
+                effect.Kind == NetherEffectKind.OpaqueLotteryReward);
+            if (action.EventCommitment is NetherEventCommitment exactCommitment)
             {
-                return UnchangedOrAmbiguous(before, after);
+                bool goldOk = exactCommitment.ProjectedNetherGold is int projectedGold
+                    && (hasOpaqueLottery
+                        ? after.NetherGold >= projectedGold
+                        : after.NetherGold == projectedGold);
+                bool keysOk = exactCommitment.ProjectedTreasureKeys is int projectedKeys
+                    && (hasOpaqueLottery
+                        ? after.TreasureKeyCount >= projectedKeys
+                        : after.TreasureKeyCount == projectedKeys);
+                if (after.ErosionPoint != exactCommitment.ProjectedErosion || !goldOk || !keysOk)
+                    return UnchangedOrAmbiguous(before, after);
             }
 
             int erosionDelta = action.HasExpectedErosionDelta
@@ -342,6 +348,8 @@ internal static class NetherActionReconcilePolicy
             int goldDelta = action.ExpectedEffects.Sum(effect => effect.Kind switch
             {
                 NetherEffectKind.NetherGoldUsed => -effect.Amount,
+                NetherEffectKind.SubNetherGoldRatio =>
+                    -(int)((long)before.NetherGold * Math.Clamp(effect.Amount, 0, 1000) / 1000L),
                 NetherEffectKind.NetherGoldGain => effect.Amount,
                 _ => 0,
             });
@@ -366,9 +374,11 @@ internal static class NetherActionReconcilePolicy
             if (action.TargetCharacterId < 0)
                 return NetherActionOutcome.Ambiguous;
 
+            int expectedGold = checked(before.NetherGold + goldDelta);
+            int expectedKeys = checked(before.TreasureKeyCount + keyDelta);
             bool resourcesMatch = after.ErosionPoint == checked(before.ErosionPoint + erosionDelta)
-                && after.NetherGold == checked(before.NetherGold + goldDelta)
-                && after.TreasureKeyCount == checked(before.TreasureKeyCount + keyDelta);
+                && (hasOpaqueLottery ? after.NetherGold >= expectedGold : after.NetherGold == expectedGold)
+                && (hasOpaqueLottery ? after.TreasureKeyCount >= expectedKeys : after.TreasureKeyCount == expectedKeys);
             if (!resourcesMatch)
                 return UnchangedOrAmbiguous(before, after);
 
@@ -403,6 +413,18 @@ internal static class NetherActionReconcilePolicy
                     // separate owned CodeTransform/CodeOffer stages prove the mutation.
                     case NetherEffectKind.AbyssCodeTransform:
                     case NetherEffectKind.AbyssCodeOffer:
+                    case NetherEffectKind.NoOp:
+                    case NetherEffectKind.OpaqueLotteryReward:
+                    case NetherEffectKind.AddHappeningCode:
+                    case NetherEffectKind.SubHappeningCode:
+                    case NetherEffectKind.SubNetherGoldRatio:
+                    case NetherEffectKind.SellCode:
+                    case NetherEffectKind.LimitHp:
+                    case NetherEffectKind.AddRandomCode:
+                    case NetherEffectKind.ToRoulette:
+                    case NetherEffectKind.ToDamageCheckBattle:
+                    case NetherEffectKind.ToTimeAttackBattle:
+                    case NetherEffectKind.ChangeRoute:
                         break;
                     case NetherEffectKind.Battle:
                         if (after.Status != NetherSessionStatus.Battle)
@@ -482,16 +504,37 @@ internal static class NetherActionReconcilePolicy
             return NetherActionOutcome.Ambiguous;
         }
 
-        // Native Apply consumes the server's absolute A.amount, then removes R.id.  Without the
-        // exact NetherFixCodeResponseEntity, a selected ID that was already active (including
-        // same-ID replacement) cannot be distinguished from overwrite/no-op/remove semantics by
-        // comparing two active snapshots.  The policy does not generate this path; recovered or
-        // manual actions therefore remain fail-closed instead of assuming Amount + 1.
-        if (beforeCodes.ContainsKey(action.CodeId)
-            || action.ReplaceCodeId == action.CodeId)
+        // In-place code level-up (Nether2 / multi-level codes): picking an already-owned code with
+        // ReplaceCodeId == 0 increments its PossessionAmount (NetherCodeLevel) by 1.
+        if (beforeCodes.TryGetValue(action.CodeId, out NetherCodeState? ownedBefore))
         {
-            return NetherActionOutcome.Ambiguous;
+            bool allowLevelUp = before.RunKind == NetherRunKind.Nether2 || ownedBefore.MaxLevel > 1;
+            if (!allowLevelUp
+                || action.ReplaceCodeId != 0
+                || !afterCodes.TryGetValue(action.CodeId, out NetherCodeState? upgradedAfter)
+                || upgradedAfter.PossessionAmount != ownedBefore.PossessionAmount + 1
+                || !beforeCodes.Keys.ToHashSet().SetEquals(afterCodes.Keys))
+            {
+                return NetherActionOutcome.Ambiguous;
+            }
+            foreach ((long codeId, NetherCodeState codeBefore) in beforeCodes)
+            {
+                if (codeId == action.CodeId)
+                    continue;
+                if (!afterCodes.TryGetValue(codeId, out NetherCodeState? codeAfter)
+                    || !string.Equals(
+                        NetherCodeIdentity.Create(codeBefore),
+                        NetherCodeIdentity.Create(codeAfter),
+                        StringComparison.Ordinal
+                    ))
+                {
+                    return UnchangedOrAmbiguous(before, after);
+                }
+            }
+            return NetherActionOutcome.Applied;
         }
+        if (action.ReplaceCodeId == action.CodeId)
+            return NetherActionOutcome.Ambiguous;
 
         var expectedIds = new HashSet<long>(beforeCodes.Keys);
         if (action.ReplaceCodeId > 0)
@@ -555,11 +598,17 @@ internal static class NetherActionReconcilePolicy
         if (action.TicketCost <= 0
             || (!hasPredictedDestination && !hasServerAssignedDestination)
             || action.ExpectedSegmentFloorLevel <= 0
-            || before.TicketCount < action.TicketCost)
+            || before.AvailablePlayCount < action.TicketCost)
         {
             return NetherActionOutcome.Ambiguous;
         }
 
+        (int useFree, int useTicket) = NetherPlayResourcePolicy.SplitConsumption(
+            before.RunKind,
+            before.FreePlayStack,
+            before.TicketCount,
+            action.TicketCost
+        );
         bool destinationApplied = hasPredictedDestination
             ? after.MapId == action.ExpectedMapId
                 && after.CurrentFloorId == action.ExpectedFloorId
@@ -567,7 +616,10 @@ internal static class NetherActionReconcilePolicy
                 && after.CurrentFloorId > 0
                 && (after.MapId != before.MapId
                     || after.CurrentFloorId != before.CurrentFloorId);
-        return after.TicketCount == before.TicketCount - action.TicketCost
+        bool freeStackOk = before.RunKind != NetherRunKind.Nether2
+            || after.FreePlayStack == before.FreePlayStack - useFree;
+        return after.TicketCount == before.TicketCount - useTicket
+            && freeStackOk
             && destinationApplied
             && after.FloorLevel == action.ExpectedSegmentFloorLevel
                 ? NetherActionOutcome.Applied
@@ -639,23 +691,38 @@ internal static class NetherActionReconcilePolicy
     {
         if (action.ReplaceCodeId <= 0)
             return NetherActionOutcome.Ambiguous;
-        HashSet<long>? beforeIds = TryGetCodeIds(before);
-        HashSet<long>? afterIds = TryGetCodeIds(after);
-        if (beforeIds == null || afterIds == null
-            || !beforeIds.Contains(action.ReplaceCodeId)
-            || afterIds.Contains(action.ReplaceCodeId)
-            || beforeIds.Count != afterIds.Count
+        Dictionary<long, NetherCodeState>? beforeCodes = TryGetCodeMap(before);
+        Dictionary<long, NetherCodeState>? afterCodes = TryGetCodeMap(after);
+        if (beforeCodes == null || afterCodes == null
+            || !beforeCodes.ContainsKey(action.ReplaceCodeId)
+            || afterCodes.ContainsKey(action.ReplaceCodeId)
             || string.Equals(before.CodeHash, after.CodeHash, StringComparison.Ordinal))
         {
             return UnchangedOrAmbiguous(before, after);
         }
 
-        if (beforeIds.Where(id => id != action.ReplaceCodeId).Any(id => !afterIds.Contains(id))
-            || afterIds.Count(id => !beforeIds.Contains(id)) != 1)
-        {
+        if (beforeCodes.Keys.Where(id => id != action.ReplaceCodeId).Any(id => !afterCodes.ContainsKey(id)))
             return UnchangedOrAmbiguous(before, after);
+
+        // Case 1: transform produced a new distinct code.
+        if (afterCodes.Count == beforeCodes.Count
+            && afterCodes.Keys.Count(id => !beforeCodes.ContainsKey(id)) == 1)
+        {
+            return NetherActionOutcome.Applied;
         }
-        return NetherActionOutcome.Applied;
+        // Case 2: transform produced an already-owned code (duplicate-output level-up).
+        if (afterCodes.Count == beforeCodes.Count - 1)
+        {
+            int leveledUp = beforeCodes
+                .Where(pair => pair.Key != action.ReplaceCodeId)
+                .Count(pair => afterCodes[pair.Key].PossessionAmount == pair.Value.PossessionAmount + 1);
+            int unchanged = beforeCodes
+                .Where(pair => pair.Key != action.ReplaceCodeId)
+                .Count(pair => afterCodes[pair.Key].PossessionAmount == pair.Value.PossessionAmount);
+            if (leveledUp == 1 && unchanged == beforeCodes.Count - 2)
+                return NetherActionOutcome.Applied;
+        }
+        return UnchangedOrAmbiguous(before, after);
     }
 
     private static NetherActionOutcome EvaluateCodeTransformThenSelect(

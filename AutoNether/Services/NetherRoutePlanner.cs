@@ -52,6 +52,7 @@ internal sealed record NetherRouteSafetyContext
         EventProcurementCommitments { get; init; } =
         new Dictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget>();
     public NetherStrategyVisibleMapEvidence? VisibleMap { get; init; }
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
     /// <summary>
     /// Snapshot-scoped interactive capture used to bind an Event battle route candidate to the
     /// typed projected HP/erosion/ownership proof. A missing or stale result never authorizes a
@@ -338,7 +339,14 @@ internal sealed class NetherRoutePlanner
                 ));
                 continue;
             }
-            if (!IsBelowHardErosionLimit(snapshot.ErosionPoint, context.MinimumWorstCaseErosion(candidate.NodeId)))
+            int hardErosionLimit = context.RunKind == NetherRunKind.Nether2
+                ? (context.StrategySettings?.Nether2MaxErosionLimit ?? 99) + 1
+                : 100;
+            if (!IsBelowHardErosionLimit(
+                    snapshot.ErosionPoint,
+                    context.MinimumWorstCaseErosion(candidate.NodeId),
+                    hardErosionLimit
+                ))
             {
                 UpdateCandidateAudit(audit, Reject(
                     candidate.NodeId,
@@ -721,11 +729,11 @@ internal sealed class NetherRoutePlanner
         return reachable;
     }
 
-    private static bool IsBelowHardErosionLimit(int current, int worstCaseDelta)
+    private static bool IsBelowHardErosionLimit(int current, int worstCaseDelta, int hardLimit = 100)
     {
         try
         {
-            return checked(current + worstCaseDelta) < 100;
+            return checked(current + worstCaseDelta) < hardLimit;
         }
         catch (OverflowException)
         {
@@ -917,7 +925,9 @@ internal sealed class NetherRoutePlanner
                 rationale = "semantic-vector-unknown";
                 return 0;
             }
-            int semantic = leftVector.CompareTo(rightVector, researchIncomplete);
+            bool avoidTreasure = context.StrategySettings?.EffectiveTreasureMode(context.RunKind)
+                == NetherTreasureMode.Avoid;
+            int semantic = leftVector.CompareTo(rightVector, researchIncomplete, avoidTreasure);
             if (semantic != 0)
             {
                 rationale = "semantic-vector";
@@ -925,6 +935,17 @@ internal sealed class NetherRoutePlanner
             }
 
             // These are true route-vector tie breaks only. Safety was already filtered above.
+            if (context.RunKind == NetherRunKind.Nether2
+                && right.Horizon?.HappeningCrossings is int rightCrossings
+                && left.Horizon?.HappeningCrossings is int leftCrossings)
+            {
+                int crossings = rightCrossings.CompareTo(leftCrossings);
+                if (crossings != 0)
+                {
+                    rationale = "happening-crossings";
+                    return crossings;
+                }
+            }
             int peak = right.Horizon?.PeakErosion is int rightPeak
                 && left.Horizon?.PeakErosion is int leftPeak
                     ? rightPeak.CompareTo(leftPeak)

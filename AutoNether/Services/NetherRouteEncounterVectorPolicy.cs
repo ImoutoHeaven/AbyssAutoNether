@@ -28,6 +28,7 @@ internal sealed record NetherRouteEncounterVector
     public int RecoveryCount { get; init; }
     public int IneligibleShopCount { get; init; }
     public int OtherTreasureCount { get; init; }
+    public int AvoidedTreasureCount { get; init; }
 
     /// <summary>
     /// Returns the first non-empty semantic tier in the same order used by CompareTo. This is an
@@ -68,12 +69,24 @@ internal sealed record NetherRouteEncounterVector
         return NetherRouteSemanticTier.None;
     }
 
-    public int CompareTo(NetherRouteEncounterVector? other, bool researchIncomplete)
+    public int CompareTo(
+        NetherRouteEncounterVector? other,
+        bool researchIncomplete,
+        bool avoidTreasure = false
+    )
     {
         if (other == null)
             return 1;
 
-        int comparison = CompareDescending(ImmediateTerminalBossCount, other.ImmediateTerminalBossCount);
+        int comparison;
+        if (avoidTreasure)
+        {
+            comparison = CompareAscending(AvoidedTreasureCount, other.AvoidedTreasureCount);
+            if (comparison != 0)
+                return comparison;
+        }
+
+        comparison = CompareDescending(ImmediateTerminalBossCount, other.ImmediateTerminalBossCount);
         if (comparison != 0)
             return comparison;
         comparison = CompareDescending(RedRankFiveTreasureCount, other.RedRankFiveTreasureCount);
@@ -182,6 +195,9 @@ internal static class NetherRouteEncounterVectorPolicy
                     vector = vector with { ImmediateTerminalBossCount = vector.ImmediateTerminalBossCount + 1 };
                 continue;
             }
+
+            if (step.NodeType == NetherFloorNodeType.Treasure)
+                vector = vector with { AvoidedTreasureCount = vector.AvoidedTreasureCount + 1 };
 
             floors.TryGetValue(step.NodeId, out NetherFloorNode? floor);
             switch (ClassifyNode(snapshot, context, floor ?? selected with
@@ -318,12 +334,15 @@ internal static class NetherRouteEncounterVectorPolicy
         IReadOnlyList<NetherStrategyVisibleContentRow> rows
     )
     {
-        if (floor == null || floor.FloorLevel <= 90 || snapshot.NetherGold < 300)
+        bool floorEligible = snapshot.RunKind == NetherRunKind.Nether2
+            ? floor != null
+            : floor != null && floor.FloorLevel > 90;
+        if (!floorEligible || snapshot.NetherGold < 300)
             return false;
         NetherStrategyVisibleContentRow[] shopRows = rows
             .Where(row => row != null
                 && row.Kind == NetherStrategyVisibleContentKind.ShopInventory
-                && row.NodeId == floor.NodeId)
+                && row.NodeId == floor!.NodeId)
             .ToArray();
         if (shopRows.Length == 0
             || shopRows.Any(row => !row.IsKnown
@@ -339,7 +358,7 @@ internal static class NetherRouteEncounterVectorPolicy
             return false;
         }
         NetherStrategyVisibleContentRow[] exact = shopRows
-            .Where(NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopRow)
+            .Where(row => NetherCanonicalRewardTierProvider.IsEligibleBagShopRow(row, snapshot.RunKind))
             .ToArray();
         return exact.Length == 1;
     }

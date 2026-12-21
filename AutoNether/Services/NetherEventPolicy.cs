@@ -327,6 +327,8 @@ internal sealed record NetherEventOption(int OptionNumber, IReadOnlyList<NetherE
     public string RouteSafetyUnknownReason { get; init; } = string.Empty;
     public int CommittedGoldMinimum { get; init; }
     public int CommittedKeyMinimum { get; init; }
+    public int ConditionType { get; init; }
+    public long ConditionParameter { get; init; }
     public bool IsMandatoryRankFiveKeyObjective { get; init; }
     public NetherEventBattleEvidence? BattleEvidence { get; init; }
     public NetherEventRewardEvidence? RewardEvidence { get; init; }
@@ -737,7 +739,8 @@ internal sealed class NetherEventPolicy
     )
     {
         ValidateInputs(snapshot, options, settings);
-        if (settings.TreasureMode != NetherTreasureMode.KeyOnly)
+        NetherTreasureMode treasureMode = settings.EffectiveTreasureMode(snapshot.RunKind);
+        if (treasureMode == NetherTreasureMode.Off)
         {
             return Pause(NetherPauseReason.NoSafeRoute, "treasure-mode-off") with
             {
@@ -751,12 +754,14 @@ internal sealed class NetherEventPolicy
 
         var keyCandidates = new List<EventCandidate>();
         var hpCandidates = new List<EventCandidate>();
+        var avoidFallbackCandidates = new List<EventCandidate>();
         var optionAudits = new List<NetherEventOptionAudit>();
         foreach (NetherEventOption option in options)
         {
             bool isExactHpPayment = IsExactTreasureHpPayment(option);
             bool isStrategicallyEligibleHpPayment = isExactHpPayment
-                && option.PartialDeathEligibility?.AllowsTreasureHpPayment == true;
+                && (option.PartialDeathEligibility?.AllowsTreasureHpPayment == true
+                    || treasureMode == NetherTreasureMode.Avoid);
             if (!TryValidateOption(
                     option,
                     snapshot,
@@ -790,6 +795,11 @@ internal sealed class NetherEventPolicy
                 hpCandidates.Add(candidate);
                 optionAudits.Add(CreateCandidateOptionAudit(candidate, isRecovery: false));
             }
+            else if (treasureMode == NetherTreasureMode.Avoid)
+            {
+                avoidFallbackCandidates.Add(candidate);
+                optionAudits.Add(CreateCandidateOptionAudit(candidate, isRecovery: false));
+            }
             else
             {
                 optionAudits.Add(CreateExcludedOptionAudit(
@@ -802,8 +812,13 @@ internal sealed class NetherEventPolicy
 
         // The live popup exposes distinct Key/Hp/Abyss panels.  A verified one-key option is
         // always preferred.  The exact Damage-only Hp panel is a fallback only when no key is
-        // held; the Erosion/Abyss panel is never promoted to a substitute.
-        List<EventCandidate> candidates = keyCandidates.Count > 0 ? keyCandidates : hpCandidates;
+        // held; in Avoid mode on forced Treasure floors, fall back to any non-lethal safe option
+        // preferring zero deaths and zero Chaos-Code crossings.
+        List<EventCandidate> candidates = keyCandidates.Count > 0
+            ? keyCandidates
+            : hpCandidates.Count > 0
+                ? hpCandidates
+                : avoidFallbackCandidates;
         if (candidates.Count == 0)
         {
             return Pause(NetherPauseReason.NoSafeRoute, "no-key-only-treasure-option") with
@@ -812,14 +827,30 @@ internal sealed class NetherEventPolicy
             };
         }
 
-        EventCandidate selected = candidates
-            .OrderByDescending(candidate => candidate.Benefit)
-            .ThenBy(candidate => candidate.Option.OptionNumber)
-            .ThenBy(candidate => candidate.Option.EventId)
-            .ThenBy(candidate => candidate.Option.EventPartId)
-            .ThenBy(candidate => candidate.Option.FloorId)
-            .ThenBy(candidate => candidate.Option.NodeId)
-            .First();
+        EventCandidate selected = treasureMode == NetherTreasureMode.Avoid
+            ? candidates
+                .OrderBy(candidate =>
+                    NetherErosionPolicy.ComputeHappeningCrossings(
+                        Math.Max(snapshot.ErosionPoint, snapshot.MaxErosionPoint),
+                        candidate.ProjectedErosion
+                    ))
+                .ThenBy(candidate => candidate.HpDelta < 0
+                    && snapshot.Characters.Any(c => c.IsActive && c.HpPermille + candidate.HpDelta <= 0)
+                    ? 1
+                    : 0)
+                .ThenByDescending(candidate => candidate.Benefit)
+                .ThenBy(candidate => candidate.Option.OptionNumber)
+                .ThenBy(candidate => candidate.Option.EventId)
+                .ThenBy(candidate => candidate.Option.EventPartId)
+                .First()
+            : candidates
+                .OrderByDescending(candidate => candidate.Benefit)
+                .ThenBy(candidate => candidate.Option.OptionNumber)
+                .ThenBy(candidate => candidate.Option.EventId)
+                .ThenBy(candidate => candidate.Option.EventPartId)
+                .ThenBy(candidate => candidate.Option.FloorId)
+                .ThenBy(candidate => candidate.Option.NodeId)
+                .First();
         return Select(selected) with
         {
             OptionAudits = FinalizeOptionAudits(
@@ -936,12 +967,15 @@ internal sealed class NetherEventPolicy
             }
         }
 
-        // An uncommitted purchase is only the optional late rank-five bag. An ineligible Shop
-        // remains legal transit, so leaving is safer than pausing or inferring value.
-        if (snapshot.FloorLevel <= 90 || snapshot.NetherGold < 300)
+        // An uncommitted purchase is only the optional rank-five bag (Nether1 floor > 90, Nether2 any floor).
+        bool shopFloorEligible = snapshot.RunKind == NetherRunKind.Nether2 || snapshot.FloorLevel > 90;
+        if (!shopFloorEligible || snapshot.NetherGold < 300)
             return Finish(new NetherShopDecision { Kind = NetherShopDecisionKind.Leave });
         NetherShopContent[] exactLateBags = contents
-            .Where(NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopContent)
+            .Where(content => NetherCanonicalRewardTierProvider.IsEligibleBagShopContent(
+                content,
+                snapshot.RunKind
+            ))
             .ToArray();
         if (exactLateBags.Length != 1)
             return Finish(new NetherShopDecision { Kind = NetherShopDecisionKind.Leave });
@@ -960,7 +994,9 @@ internal sealed class NetherEventPolicy
         IReadOnlyList<NetherShopContent> contents,
         NetherShopProcurementCommitment commitment
     ) => contents
-        .Where(content => NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopContent(content)
+        .Where(content =>
+            (NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopContent(content)
+                || NetherCanonicalRewardTierProvider.IsEligibleNether2GoldBagShopContent(content))
             && content.Price == commitment.BagCost
             && (commitment.BagContentId <= 0 || content.ContentId == commitment.BagContentId))
         .ToArray();
@@ -974,7 +1010,10 @@ internal sealed class NetherEventPolicy
     )
     {
         NetherShopContent[] exactLateBags = contents
-            .Where(NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopContent)
+            .Where(content => NetherCanonicalRewardTierProvider.IsEligibleBagShopContent(
+                content,
+                snapshot.RunKind
+            ))
             .ToArray();
         bool invalidCommitment = commitment is { IsKnown: true, IsValid: false };
         var audits = new List<NetherShopOptionAudit>(contents.Count);
@@ -1062,11 +1101,12 @@ internal sealed class NetherEventPolicy
             }
             else if (commitment is { IsKnown: true, RequiresRankFiveBag: true })
             {
-                gate = snapshot.FloorLevel <= 90
+                bool floorEligible = snapshot.RunKind == NetherRunKind.Nether2 || snapshot.FloorLevel > 90;
+                gate = !floorEligible
                     ? NetherShopOptionHardGate.FloorEligibility
                     : snapshot.NetherGold < 300
                         ? NetherShopOptionHardGate.Affordability
-                        : NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopContent(content)
+                        : NetherCanonicalRewardTierProvider.IsEligibleBagShopContent(content, snapshot.RunKind)
                             ? NetherShopOptionHardGate.Procurement
                             : NetherShopOptionHardGate.CandidateIdentity;
                 detail = gate == NetherShopOptionHardGate.FloorEligibility
@@ -1075,7 +1115,7 @@ internal sealed class NetherEventPolicy
                         ? "late-shop-gold-unavailable"
                         : "not-exact-committed-bag";
             }
-            else if (snapshot.FloorLevel <= 90)
+            else if (snapshot.RunKind != NetherRunKind.Nether2 && snapshot.FloorLevel <= 90)
             {
                 gate = NetherShopOptionHardGate.FloorEligibility;
                 detail = "late-shop-floor-boundary";
@@ -1499,6 +1539,43 @@ internal sealed class NetherEventPolicy
             }
             replacementCodeId = transform.RemoveCodeId;
         }
+        if (option.ConditionType > 0 || option.Effects.Any(effect => effect.Kind == NetherEffectKind.SubHappeningCode))
+        {
+            int normalCodes = snapshot.Codes.Count(code => code != null && code.PossessionAmount > 0 && !code.IsHappening);
+            int happeningCodes = snapshot.Codes.Count(code => code != null && code.PossessionAmount > 0 && code.IsHappening);
+            long subHappeningParam = option.Effects
+                .Where(effect => effect.Kind == NetherEffectKind.SubHappeningCode)
+                .Select(effect => (long)effect.Amount)
+                .DefaultIfEmpty(0L)
+                .Max();
+            var synthPart = new NetherFloorEventPartMasterRow(
+                option.EventPartId,
+                subHappeningParam > 0 ? 10 : 0,
+                subHappeningParam,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            )
+            {
+                ConditionType = option.ConditionType,
+                ConditionParameter = option.ConditionParameter,
+            };
+            if (!NetherEventNativeMapping.IsChoiceSelectable(
+                    synthPart,
+                    snapshot.NetherGold,
+                    snapshot.TreasureKeyCount,
+                    normalCodes,
+                    happeningCodes
+                ))
+            {
+                rejection = Pause(NetherPauseReason.NoSafeRoute, "event-choice-condition-not-met");
+                return false;
+            }
+        }
         if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.NetherGoldUsed && effect.Amount > snapshot.NetherGold)
             || option.Effects.Any(effect => effect.Kind == NetherEffectKind.TreasureKeyUsed && effect.Amount > snapshot.TreasureKeyCount))
         {
@@ -1567,8 +1644,10 @@ internal sealed class NetherEventPolicy
             snapshot.ErosionPoint,
             option.Effects,
             modifiers,
-            settings.SoftErosionLimit,
-            isMandatoryBoss: false
+            settings.EffectiveErosionLimit(snapshot.RunKind),
+            isMandatoryBoss: false,
+            snapshot.RunKind,
+            snapshot.MaxErosionPoint
         );
         if (!erosion.IsAllowed)
         {
@@ -1587,6 +1666,24 @@ internal sealed class NetherEventPolicy
             ? ComputeSemanticPriority(option, optionStrategyEvidence, battleEvidence, rewardEvidence)
             : option.Effects.Any(effect => effect.Kind is NetherEffectKind.AbyssCodeOffer
                 or NetherEffectKind.AbyssCodeTransform) ? 1 : 0;
+        // Nether2 special event semantics: SubHappeningCode cleanses Chaos codes; AddHappeningCode
+        // and ToRoulette gambles rank strictly below safe NoOp exits; GreedAltar 100% gold lottery
+        // ranks below 50% CodeOffer and free exit.
+        if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.SubHappeningCode))
+            semanticPriority = Math.Max(semanticPriority, 920);
+        else if (option.Effects.Any(effect => effect.Kind is NetherEffectKind.AddHappeningCode
+                or NetherEffectKind.ToRoulette))
+            semanticPriority = Math.Min(semanticPriority, -100);
+        else if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.SubNetherGoldRatio
+                && effect.Amount >= 1000)
+            && option.Effects.Any(effect => effect.Kind == NetherEffectKind.OpaqueLotteryReward))
+            semanticPriority = Math.Min(semanticPriority, -50);
+        else if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.SubNetherGoldRatio
+                && effect.Amount > 0 && effect.Amount < 1000)
+            && option.Effects.Any(effect => effect.Kind == NetherEffectKind.AbyssCodeOffer))
+            semanticPriority = Math.Max(semanticPriority, 200);
+        else if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.NoOp))
+            semanticPriority = Math.Max(semanticPriority, 10);
         if (crossesCommittedProcurementThreshold)
         {
             // A committed resource objective is a proven route obligation. It outranks ordinary

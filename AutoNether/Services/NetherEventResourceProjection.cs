@@ -38,6 +38,11 @@ internal static class NetherEventResourceProjection
                     case NetherEffectKind.NetherGoldUsed:
                         goldDelta = checked(goldDelta - effect.Amount);
                         break;
+                    case NetherEffectKind.SubNetherGoldRatio:
+                        goldDelta = checked(
+                            goldDelta - (int)((long)currentGold * Math.Clamp(effect.Amount, 0, 1000) / 1000L)
+                        );
+                        break;
                     case NetherEffectKind.NetherGoldGain:
                         goldDelta = checked(goldDelta + effect.Amount);
                         break;
