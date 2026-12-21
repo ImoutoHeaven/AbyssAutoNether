@@ -68,6 +68,9 @@ Shared terms for Nether automation. The [behavior specification](docs/specs/evid
 | Event Choice Commitment | The exact event, part, option, costs, effects, outcome, and projected state that justified entering an event. |
 | Authoritative Replan Boundary | A confirmed state change after which unexecuted route valuation is rebuilt from fresh evidence. |
 | Recovery Code Transform | Sacrificing a held Code for a server-selected replacement; separate from deterministic offer replacement. |
+| Happening Code | A chaos Code triggered at a new 100%-multiple erosion peak in Nether2, exempt from ordinary removal. |
+| Code Overflow Replace | Mandatory replacement of a removable owned Code when a forced grant opens at Code capacity. |
+| Free Play Stack | Nether2's renewable play allowance, consumed before Gate Keys on run start or continuation. |
 
 ## Treasure and procurement
 

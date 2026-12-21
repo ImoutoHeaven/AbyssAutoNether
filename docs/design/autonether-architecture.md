@@ -16,7 +16,7 @@ AbyssMod is an optional soft dependency. AutoNether has no `AbyssMod.dll` refere
 
 `NetherCompiledInteropPreflight` resolves compiled game and Unity references, including direct calls and accessors. `ValidateMetadata` supports offline contract tests; runtime scene and popup instances are checked at their ownership boundaries. The startup log reports the method, generated-method, member, and compiled-reference counts actually checked.
 
-`PatchManager.PatchTypes` is the installation list. Compatibility and contract tests cover battle lifecycle, floor selection, checkpoint/start/result flows, interaction popups, Code transactions, and battle-setting accessors.
+`PatchManager.PatchTypes` is the installation list. Compatibility and contract tests cover battle lifecycle (`BattleQuestType` 110 and 111), floor selection, checkpoint/start/result flows (`NetherQuestBattleResultModel.NetherType` for cold-start resolution), interaction popups (including `AbyssCodeLevelUpPopup`, cancel-only `NetherErosionCautionPopup`, `Roulette`, `GreedAltar`, and standalone `CodeOverflowReplace`), `MNetherCodeLevelEffects`, `MNetherMapDifficulties`, `MNetherFloorEventRelations`, `AbilityScopeEnemySide`, Code transactions, and battle-setting accessors.
 
 For a game update, verify current assembly hashes, exact types and signatures, and relevant decompiled control flow using read-only inputs. Update bindings, characterization tests, and affected current rules together. A game-design conflict overrides an approved requirement only with that evidence, as required by [AGENTS.md](../../AGENTS.md).
 

@@ -40,6 +40,10 @@ All keys are in `[AutoNether]`.
 | `ShopMode` | `Off` | Leave through the native flow, or use `EquipmentBags` for verified affordable purchases. |
 | `DetailedLogging` | `true` | Enable bounded `[F12][AutoNether]` decision and lifecycle diagnostics. |
 | `CheckpointPreserveItemIds` | empty | Decimal item IDs to prioritize for return, separated by commas, semicolons, or spaces. Empty uses the native safe default. |
+| `Nether2MaximumDepth` | `30` | Maximum floor to climb in Nether2, bounded by master data. |
+| `Nether2DifficultyLevel` | `0` | Nether2 difficulty level; `0` selects the highest unlocked difficulty. |
+| `Nether2MaxErosionLimit` | `99` | Maximum projected erosion percentage allowed in Nether2 (1–999). |
+| `Nether2TreasureMode` | `Avoid` | Nether2 Treasure policy: `Avoid` skips Treasure routes when possible; `KeyOnly` and `Off` match Nether1. |
 
 Research cannot pair `Rush` with `Impact`, or `Safe` with `Risk`. Invalid settings, ambiguous ownership, and insufficient safety evidence stop automation before the affected action.
 

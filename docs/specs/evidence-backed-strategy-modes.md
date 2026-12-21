@@ -10,10 +10,14 @@ Missing evidence excludes the smallest dependent candidate, option, inventory ro
 
 ## Configuration and run boundaries
 
-`StrategyMode` is explicit and defaults to `Equipment`. Validate settings before mutation: positive maximum depth, erosion limit 1–99, HP threshold 1–1000 permille, nonnegative reroll reserve, and defined enum values. Research requires a primary family and permits an optional secondary; Rush/Impact and Safe/Risk pairs are invalid.
+`StrategyMode` is explicit and defaults to `Equipment`. Validate settings before mutation: positive maximum depth, erosion limit 1–99 for Nether1 and 1–999 for Nether2, HP threshold 1–1000 permille, nonnegative reroll reserve, and defined enum values. Research requires a primary family and permits an optional secondary; Rush/Impact and Safe/Risk pairs are invalid.
 
-- **Equipment:** target the first authoritative Boss at or above `MaximumDepth`, or the deepest Boss when the request exceeds the map. Start at the highest unlocked ten-floor elevator checkpoint below the target, using live recovery-floor authority; otherwise start at zero.
-- **Research:** use `ResearchMaximumDepth` (default 70), resolved up to the next authoritative Boss, as the ceiling, and start the same way as Equipment. Settle at the next Boss when all configured research objectives are complete or Code capacity is reached; otherwise settle at the ceiling. Missing Boss evidence blocks the run.
+- **Equipment:** target the first authoritative Boss at or above `MaximumDepth` (`Nether2MaximumDepth` in Nether2), or the deepest Boss when the request exceeds the map. Start at the highest unlocked ten-floor elevator checkpoint below the target in Nether1, using live recovery-floor authority; Nether2 starts at floor zero with the configured `Nether2DifficultyLevel`.
+- **Research:** use `ResearchMaximumDepth` (default 70) in Nether1 or `Nether2MaximumDepth` (default 30) in Nether2, resolved up to the next authoritative Boss, as the ceiling. Settle at the next Boss when all configured research objectives are complete or Code capacity is reached; otherwise settle at the ceiling. Missing Boss evidence blocks the run.
+
+Nether1 battle quest type is `110` and Nether2 is `111`. Play resources use `TicketCount` in Nether1 and `FreeStack + TicketCount` in Nether2, consuming `FreeStack` before `TicketCount`. Nether2 erosion may exceed 100% up to `Nether2MaxErosionLimit`; crossing a new 100%-multiple peak of `MaxErosionPoint` triggers a Happening Code offer. Code effects, powers, and upgrade targets resolve from `MNetherCodeLevelEffects` at the target level, falling back to `MNetherCodes` when no level row exists.
+
+Interactive floors include `Event` (4), `Recovery` (5), `Shop` (6), `Treasure` (7), `Roulette` (9), and `GreedAltar` (10). Zero-effect exit parts (`NoOp`) carry zero resource delta; `OpaqueLotteryReward` parts reconcile with monotone Gold/Key bounds. `NetherErosionCautionPopup` is handled cancel-only fail-closed; `AbyssCodeLevelUpPopup` confirms through the received-code acknowledgement path; standalone non-cancelable `Replace` lists execute `CodeOverflowReplace` while respecting `CanSelectAsReplaceRemoveTarget`.
 
 Normal settlement preserves rewards. Ordinary Retreat and intentional defeat are not successful completion paths; Lost Signal is not a planned exit.
 
