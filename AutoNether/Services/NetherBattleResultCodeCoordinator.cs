@@ -344,6 +344,8 @@ internal sealed class NetherBattleResultCodeCoordinator
                 DecisionEpoch = popup.DecisionEpoch,
                 IsMasterComplete = candidates.IsMasterComplete,
                 LockedLane = lockedLane ?? _lockedLane,
+                RunKind = snapshot.RunKind,
+                IsPendingHappeningOffer = snapshot.IsPendingHappeningOffer,
             },
             candidates.Candidates,
             settings,

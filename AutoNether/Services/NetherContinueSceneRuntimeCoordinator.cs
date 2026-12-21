@@ -47,7 +47,8 @@ internal sealed class NetherContinueSceneRuntimeCoordinator
                 action.ExpectedFloorId,
                 action.ExpectedSegmentFloorLevel,
                 action.TicketCost,
-                NetherSessionStatus.Play
+                NetherSessionStatus.Play,
+                before.RunKind
             ),
             before,
             ownerGeneration

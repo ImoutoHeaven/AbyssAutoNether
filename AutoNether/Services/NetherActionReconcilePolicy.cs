@@ -157,7 +157,9 @@ internal static class NetherActionReconcilePolicy
 
             foreach (NetherFloorPopupStage stage in stages)
             {
-                if (stage.PopupKind is NetherRuntimePopupKind.CodeOffer or NetherRuntimePopupKind.CodeTransform)
+                if (stage.PopupKind is NetherRuntimePopupKind.CodeOffer
+                    or NetherRuntimePopupKind.CodeTransform
+                    or NetherRuntimePopupKind.CodeOverflowReplace)
                 {
                     continue;
                 }
@@ -191,6 +193,8 @@ internal static class NetherActionReconcilePolicy
                 EvaluateCodeReload(before, after),
             NetherRuntimePopupKind.CodeOffer when action.OwnedPopupActionKind == NetherActionKind.KeepCode =>
                 EvaluateCodeKeep(before, after),
+            NetherRuntimePopupKind.CodeOverflowReplace when action.OwnedPopupActionKind == NetherActionKind.CodeOverflowReplace =>
+                EvaluateCodeOverflowReplace(action, before, after),
             _ => NetherActionOutcome.Ambiguous,
         };
     }
@@ -250,6 +254,8 @@ internal static class NetherActionReconcilePolicy
                 EvaluateCodeKeepPortfolio(before, after),
             NetherRuntimePopupKind.CodeTransform when stage.ActionKind == NetherActionKind.TransformCode =>
                 EvaluateCodeTransform(child, before, after),
+            NetherRuntimePopupKind.CodeOverflowReplace when stage.ActionKind == NetherActionKind.CodeOverflowReplace =>
+                EvaluateCodeOverflowReplace(child, before, after),
             _ => NetherActionOutcome.Ambiguous,
         };
     }
@@ -637,16 +643,35 @@ internal static class NetherActionReconcilePolicy
             .Where(stage => stage.PopupKind == NetherRuntimePopupKind.CodeTransform
                 && stage.ActionKind == NetherActionKind.TransformCode)
             .ToArray();
+        NetherFloorPopupStage[] overflowReplaces = stages
+            .Where(stage => stage.PopupKind == NetherRuntimePopupKind.CodeOverflowReplace
+                && stage.ActionKind == NetherActionKind.CodeOverflowReplace)
+            .ToArray();
         NetherFloorPopupStage[] terminals = stages
             .Where(stage => stage.PopupKind == NetherRuntimePopupKind.CodeOffer
                 && stage.ActionKind is NetherActionKind.SelectCode or NetherActionKind.KeepCode)
             .ToArray();
         bool hasAnyCodeStage = stages.Any(stage => stage.PopupKind is NetherRuntimePopupKind.CodeOffer
-            or NetherRuntimePopupKind.CodeTransform);
+            or NetherRuntimePopupKind.CodeTransform
+            or NetherRuntimePopupKind.CodeOverflowReplace);
         if (!hasAnyCodeStage)
             return NetherActionOutcome.Applied;
-        if (transforms.Length > 1 || terminals.Length > 1)
+        if (transforms.Length > 1 || overflowReplaces.Length > 1 || terminals.Length > 1)
             return NetherActionOutcome.Ambiguous;
+
+        if (overflowReplaces.Length == 1 && transforms.Length == 0 && terminals.Length == 0)
+        {
+            NetherFloorPopupStage replace = overflowReplaces[0];
+            return EvaluateCodeOverflowReplace(
+                new NetherPlannedAction(NetherActionKind.CodeOverflowReplace)
+                {
+                    CodeId = replace.CodeId,
+                    ReplaceCodeId = replace.ReplaceCodeId,
+                },
+                before,
+                after
+            );
+        }
 
         if (transforms.Length == 1)
         {

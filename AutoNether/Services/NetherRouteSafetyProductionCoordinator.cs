@@ -661,6 +661,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             StrategyMode = settings.StrategyMode,
             PrimaryResearchFamily = settings.ResearchPrimaryFamily,
             RunKind = snapshot.RunKind,
+            MaxErosionPointPeak = snapshot.MaxErosionPoint,
         });
         context = context with
         {
@@ -1296,6 +1297,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 StrategyMode = input.Settings?.StrategyMode ?? NetherStrategyMode.Equipment,
                 PrimaryResearchFamily = input.Settings?.ResearchPrimaryFamily ?? NetherCodeFamily.Unknown,
                 RunKind = input.RunKind,
+                MaxErosionPointPeak = input.MaxErosionPoint,
             }
         );
         return new RecoveryBranchSimulation(

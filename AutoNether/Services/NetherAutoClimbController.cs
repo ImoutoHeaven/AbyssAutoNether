@@ -1109,6 +1109,8 @@ internal static class NetherAutoClimbController
                 DecisionEpoch = popup.DecisionEpoch,
                 IsMasterComplete = candidates.IsMasterComplete,
                 LockedLane = _lockedCombatLane,
+                RunKind = snapshot.RunKind,
+                IsPendingHappeningOffer = snapshot.IsPendingHappeningOffer,
             },
             candidates.Candidates,
             settings,
@@ -2165,6 +2167,7 @@ internal static class NetherAutoClimbController
                     new NetherPlannedAction(NetherActionKind.StartRun)
                     {
                         FloorLevel = checkpoint.StartFloorLevel,
+                        DifficultyLevel = checkpoint.DifficultyLevel,
                         ExpectedBeforeStatus = NetherSessionStatus.NotPlayed,
                         ExpectedAfterStatus = NetherSessionStatus.Play,
                     },
@@ -2221,11 +2224,12 @@ internal static class NetherAutoClimbController
             if (foreground.IsSuccess)
             {
                 NetherRuntimePopupContext popup = foreground.Popup!;
-                if (popup.HasRecoveredFloorEventTaskEvidence
-                    && popup.OwnerAction == NetherActionKind.None
-                    && popup.Kind is NetherRuntimePopupKind.Event
-                        or NetherRuntimePopupKind.Recovery
-                        or NetherRuntimePopupKind.Treasure)
+                if (popup.Kind == NetherRuntimePopupKind.CodeOverflowReplace
+                    || (popup.HasRecoveredFloorEventTaskEvidence
+                        && popup.OwnerAction == NetherActionKind.None
+                        && popup.Kind is NetherRuntimePopupKind.Event
+                            or NetherRuntimePopupKind.Recovery
+                            or NetherRuntimePopupKind.Treasure))
                 {
                     PlanNativePopup(snapshot, settings, popup);
                     return;
@@ -2596,6 +2600,8 @@ internal static class NetherAutoClimbController
                 DecisionEpoch = decisionEpoch,
                 IsMasterComplete = candidates.IsMasterComplete,
                 LockedLane = _lockedCombatLane,
+                RunKind = snapshot.RunKind,
+                IsPendingHappeningOffer = snapshot.IsPendingHappeningOffer,
             },
             candidates.Candidates,
             settings,
@@ -3490,6 +3496,8 @@ internal static class NetherAutoClimbController
             Capacity = snapshot.CodeCapacity,
             ReloadCount = snapshot.CodeReloadCount,
             IsMasterComplete = true,
+            RunKind = snapshot.RunKind,
+            IsPendingHappeningOffer = snapshot.IsPendingHappeningOffer,
         };
         NetherRuntimeCodePolicyEvidenceResult policyEvidence =
             _bridge.TryCaptureCodePolicyEvidence(
@@ -3497,19 +3505,14 @@ internal static class NetherAutoClimbController
                 new NetherRuntimeCodeCandidatesResult(Array.Empty<NetherCodeCandidate>(), true, string.Empty),
                 settings
             );
-        long removeCodeId = policyEvidence.IsSuccess && policyEvidence.Evidence != null
-            ? new NetherCodePolicy().DecideForcedOverflowReplacement(
-                removablePortfolio,
-                popup.OverflowAfterCodeId,
-                settings,
-                policyEvidence.Evidence
-            )
-            : removableCodes
-                .OrderBy(code => code.IsHappening ? 1 : 0)
-                .ThenBy(code => code.Rarity)
-                .ThenBy(code => code.Power)
-                .ThenBy(code => code.CodeId)
-                .First().CodeId;
+        long removeCodeId = new NetherCodePolicy().DecideForcedOverflowReplacement(
+            removablePortfolio,
+            popup.OverflowAfterCodeId,
+            settings,
+            policyEvidence.IsSuccess && policyEvidence.Evidence != null
+                ? policyEvidence.Evidence
+                : new NetherCodePolicyEvidence()
+        );
         return popup with { OverflowReplaceCodeId = removeCodeId };
     }
 

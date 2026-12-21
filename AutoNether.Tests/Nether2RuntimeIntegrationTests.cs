@@ -316,6 +316,222 @@ public sealed class Nether2RuntimeIntegrationTests
         Assert.Equal(300, bag.price);
     }
 
+    [Fact]
+    public void Transition_snapshot_cache_preserves_all_nine_nether2_fields()
+    {
+        var cache = new NetherTransitionSnapshotCache();
+        NetherSnapshot full = CreateNether2Snapshot(erosion: 80) with
+        {
+            Floors = new[] { new NetherFloorNode(1, 0, 0, NetherFloorNodeType.Battle) { NodeId = 1 } },
+            Characters = new[] { new NetherCharacterState(1, 1000, true) },
+        };
+        cache.ObserveFullSnapshot(full);
+
+        var transition = new NetherAuthoritativeTransitionState
+        {
+            Status = NetherSessionStatus.Play,
+            NetherId = 2,
+            MapId = 2,
+            CurrentFloorId = 1,
+            FloorLevel = 0,
+            FloorIndex = 0,
+            ErosionPoint = 115,
+            TicketCount = 1,
+            TreasureKeyCount = 2,
+            NetherGold = 250,
+            CodeCapacity = 15,
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = 115,
+            DifficultyLevel = 2,
+            MaxClearedDifficultyLevel = 1,
+            FreePlayStack = 2,
+            LastCodeLotteRarityType = 10,
+            RouletteSuccessCount = 3,
+            AvailableDifficultyLevels = new[] { 1, 2 },
+            DifficultyErosionBonus = 5,
+            MasterMaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = new[] { 10, 20, 30 },
+        };
+        NetherRuntimeSnapshotResult composed = cache.TryCompose(transition, requireFreshBattleCharacters: false);
+
+        Assert.True(composed.IsSuccess, composed.Detail);
+        NetherSnapshot snap = composed.Snapshot!;
+        Assert.Equal(NetherRunKind.Nether2, snap.RunKind);
+        Assert.Equal(115, snap.MaxErosionPoint);
+        Assert.Equal(2, snap.DifficultyLevel);
+        Assert.Equal(1, snap.MaxClearedDifficultyLevel);
+        Assert.Equal(2, snap.FreePlayStack);
+        Assert.Equal(10, snap.LastCodeLotteRarityType);
+        Assert.True(snap.IsPendingHappeningOffer);
+        Assert.Equal(3, snap.RouletteSuccessCount);
+        Assert.Equal(new[] { 1, 2 }, snap.AvailableDifficultyLevels);
+        Assert.Equal(5, snap.DifficultyErosionBonus);
+    }
+
+    [Fact]
+    public void Action_reconcile_policy_accepts_standalone_code_overflow_replace_stage()
+    {
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 110) with
+        {
+            CodeCapacity = 2,
+            CodeHash = "before",
+            Codes = new[]
+            {
+                new NetherCodeState(10001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1 },
+                new NetherCodeState(115001, NetherCodeFamily.Safe, 1) { PossessionAmount = 1, IsHappening = true },
+            },
+        };
+        NetherSnapshot after = before with
+        {
+            CodeHash = "after",
+            Codes = new[]
+            {
+                new NetherCodeState(20001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1 },
+                new NetherCodeState(115001, NetherCodeFamily.Safe, 1) { PossessionAmount = 1, IsHappening = true },
+            },
+        };
+        var stage = new NetherFloorPopupStage(
+            PopupKind: NetherRuntimePopupKind.CodeOverflowReplace,
+            ActionKind: NetherActionKind.CodeOverflowReplace,
+            OwnerGeneration: 1,
+            Sequence: 10,
+            ExpectedAfterStatus: NetherSessionStatus.Play,
+            OptionNumber: 0,
+            ExpectedEffects: Array.Empty<NetherEffect>(),
+            ContentId: 0,
+            ContentAmount: 0,
+            GoldCost: 0,
+            CodeId: 20001,
+            ReplaceCodeId: 10001
+        );
+        var action = new NetherPlannedAction(NetherActionKind.SelectFloor)
+        {
+            FloorId = 1,
+            ExpectedBeforeStatus = NetherSessionStatus.Play,
+            ExpectedAfterStatus = NetherSessionStatus.Play,
+            OwnedPopupStages = new[] { stage },
+        };
+
+        Assert.Equal(NetherActionOutcome.Applied, NetherActionReconcilePolicy.Evaluate(action, before, after));
+    }
+
+    [Fact]
+    public void Runtime_event_option_propagates_condition_type_and_parameter()
+    {
+        MethodInfo method = typeof(NetherRuntimeBridge).GetMethod(
+            "RuntimeEventOption",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )!;
+        var option = (NetherEventOption)method.Invoke(
+            null,
+            [
+                80011L,
+                80011L,
+                1,
+                new[] { new NetherEffect(NetherEffectKind.NoOp, 0) },
+                true,
+                string.Empty,
+                1,
+                50,
+            ]
+        )!;
+
+        Assert.Equal(1, option.ConditionType);
+        Assert.Equal(50, option.ConditionParameter);
+    }
+
+    [Fact]
+    public void Continue_gamble_round_observation_advances_live_event_popup_sequence()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            var controller = new object();
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            object reg = Activator.CreateInstance(
+                regType,
+                [controller, new object(), null, 10L, NetherActionKind.SelectFloor, 1L, 1L, true]
+            )!;
+            FieldInfo eventField = typeof(NetherRuntimeBridge).GetField("_eventPopup", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo seqField = typeof(NetherRuntimeBridge).GetField("_popupSequence", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            seqField.SetValue(bridge, 10L);
+            eventField.SetValue(bridge, reg);
+
+            MethodInfo observe = typeof(NetherRuntimeBridge).GetMethod(
+                "ObserveContinueGambleRoundCore",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            observe.Invoke(bridge, [controller]);
+
+            object updated = eventField.GetValue(bridge)!;
+            long updatedSequence = (long)regType.GetProperty("Sequence")!.GetValue(updated)!;
+            Assert.Equal(11L, updatedSequence);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Continue_runtime_coordinator_passes_nether2_run_kind_for_free_stack_settlement()
+    {
+        var state = new NetherAutoClimbStateMachine();
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 40) with
+        {
+            Status = NetherSessionStatus.Sleep,
+            FloorLevel = 10,
+            FreePlayStack = 3,
+            TicketCount = 1,
+            Floors = new[] { new NetherFloorNode(10, 10, 0, NetherFloorNodeType.Boss) { NodeId = 10 } },
+        };
+        var action = new NetherPlannedAction(NetherActionKind.Continue)
+        {
+            ExpectedBeforeStatus = NetherSessionStatus.Sleep,
+            ExpectedAfterStatus = NetherSessionStatus.Play,
+            ExpectedMapId = 2,
+            ExpectedFloorId = 11,
+            ExpectedSegmentFloorLevel = 10,
+            TicketCount = 1,
+            TicketCost = 1,
+        };
+        state.Toggle(isInNether: true);
+        state.ObserveStable(before.Fingerprint);
+        Assert.True(state.TryBegin(action, before.Fingerprint));
+        var after = before with
+        {
+            Status = NetherSessionStatus.Play,
+            MapId = 2,
+            CurrentFloorId = 11,
+            FloorLevel = 10,
+            FreePlayStack = 2,
+            TicketCount = 1,
+        };
+        var driver = new NoOpContinueDriver(after);
+        var coordinator = new NetherContinueSceneRuntimeCoordinator(state, driver, maximumMissingTicks: 3);
+
+        Assert.True(coordinator.Begin(action, before, ownerGeneration: 1));
+        NetherContinueSceneStep completed = default;
+        for (int i = 0; i < 6 && completed.Kind != NetherContinueSceneStepKind.Complete; i++)
+            completed = coordinator.Pump();
+        Assert.True(completed.Kind == NetherContinueSceneStepKind.Complete, completed.Detail);
+        Assert.Equal(2, completed.Snapshot!.FreePlayStack);
+        Assert.Equal(1, completed.Snapshot.TicketCount);
+    }
+
+    private sealed class NoOpContinueDriver(NetherSnapshot applied) : INetherContinueSceneDriver
+    {
+        public bool FloorOwnerTerminated => true;
+        public long CurrentRuntimeGeneration => 2;
+        public bool IsExpectedNetherTopScene => true;
+        public NetherNativeActionResult PollContinueParent() => NetherNativeActionResult.Completed("completed");
+        public NetherNativeActionResult BeginGetOnlyRefresh() => NetherNativeActionResult.Started("refresh");
+        public NetherNativeActionResult PollGetOnlyRefresh() => NetherNativeActionResult.Completed("refreshed");
+        public NetherReadOnlySnapshotResult TryCaptureAppliedSnapshot() => NetherReadOnlySnapshotResult.Success(applied);
+        public NetherFloorSceneSnapshotResult TryCaptureReadyFloorSceneSnapshot(long expectedRuntimeGeneration) =>
+            NetherFloorSceneSnapshotResult.Ready(expectedRuntimeGeneration, applied);
+    }
+
     private static NetherSnapshot CreateNether2Snapshot(int erosion) => new()
     {
         Status = NetherSessionStatus.Play,

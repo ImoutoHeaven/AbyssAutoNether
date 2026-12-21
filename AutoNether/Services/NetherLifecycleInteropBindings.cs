@@ -141,6 +141,7 @@ internal static class NetherLifecycleInteropBindings
             "Project.Nether.NetherEventPopup.NetherEventPopupController",
             "Project.Nether.NetherEventPopup.NetherEventPopup"
         ),
+        EventContinueGambleRound,
         Popup(
             "Project.Nether.NetherRecoverPopup.NetherRecoverPopupController",
             "Project.Nether.NetherRecoverPopup.NetherRecoverPopup"
