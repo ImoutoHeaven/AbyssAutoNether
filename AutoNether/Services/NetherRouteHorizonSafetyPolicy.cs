@@ -50,6 +50,8 @@ internal sealed record NetherRouteHorizonSafetyInput(
     public bool IsVisibleHorizonComplete { get; init; }
     public NetherStrategyMode StrategyMode { get; init; } = NetherStrategyMode.Equipment;
     public NetherCodeFamily PrimaryResearchFamily { get; init; } = NetherCodeFamily.Unknown;
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public int MaxErosionPointPeak { get; init; }
 }
 
 internal readonly record struct NetherRouteHorizonStepAudit(
@@ -77,6 +79,7 @@ internal sealed record NetherRouteHorizonSafetyEvaluation
     public bool FinalErosionIsInPreferredRiskBand { get; init; }
     public bool MayRaiseErosionForRiskPayoff => false;
     public bool RequiresAuthoritativePostBattleReplan { get; init; }
+    public int HappeningCrossings { get; init; }
     public string RejectionDetail { get; init; } = string.Empty;
     public IReadOnlyList<NetherRouteHorizonRejection> Rejections { get; init; } =
         Array.Empty<NetherRouteHorizonRejection>();
@@ -113,9 +116,15 @@ internal sealed class NetherRouteHorizonSafetyPolicy
         {
             return Reject(0, "visible-terminal-boss-unavailable", requiresPause: true);
         }
+        bool isNether2 = input.RunKind == NetherRunKind.Nether2;
+        bool validLimits = isNether2
+            ? input.HardErosionLimit is >= 2 and <= 1000
+                && input.SoftErosionLimit > 0
+                && input.SoftErosionLimit <= input.HardErosionLimit
+            : input.HardErosionLimit > RiskOperatingMaximum
+                && input.SoftErosionLimit == RiskOperatingMaximum;
         if (input.CurrentErosion is < 0
-            || input.HardErosionLimit <= RiskOperatingMaximum
-            || input.SoftErosionLimit != RiskOperatingMaximum
+            || !validLimits
             || input.CurrentErosion >= input.HardErosionLimit)
         {
             return Reject(0, "invalid-route-horizon-erosion-input", requiresPause: true);
@@ -189,12 +198,17 @@ internal sealed class NetherRouteHorizonSafetyPolicy
             }
 
             int startErosion = erosion;
+            int stepSoftLimit = isNether2
+                ? Math.Max(1, input.SoftErosionLimit - 1)
+                : input.SoftErosionLimit;
             NetherErosionProjection projected = _erosionPolicy.ProjectBattle(
                 erosion,
                 step.BaseErosionDelta,
                 step.ErosionModifiers,
-                input.SoftErosionLimit,
-                isMandatoryBoss: true
+                stepSoftLimit,
+                isMandatoryBoss: true,
+                input.RunKind,
+                Math.Max(erosion, input.MaxErosionPointPeak)
             );
             if (projected.PauseReason is NetherPauseReason.UnknownEffect or NetherPauseReason.InvalidConfiguration)
             {
@@ -260,7 +274,7 @@ internal sealed class NetherRouteHorizonSafetyPolicy
         }
 
         bool hasRecoveryAfterHigh = recoveryIndexes.Any(index => index > lastHighIndex);
-        if (input.CurrentErosion >= RiskOperatingMaximum && !hasRecoveryAfterHigh)
+        if (!isNether2 && input.CurrentErosion >= RiskOperatingMaximum && !hasRecoveryAfterHigh)
         {
             return RejectWithState(
                 0,
@@ -272,7 +286,7 @@ internal sealed class NetherRouteHorizonSafetyPolicy
                 audits
             );
         }
-        if (erosion > RiskOperatingMaximum)
+        if (!isNether2 && erosion > RiskOperatingMaximum)
         {
             return RejectWithState(
                 0,
@@ -284,7 +298,7 @@ internal sealed class NetherRouteHorizonSafetyPolicy
                 audits
             );
         }
-        if (peak > RiskOperatingMaximum && !hasRecoveryAfterHigh)
+        if (!isNether2 && peak > RiskOperatingMaximum && !hasRecoveryAfterHigh)
         {
             return RejectWithState(
                 0,
@@ -297,6 +311,12 @@ internal sealed class NetherRouteHorizonSafetyPolicy
             );
         }
 
+        int happeningCrossings = isNether2
+            ? NetherErosionPolicy.ComputeHappeningCrossings(
+                Math.Max(input.CurrentErosion, input.MaxErosionPointPeak),
+                peak
+            )
+            : 0;
         bool dedicatedRisk = input.StrategyMode == NetherStrategyMode.Research
             && input.PrimaryResearchFamily == NetherCodeFamily.Risk;
         return new NetherRouteHorizonSafetyEvaluation
@@ -308,8 +328,11 @@ internal sealed class NetherRouteHorizonSafetyPolicy
             HasConfirmedRecoveryToOperatingBand = recoveryIndexes.Count > 0,
             IsDedicatedRiskResearch = dedicatedRisk,
             FinalErosionIsInPreferredRiskBand = dedicatedRisk
-                && erosion is >= RiskPreferredMinimum and <= RiskOperatingMaximum,
+                && (isNether2
+                    ? erosion >= RiskPreferredMinimum && erosion < input.HardErosionLimit
+                    : erosion is >= RiskPreferredMinimum and <= RiskOperatingMaximum),
             RequiresAuthoritativePostBattleReplan = requiresPostBattleReplan,
+            HappeningCrossings = happeningCrossings,
             Steps = Array.AsReadOnly(audits.ToArray()),
             HorizonSteps = Array.AsReadOnly(input.Steps.ToArray()),
         };

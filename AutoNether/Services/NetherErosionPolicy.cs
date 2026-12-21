@@ -31,7 +31,11 @@ internal readonly record struct NetherErosionProjection(
     int ProjectedErosion,
     NetherPauseReason PauseReason,
     string Detail
-);
+)
+{
+    public int NextHappeningThreshold { get; init; }
+    public int HappeningCrossings { get; init; }
+}
 
 internal readonly record struct NetherErosionObservation(
     bool IsDrift,
@@ -42,15 +46,29 @@ internal readonly record struct NetherErosionObservation(
 
 internal sealed class NetherErosionPolicy
 {
+    internal static int ComputeNextHappeningThreshold(int maxErosionPointPeak) =>
+        (Math.Max(0, maxErosionPointPeak) / 100 + 1) * 100;
+
+    internal static int ComputeHappeningCrossings(int maxErosionPointPeak, int projectedErosion)
+    {
+        int safePeak = Math.Max(0, maxErosionPointPeak);
+        int threshold = ComputeNextHappeningThreshold(safePeak);
+        return projectedErosion >= threshold
+            ? (projectedErosion / 100) - (safePeak / 100)
+            : 0;
+    }
+
     public NetherErosionProjection ProjectBattle(
         int currentErosion,
         int baseDelta,
         IReadOnlyList<NetherErosionModifier> modifiers,
         int softLimit,
-        bool isMandatoryBoss
+        bool isMandatoryBoss,
+        NetherRunKind runKind = NetherRunKind.Nether1,
+        int maxErosionPointPeak = 0
     )
     {
-        if (!IsValidLimit(softLimit))
+        if (!IsValidLimit(softLimit, runKind))
             return Pause(currentErosion, NetherPauseReason.InvalidConfiguration, "invalid-soft-limit");
         if (modifiers == null)
             throw new ArgumentNullException(nameof(modifiers));
@@ -78,7 +96,14 @@ internal sealed class NetherErosionPolicy
                     return Pause(currentErosion, NetherPauseReason.UnknownEffect, "negative-erosion-rate");
                 delta = checked(delta * factor / 1000);
             }
-            return Evaluate(currentErosion, delta, softLimit, isMandatoryBoss);
+            return Evaluate(
+                currentErosion,
+                delta,
+                softLimit,
+                isMandatoryBoss,
+                runKind,
+                Math.Max(currentErosion, maxErosionPointPeak)
+            );
         }
         catch (OverflowException)
         {
@@ -90,13 +115,17 @@ internal sealed class NetherErosionPolicy
         int currentErosion,
         IReadOnlyList<NetherEffect> effects,
         int softLimit,
-        bool isMandatoryBoss
+        bool isMandatoryBoss,
+        NetherRunKind runKind = NetherRunKind.Nether1,
+        int maxErosionPointPeak = 0
     ) => ProjectEffects(
         currentErosion,
         effects,
         Array.Empty<NetherErosionModifier>(),
         softLimit,
-        isMandatoryBoss
+        isMandatoryBoss,
+        runKind,
+        maxErosionPointPeak
     );
 
     public NetherErosionProjection ProjectEffects(
@@ -104,10 +133,12 @@ internal sealed class NetherErosionPolicy
         IReadOnlyList<NetherEffect> effects,
         IReadOnlyList<NetherErosionModifier> modifiers,
         int softLimit,
-        bool isMandatoryBoss
+        bool isMandatoryBoss,
+        NetherRunKind runKind = NetherRunKind.Nether1,
+        int maxErosionPointPeak = 0
     )
     {
-        if (!IsValidLimit(softLimit))
+        if (!IsValidLimit(softLimit, runKind))
             return Pause(currentErosion, NetherPauseReason.InvalidConfiguration, "invalid-soft-limit");
         if (effects == null)
             throw new ArgumentNullException(nameof(effects));
@@ -130,11 +161,25 @@ internal sealed class NetherErosionPolicy
                     NetherEffectKind.Heal or NetherEffectKind.Damage or NetherEffectKind.NetherGoldUsed
                         or NetherEffectKind.TreasureKeyUsed or NetherEffectKind.AbyssCodeTransform
                         or NetherEffectKind.Battle or NetherEffectKind.Item or NetherEffectKind.NetherGoldGain
-                        or NetherEffectKind.TreasureKeyGain or NetherEffectKind.AbyssCodeOffer => delta,
+                        or NetherEffectKind.TreasureKeyGain or NetherEffectKind.AbyssCodeOffer
+                        or NetherEffectKind.AddHappeningCode or NetherEffectKind.SubHappeningCode
+                        or NetherEffectKind.SubNetherGoldRatio or NetherEffectKind.SellCode
+                        or NetherEffectKind.LimitHp or NetherEffectKind.AddRandomCode
+                        or NetherEffectKind.ToRoulette or NetherEffectKind.ToDamageCheckBattle
+                        or NetherEffectKind.ToTimeAttackBattle or NetherEffectKind.ChangeRoute
+                        or NetherEffectKind.OpaqueLotteryReward or NetherEffectKind.NoOp => delta,
                     _ => throw new UnknownEffectException(),
                 };
             }
-            return ProjectBattle(currentErosion, delta, modifiers, softLimit, isMandatoryBoss);
+            return ProjectBattle(
+                currentErosion,
+                delta,
+                modifiers,
+                softLimit,
+                isMandatoryBoss,
+                runKind,
+                maxErosionPointPeak
+            );
         }
         catch (UnknownEffectException)
         {
@@ -164,7 +209,9 @@ internal sealed class NetherErosionPolicy
         int currentErosion,
         int delta,
         int softLimit,
-        bool isMandatoryBoss
+        bool isMandatoryBoss,
+        NetherRunKind runKind,
+        int maxErosionPointPeak
     )
     {
         try
@@ -174,6 +221,29 @@ internal sealed class NetherErosionPolicy
             // effects can exceed the currently accumulated erosion; that is a safe zero result,
             // not an impossible negative state that disconnects every downstream route node.
             projected = Math.Max(0, projected);
+            if (runKind == NetherRunKind.Nether2)
+            {
+                int nextThreshold = ComputeNextHappeningThreshold(maxErosionPointPeak);
+                int crossings = ComputeHappeningCrossings(maxErosionPointPeak, projected);
+                if (projected > softLimit)
+                {
+                    return new NetherErosionProjection(
+                        false,
+                        projected,
+                        NetherPauseReason.UnsafeErosion,
+                        "nether2-erosion-limit"
+                    )
+                    {
+                        NextHappeningThreshold = nextThreshold,
+                        HappeningCrossings = crossings,
+                    };
+                }
+                return new NetherErosionProjection(true, projected, NetherPauseReason.None, string.Empty)
+                {
+                    NextHappeningThreshold = nextThreshold,
+                    HappeningCrossings = crossings,
+                };
+            }
             if (projected >= 100)
                 return Pause(projected, NetherPauseReason.UnsafeErosion, "hard-erosion-limit");
             if (!isMandatoryBoss && projected >= softLimit)
@@ -187,7 +257,10 @@ internal sealed class NetherErosionPolicy
     }
 
     private static int Signed(NetherErosionModifier modifier) => modifier.IsIncrease ? modifier.Amount : -modifier.Amount;
-    private static bool IsValidLimit(int softLimit) => softLimit is >= 1 and <= 99;
+    private static bool IsValidLimit(int softLimit, NetherRunKind runKind) =>
+        runKind == NetherRunKind.Nether2
+            ? softLimit is >= 1 and <= 999
+            : softLimit is >= 1 and <= 99;
     private static NetherErosionProjection Pause(int projected, NetherPauseReason reason, string detail) => new(false, projected, reason, detail);
 
     private sealed class UnknownEffectException : Exception { }

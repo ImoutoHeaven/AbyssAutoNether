@@ -42,6 +42,7 @@ internal sealed record NetherBattleRouteProjectionInput(
     public bool HasMasterData { get; init; } = true;
     public bool IsCodeHashKnown { get; init; } = true;
     public bool AllInputsKnown { get; init; } = true;
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
 }
 
 /// <summary>
@@ -70,6 +71,11 @@ internal sealed class NetherBattleRouteProjectionBuilder
     private readonly NetherErosionPolicy _erosionPolicy = new();
     private readonly NetherFloorSafetyEvaluator _safetyEvaluator = new();
 
+    // shortcut: Nether2 difficulty ErosionPoint (type=5) is modeled as conservative [5, 5 + p1];
+    // narrow once live server battle telemetry proves whether p1 overrides or adds to base 5.
+    public static (int Minimum, int Maximum) ResolveNether2BattleErosionRange(int difficultyErosionBonus) =>
+        (5, checked(5 + Math.Max(0, difficultyErosionBonus)));
+
     public NetherBattleRouteProjection Build(NetherBattleRouteProjectionInput input)
     {
         if (input == null)
@@ -82,19 +88,24 @@ internal sealed class NetherBattleRouteProjectionBuilder
         int minimum = input.MinimumErosionPoint!.Value;
         int maximum = input.MaximumErosionPoint!.Value;
         bool isMandatoryTerminal = kind == NetherFloorSafetyKind.NecessaryTerminal;
+        int softLimit = input.Settings.EffectiveErosionLimit(input.RunKind);
+        int evaluatorSoftLimit = input.RunKind == NetherRunKind.Nether2 ? softLimit + 1 : softLimit;
+        int evaluatorHardLimit = input.RunKind == NetherRunKind.Nether2 ? softLimit + 1 : input.HardErosionLimit;
         NetherErosionProjection minimumPolicy = _erosionPolicy.ProjectBattle(
             input.CurrentErosion,
             minimum,
             modifiers!,
-            input.Settings.SoftErosionLimit,
-            isMandatoryTerminal
+            softLimit,
+            isMandatoryTerminal,
+            input.RunKind
         );
         NetherErosionProjection maximumPolicy = _erosionPolicy.ProjectBattle(
             input.CurrentErosion,
             maximum,
             modifiers!,
-            input.Settings.SoftErosionLimit,
-            isMandatoryTerminal
+            softLimit,
+            isMandatoryTerminal,
+            input.RunKind
         );
         if (minimumPolicy.PauseReason is NetherPauseReason.UnknownEffect or NetherPauseReason.InvalidConfiguration)
             return Pause(minimumPolicy.PauseReason, "minimum-policy:" + minimumPolicy.Detail);
@@ -110,12 +121,13 @@ internal sealed class NetherBattleRouteProjectionBuilder
             NodeType: input.FloorKind,
             CurrentHpPermille: input.ActiveHpPermille,
             MinimumHpPermille: input.Settings.MinimumCharacterHpPermille,
-            SoftErosionLimit: input.Settings.SoftErosionLimit,
-            HardErosionLimit: input.HardErosionLimit,
+            SoftErosionLimit: evaluatorSoftLimit,
+            HardErosionLimit: evaluatorHardLimit,
             AllInputsKnown: true
         )
         {
             ErosionModifiers = modifiers,
+            RunKind = input.RunKind,
         };
         NetherFloorSafetyEvaluation evaluation = _safetyEvaluator.Evaluate(evaluatorInput);
         if (evaluation.ProjectedMinimumErosion != minimumPolicy.ProjectedErosion

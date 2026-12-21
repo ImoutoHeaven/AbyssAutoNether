@@ -41,6 +41,7 @@ internal readonly record struct NetherFloorSafetyInput(
     /// A null list is unknown, never equivalent to an empty modifier portfolio.
     /// </summary>
     public IReadOnlyList<NetherErosionModifier>? ErosionModifiers { get; init; } = Array.Empty<NetherErosionModifier>();
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
 }
 
 /// <summary>
@@ -152,12 +153,16 @@ internal sealed class NetherFloorSafetyEvaluator
             // The policy is deliberately evaluated as mandatory here so it supplies the exact
             // native modifier arithmetic for both bounds.  The caller below applies the single
             // optional-vs-terminal soft/hard decision to the resulting maximum bound.
+            int softLimit = input.RunKind == NetherRunKind.Nether2
+                ? Math.Max(1, input.SoftErosionLimit - 1)
+                : input.SoftErosionLimit;
             NetherErosionProjection policy = _erosionPolicy.ProjectBattle(
                 input.CurrentErosion,
                 baseDelta,
                 input.ErosionModifiers!,
-                input.SoftErosionLimit,
-                isMandatoryBoss: true
+                softLimit,
+                isMandatoryBoss: true,
+                input.RunKind
             );
             if (policy.PauseReason is NetherPauseReason.UnknownEffect or NetherPauseReason.InvalidConfiguration)
             {
@@ -177,10 +182,15 @@ internal sealed class NetherFloorSafetyEvaluator
     }
 
     private static bool HasValidLimits(NetherFloorSafetyInput input) =>
-        input.HardErosionLimit > 0
-        && input.SoftErosionLimit > 0
-        && input.SoftErosionLimit < input.HardErosionLimit
-        && input.MinimumHpPermille is >= 0 and <= 1000;
+        input.RunKind == NetherRunKind.Nether2
+            ? input.HardErosionLimit is >= 2 and <= 1000
+                && input.SoftErosionLimit > 0
+                && input.SoftErosionLimit <= input.HardErosionLimit
+                && input.MinimumHpPermille is >= 0 and <= 1000
+            : input.HardErosionLimit > 0
+                && input.SoftErosionLimit > 0
+                && input.SoftErosionLimit < input.HardErosionLimit
+                && input.MinimumHpPermille is >= 0 and <= 1000;
 
     private static bool HasKnownHp(IReadOnlyList<int>? currentHpPermille, int minimumHpPermille)
     {

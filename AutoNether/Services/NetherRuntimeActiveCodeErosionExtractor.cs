@@ -20,7 +20,7 @@ internal sealed class NetherRuntimeActiveCodeErosionExtractor
     private readonly NetherActiveCodeErosionProjectionMapper _mapper = new();
 
     public NetherActiveCodeErosionProjection Extract(object? rawPossessionCodes, object? rawMasterRows)
-        => ExtractCore(rawPossessionCodes, rawMasterRows, null, 0, includeCategorySkills: false);
+        => ExtractCore(rawPossessionCodes, rawMasterRows, null, 0, null, includeCategorySkills: false);
 
     public NetherActiveCodeErosionProjection Extract(
         object? rawPossessionCodes,
@@ -32,6 +32,22 @@ internal sealed class NetherRuntimeActiveCodeErosionExtractor
         rawMasterRows,
         rawCategorySkillRows,
         activeNetherId,
+        null,
+        includeCategorySkills: true
+    );
+
+    public NetherActiveCodeErosionProjection Extract(
+        object? rawPossessionCodes,
+        object? rawMasterRows,
+        object? rawCategorySkillRows,
+        long activeNetherId,
+        object? rawLevelEffectRows
+    ) => ExtractCore(
+        rawPossessionCodes,
+        rawMasterRows,
+        rawCategorySkillRows,
+        activeNetherId,
+        rawLevelEffectRows,
         includeCategorySkills: true
     );
 
@@ -40,6 +56,7 @@ internal sealed class NetherRuntimeActiveCodeErosionExtractor
         object? rawMasterRows,
         object? rawCategorySkillRows,
         long activeNetherId,
+        object? rawLevelEffectRows,
         bool includeCategorySkills
     )
     {
@@ -147,7 +164,46 @@ internal sealed class NetherRuntimeActiveCodeErosionExtractor
             ));
         }
 
-        return _mapper.Map(possessions, masters, categorySkills, activeNetherId);
+        List<NetherCodeLevelEffectErosionMasterInput>? levelEffects = null;
+        if (rawLevelEffectRows != null)
+        {
+            if (!NetherRuntimeEnumerableReader.TryRead(
+                    rawLevelEffectRows,
+                    out List<object> rawLevelEffects,
+                    out string levelEffectError
+                ))
+            {
+                return NetherActiveCodeErosionProjectionMapper.Unknown(
+                    "invalid-m-nether-code-level-effect-collection:" + levelEffectError
+                );
+            }
+
+            levelEffects = new List<NetherCodeLevelEffectErosionMasterInput>(rawLevelEffects.Count);
+            foreach (object rawLevelEffect in rawLevelEffects)
+            {
+                if (!TryReadInt64(rawLevelEffect, "m_nether_code_id", out long codeId)
+                    || !TryReadInt32(rawLevelEffect, "level", out int level)
+                    || !TryReadInt32(rawLevelEffect, "effect_type", out int effectType)
+                    || !TryReadInt64(rawLevelEffect, "effect_parameter_1", out long parameter1)
+                    || !TryReadInt64(rawLevelEffect, "effect_parameter_2", out long parameter2)
+                    || !TryReadInt64(rawLevelEffect, "effect_parameter_3", out long parameter3))
+                {
+                    return NetherActiveCodeErosionProjectionMapper.Unknown(
+                        "missing-m-nether-code-level-effect-member"
+                    );
+                }
+                levelEffects.Add(new NetherCodeLevelEffectErosionMasterInput(
+                    codeId,
+                    level,
+                    effectType,
+                    parameter1,
+                    parameter2,
+                    parameter3
+                ));
+            }
+        }
+
+        return _mapper.Map(possessions, masters, categorySkills, activeNetherId, levelEffects);
     }
 
     private static bool TryReadMember(object target, string name, out object? value)

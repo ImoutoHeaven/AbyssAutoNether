@@ -57,6 +57,8 @@ internal sealed record NetherRouteSafetyContextBuilderInput(
 {
     public NetherStrategyMode StrategyMode { get; init; } = NetherStrategyMode.Equipment;
     public NetherCodeFamily PrimaryResearchFamily { get; init; } = NetherCodeFamily.Unknown;
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public int MaxErosionPointPeak { get; init; }
 }
 
 /// <summary>
@@ -91,7 +93,7 @@ internal sealed class NetherRouteSafetyContextBuilder
                 duplicateOrInvalidIds.Add(floor.ServerNode.NodeId);
         }
 
-        var context = new MutableContext(input.MaximumFloorLevel);
+        var context = new MutableContext(input.MaximumFloorLevel, input.RunKind);
         foreach ((long floorId, NetherRouteSafetyFloorInput floor) in nodes)
             context.AddUnknown(floorId, "not-evaluated", floor.UnknownReasonCode);
 
@@ -223,7 +225,8 @@ internal sealed class NetherRouteSafetyContextBuilder
 
             NetherRouteHorizonSafetyEvaluation? eligible = evaluations
                 .Where(result => result.IsEligible)
-                .OrderBy(result => result.PeakErosion ?? int.MaxValue)
+                .OrderBy(result => input.RunKind == NetherRunKind.Nether2 ? result.HappeningCrossings : 0)
+                .ThenBy(result => result.PeakErosion ?? int.MaxValue)
                 .ThenByDescending(result => result.MinimumActiveCharacterHpPermille ?? int.MinValue)
                 .FirstOrDefault();
             if (eligible != null)
@@ -299,13 +302,17 @@ internal sealed class NetherRouteSafetyContextBuilder
             start.CurrentErosion,
             start.CurrentHpPermille,
             steps,
-            HorizonSoftErosionLimit,
+            builderInput.RunKind == NetherRunKind.Nether2
+                ? start.SoftErosionLimit
+                : HorizonSoftErosionLimit,
             start.HardErosionLimit
         )
         {
             IsVisibleHorizonComplete = true,
             StrategyMode = builderInput.StrategyMode,
             PrimaryResearchFamily = builderInput.PrimaryResearchFamily,
+            RunKind = builderInput.RunKind,
+            MaxErosionPointPeak = builderInput.MaxErosionPointPeak,
         });
     }
 
@@ -648,8 +655,13 @@ internal sealed class NetherRouteSafetyContextBuilder
         private readonly Dictionary<long, bool> _requiresUserPause = new();
         private readonly Dictionary<long, NetherRouteHorizonSafetyEvaluation> _horizonEvaluation = new();
         private readonly int _maximumFloorLevel;
+        private readonly NetherRunKind _runKind;
 
-        public MutableContext(int maximumFloorLevel) => _maximumFloorLevel = maximumFloorLevel;
+        public MutableContext(int maximumFloorLevel, NetherRunKind runKind = NetherRunKind.Nether1)
+        {
+            _maximumFloorLevel = maximumFloorLevel;
+            _runKind = runKind;
+        }
 
         public void AddUnknown(
             long floorId,
@@ -774,6 +786,7 @@ internal sealed class NetherRouteSafetyContextBuilder
             HorizonRejectionByFloorId = _horizonRejection,
             RequiresUserPauseByFloorId = _requiresUserPause,
             HorizonEvaluationByFloorId = _horizonEvaluation,
+            RunKind = _runKind,
         };
     }
 }

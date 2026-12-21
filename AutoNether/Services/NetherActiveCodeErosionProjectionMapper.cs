@@ -36,6 +36,23 @@ internal readonly record struct NetherCodeErosionMasterInput(
 }
 
 /// <summary>
+/// Level-specific effect parameters from <c>MNetherCodeLevelEffects</c>. When present for an
+/// owned code's current level (<c>Math.Max(1, Amount)</c>), these override the base
+/// <c>MNetherCodes</c> effect fields.
+/// </summary>
+internal readonly record struct NetherCodeLevelEffectErosionMasterInput(
+    long CodeId,
+    int Level,
+    int EffectType,
+    long EffectParameter1,
+    long EffectParameter2,
+    long EffectParameter3
+)
+{
+    public bool HasRequiredFields { get; init; } = true;
+}
+
+/// <summary>
 /// Exact erosion-relevant fields from one <c>MNetherCodeCategorySkills</c> row.  A category
 /// effect is active only when native GetCategoryCount reaches <see cref="Counter"/>. That count
 /// is max(0, cards in this category - cards in its paired category).
@@ -116,20 +133,29 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
     public NetherActiveCodeErosionProjection Map(
         IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
         IReadOnlyList<NetherCodeErosionMasterInput>? masters
-    ) => MapCore(possessions, masters, null, 0, includeCategorySkills: false);
+    ) => MapCore(possessions, masters, null, 0, null, includeCategorySkills: false);
 
     public NetherActiveCodeErosionProjection Map(
         IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
         IReadOnlyList<NetherCodeErosionMasterInput>? masters,
         IReadOnlyList<NetherCodeCategoryErosionMasterInput>? categorySkills,
         long activeNetherId
-    ) => MapCore(possessions, masters, categorySkills, activeNetherId, includeCategorySkills: true);
+    ) => MapCore(possessions, masters, categorySkills, activeNetherId, null, includeCategorySkills: true);
+
+    public NetherActiveCodeErosionProjection Map(
+        IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
+        IReadOnlyList<NetherCodeErosionMasterInput>? masters,
+        IReadOnlyList<NetherCodeCategoryErosionMasterInput>? categorySkills,
+        long activeNetherId,
+        IReadOnlyList<NetherCodeLevelEffectErosionMasterInput>? levelEffects
+    ) => MapCore(possessions, masters, categorySkills, activeNetherId, levelEffects, includeCategorySkills: true);
 
     private static NetherActiveCodeErosionProjection MapCore(
         IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
         IReadOnlyList<NetherCodeErosionMasterInput>? masters,
         IReadOnlyList<NetherCodeCategoryErosionMasterInput>? categorySkills,
         long activeNetherId,
+        IReadOnlyList<NetherCodeLevelEffectErosionMasterInput>? levelEffects,
         bool includeCategorySkills
     )
     {
@@ -172,6 +198,23 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
             matches.Add(master);
         }
 
+        var levelEffectsByKey = new Dictionary<(long CodeId, int Level), List<NetherCodeLevelEffectErosionMasterInput>>();
+        if (levelEffects != null)
+        {
+            foreach (NetherCodeLevelEffectErosionMasterInput levelEffect in levelEffects)
+            {
+                if (!levelEffect.HasRequiredFields || levelEffect.CodeId <= 0 || levelEffect.Level < 1)
+                    return Unknown("invalid-m-nether-code-level-effect:" + levelEffect.CodeId);
+                var key = (levelEffect.CodeId, levelEffect.Level);
+                if (!levelEffectsByKey.TryGetValue(key, out List<NetherCodeLevelEffectErosionMasterInput>? list))
+                {
+                    list = new List<NetherCodeLevelEffectErosionMasterInput>();
+                    levelEffectsByKey.Add(key, list);
+                }
+                list.Add(levelEffect);
+            }
+        }
+
         var entries = new List<NetherActiveCodeErosionEntry>(possessionById.Count);
         var effects = new List<NetherCodeEffect>();
         foreach (NetherPossessionCodeErosionInput possession in possessionById.Values.OrderBy(code => code.CodeId))
@@ -193,23 +236,38 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                     || master.Category == (int)NetherCodeCategory.Unknown))
                 return Unknown("invalid-m-nether-code-category:" + possession.CodeId);
 
+            int effectType = master.EffectType;
+            long parameter1 = master.EffectParameter1;
+            long parameter2 = master.EffectParameter2;
+            long parameter3 = master.EffectParameter3;
+            int level = (int)Math.Clamp(possession.Amount, 1L, int.MaxValue);
+            if (levelEffectsByKey.TryGetValue((possession.CodeId, level), out List<NetherCodeLevelEffectErosionMasterInput>? levelMatches))
+            {
+                if (levelMatches.Count != 1)
+                    return Unknown("duplicate-m-nether-code-level-effect:" + possession.CodeId + ":lv=" + level);
+                effectType = levelMatches[0].EffectType;
+                parameter1 = levelMatches[0].EffectParameter1;
+                parameter2 = levelMatches[0].EffectParameter2;
+                parameter3 = levelMatches[0].EffectParameter3;
+            }
+
             entries.Add(new NetherActiveCodeErosionEntry(
                 possession.CodeId,
                 possession.Amount,
-                master.EffectType,
-                master.EffectParameter1,
-                master.EffectParameter2,
-                master.EffectParameter3
+                effectType,
+                parameter1,
+                parameter2,
+                parameter3
             )
             {
                 NetherId = master.NetherId,
                 Category = master.Category,
             });
 
-            switch (master.EffectType)
+            switch (effectType)
             {
-                // Confirmed ordinary/party ability effects and the current client's opaque raw
-                // type 12 retain every raw value in the entry/hash, but are not erosion effects.
+                // Confirmed ordinary/party ability effects and ResearchPointBonus (12) retain
+                // every raw value in the entry/hash, but are not erosion effects.
                 case 1:
                 case 2:
                 case 12:
@@ -220,10 +278,10 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                 case 9:
                     if (!TryMapErosionEffect(
                             master.CodeId,
-                            master.EffectType,
-                            master.EffectParameter1,
-                            master.EffectParameter2,
-                            master.EffectParameter3,
+                            effectType,
+                            parameter1,
+                            parameter2,
+                            parameter3,
                             out NetherCodeEffect effect,
                             out string error
                         ))
@@ -231,16 +289,20 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                     effects.Add(effect);
                     break;
                 default:
-                    return Unknown("unknown-nether-code-effect-type:" + master.EffectType);
+                    return Unknown("unknown-nether-code-effect-type:" + effectType);
             }
         }
 
         var categoryEntries = new List<NetherActiveCodeCategoryErosionEntry>();
         if (includeCategorySkills)
         {
+            // Native CreateBenefitLevelSumByCategoryFromNetherCodeModels sums NetherCodeLevel per category.
             Dictionary<NetherCodeCategory, int> categoryCounts = entries
                 .GroupBy(entry => (NetherCodeCategory)entry.Category)
-                .ToDictionary(group => group.Key, group => group.Count());
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Sum(entry => (int)Math.Clamp(entry.PossessionAmount, 1L, int.MaxValue))
+                );
             var skillIds = new HashSet<long>();
             foreach (NetherCodeCategoryErosionMasterInput skill in categorySkills!
                 .Where(skill => skill.NetherId == activeNetherId)
