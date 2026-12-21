@@ -79,15 +79,23 @@ internal static class NetherCodeTransformHardExclusionMapper
         var exclusions = new List<NetherCodeTransformHardExclusion>();
         foreach (NetherCodeState code in snapshot.Codes)
         {
-            if (code == null || !code.IsKnown || code.CodeId <= 0
-                || !evidence.MechanicsByCodeId.TryGetValue(
+            if (code == null || !code.IsKnown || code.CodeId <= 0)
+            {
+                return NetherCodeTransformHardExclusionEvidence.Unknown(
+                    "code-transform-held-hard-row-unavailable:" + (code?.CodeId ?? 0)
+                );
+            }
+            // Happening/Chaos codes are locked against Recovery transform sacrifice.
+            if (code.IsHappening)
+                continue;
+            if (!evidence.MechanicsByCodeId.TryGetValue(
                     code.CodeId,
                     out NetherCodeHardEligibilityEvidence? mechanic
                 )
                 || mechanic == null || !mechanic.IsKnown)
             {
                 return NetherCodeTransformHardExclusionEvidence.Unknown(
-                    "code-transform-held-hard-row-unavailable:" + (code?.CodeId ?? 0)
+                    "code-transform-held-hard-row-unavailable:" + code.CodeId
                 );
             }
 
@@ -199,7 +207,7 @@ internal sealed class NetherCodeTransformPolicy
                 || code.Family == NetherCodeFamily.Unknown
                 || code.AbilityLevel < 0
                 || code.Rarity < 0
-                || code.Power < 0)
+                || (code.Power < 0 && !code.IsHappening))
             || codes.Select(code => code.CodeId).Distinct().Count() != codes.Count)
         {
             return Pause(NetherPauseReason.UnknownMasterData, "invalid-code-transform-portfolio");
@@ -240,11 +248,14 @@ internal sealed class NetherCodeTransformPolicy
             );
         }
 
-        HashSet<long> ownedIds = codes.Select(code => code.CodeId).ToHashSet();
+        HashSet<long> removableIds = codes
+            .Where(code => !code.IsHappening)
+            .Select(code => code.CodeId)
+            .ToHashSet();
         NetherCodeTransformHardExclusion[] exclusions = evidence.HardExcludedCodes?
             .ToArray() ?? Array.Empty<NetherCodeTransformHardExclusion>();
         if (exclusions.Any(row => row.CodeId <= 0
-                || !ownedIds.Contains(row.CodeId)
+                || !removableIds.Contains(row.CodeId)
                 || row.Reason == NetherCodeTransformHardExclusionReason.None
                 || !Enum.IsDefined(typeof(NetherCodeTransformHardExclusionReason), row.Reason))
             || exclusions.Select(row => row.CodeId).Distinct().Count() != exclusions.Length)

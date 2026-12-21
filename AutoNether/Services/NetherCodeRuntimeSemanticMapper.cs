@@ -17,7 +17,9 @@ internal static class NetherCodeRuntimeSemanticMapper
         long effectParameter2,
         long effectParameter3,
         int rarity,
-        int power
+        int power,
+        bool isHappening = false,
+        int maxLevel = 1
     )
     {
         NetherCodeMasterSemantic semantic = NetherCodeCategorySemantics.Resolve(
@@ -46,6 +48,8 @@ internal static class NetherCodeRuntimeSemanticMapper
             AbilityAssetId = abilityAssetId,
             PartyCoverageKnown = false,
             PartyCoverage = 0,
+            IsHappening = isHappening,
+            MaxLevel = maxLevel < 1 ? 1 : maxLevel,
         };
     }
 
@@ -58,7 +62,9 @@ internal static class NetherCodeRuntimeSemanticMapper
         long effectParameter3,
         int rarity,
         int power,
-        int possessionAmount
+        int possessionAmount,
+        bool isHappening = false,
+        int maxLevel = 1
     )
     {
         NetherCodeMasterSemantic semantic = NetherCodeCategorySemantics.Resolve(
@@ -88,6 +94,8 @@ internal static class NetherCodeRuntimeSemanticMapper
             PossessionAmount = possessionAmount,
             PartyCoverageKnown = false,
             PartyCoverage = 0,
+            IsHappening = isHappening,
+            MaxLevel = maxLevel < 1 ? 1 : maxLevel,
         };
     }
 
@@ -123,6 +131,10 @@ internal static class NetherCodeRuntimeSemanticMapper
                     abilityAssetId = p1;
                     abilityLevel = checked((int)p2);
                 }
+                return;
+            case NetherCodeMasterEffectType.ResearchPointBonus:
+                // Non-combat research bonus code (Nether1 10028..40027, Nether2 110026..140027).
+                isKnown = true;
                 return;
             case NetherCodeMasterEffectType.ErosionAdditionUp:
             case NetherCodeMasterEffectType.ErosionAdditionDown:

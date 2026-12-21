@@ -121,7 +121,8 @@ internal static class NetherCodeCategorySemantics
         or (int)NetherCodeMasterEffectType.ErosionAdditionUp
         or (int)NetherCodeMasterEffectType.ErosionAdditionDown
         or (int)NetherCodeMasterEffectType.ErosionRateUp
-        or (int)NetherCodeMasterEffectType.ErosionRateDown;
+        or (int)NetherCodeMasterEffectType.ErosionRateDown
+        or (int)NetherCodeMasterEffectType.ResearchPointBonus;
 
     private static NetherCodeMasterSemantic Unknown() => new(
         NetherCodeCategory.Unknown,

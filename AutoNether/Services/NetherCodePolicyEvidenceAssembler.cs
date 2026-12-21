@@ -87,10 +87,19 @@ internal static class NetherCodePolicyEvidenceAssembler
         {
             if (!values.TryGetValue(candidate.CodeId, out NetherMechanismValue mechanism))
                 continue;
-            IEnumerable<long> removals = snapshot.Codes.Count < snapshot.CodeCapacity
-                ? new long[] { 0 }
-                : snapshot.Codes.Where(code => code != null && code.PossessionAmount > 0)
-                    .Select(code => code.CodeId);
+            NetherCodeState? owned = snapshot.Codes.FirstOrDefault(code => code != null && code.CodeId == candidate.CodeId);
+            bool canInPlaceUpgrade = owned != null
+                && !owned.IsHappening
+                && Math.Max(1, owned.PossessionAmount) < Math.Max(1, Math.Max(owned.MaxLevel, candidate.MaxLevel));
+            IEnumerable<long> removals;
+            if (snapshot.Codes.Count < snapshot.CodeCapacity || canInPlaceUpgrade)
+            {
+                removals = new long[] { 0 };
+            }
+            else
+            {
+                removals = NetherCodePolicy.GetReplaceableCodeIds(snapshot.Codes);
+            }
             foreach (long removal in removals)
             {
                 mechanicById.TryGetValue(
@@ -179,6 +188,7 @@ internal static class NetherCodePolicyEvidenceAssembler
             ProjectedMaximumErosion = routeEvidence?.MaximumBattleStartErosion ?? 0,
             RecoverableToFiftySeventyBand =
                 routeEvidence?.RecoverableToFiftySeventyBand == true,
+            RunKind = snapshot.RunKind,
         });
     }
 
@@ -285,7 +295,8 @@ internal static class NetherCodePolicyEvidenceAssembler
             ))
             .ToArray();
         NetherMechanismPortfolioEntry[] after = before
-            .Where(entry => entry.CodeId != removalCodeId)
+            .Where(entry => entry.CodeId != removalCodeId
+                && !(removalCodeId == 0 && entry.CodeId == candidate.MechanicId))
             .Append(new NetherMechanismPortfolioEntry(
                 candidate.MechanicId,
                 MapMechanismValue(candidate, party, routeEvidence)
@@ -619,7 +630,53 @@ internal static class NetherCodePolicyEvidenceAssembler
     {
         if (!mechanic.IsKnown)
             return NetherMechanismValue.Missing(mechanic.UnknownReason);
+        if (mechanic.SourceEffectType == NetherCodeMasterEffectType.ResearchPointBonus)
+        {
+            return NetherMechanismValue.Quantified(
+                NetherMechanismQuantityKind.None,
+                0,
+                "research-point-bonus-non-combat"
+            );
+        }
+        if (mechanic.Target.Kind == NetherStrategyTargetKind.Self
+            && mechanic.Scope.IsKnown
+            && mechanic.Scope.Kind == NetherStrategyAbilityScopeKind.EnemySide)
+        {
+            // Happening/Chaos enemy-side buffs (e.g. 115001/115002) are known negative payoffs.
+            decimal magnitude = mechanic.AbilityEffect.IsKnown && mechanic.AbilityEffect.ParametersKnown
+                ? Math.Max(1m, Math.Abs((decimal)mechanic.AbilityEffect.ManaEnergy))
+                : 1m;
+            return NetherMechanismValue.Quantified(
+                NetherMechanismQuantityKind.None,
+                -magnitude,
+                "enemy-side-happening-debuff"
+            );
+        }
+        if (mechanic.PartyCoverageKnown && mechanic.PartyCoverage == 0)
+        {
+            return NetherMechanismValue.Quantified(
+                NetherMechanismQuantityKind.None,
+                0,
+                "zero-party-coverage"
+            );
+        }
         NetherMechanismClassification classification = ClassifyMechanism(mechanic);
+        if (classification.Kind != NetherMechanismClassificationKind.SharedMana
+            && mechanic.Target.Kind == NetherStrategyTargetKind.Friend
+            && mechanic.Target.ElementTypeFlags != -1
+            && party != null
+            && party.Count > 0
+            && HasOnlyScopeFlagBits(mechanic.Target.ElementTypeFlags, 0x7e)
+            && !party.Any(member => member != null
+                && member.IsAlive
+                && (ElementFlag(member.ElementType) & mechanic.Target.ElementTypeFlags) != 0))
+        {
+            return NetherMechanismValue.Quantified(
+                NetherMechanismQuantityKind.None,
+                0,
+                "off-element-zero-party-coverage"
+            );
+        }
         if (classification.Kind is not (
                 NetherMechanismClassificationKind.Unsupported
                 or NetherMechanismClassificationKind.SharedMana)
@@ -1767,7 +1824,6 @@ internal static class NetherCodePolicyEvidenceAssembler
         }
         if (target.RequiredBuffTypes == null
             || target.RequiredBuffTypes.Count != 0
-            || target.ElementTypeFlags != -1
             || target.UnionTypeFlags != -1
             || target.JobGroupFlags != -1
             || target.JobSpeciesFlags != -1
@@ -1776,6 +1832,30 @@ internal static class NetherCodePolicyEvidenceAssembler
         {
             error = "native-target-live-relationship-unavailable";
             return false;
+        }
+        if (target.ElementTypeFlags != -1 && (party == null || party.Count == 0))
+        {
+            error = "native-target-element-filter-party-unavailable";
+            return false;
+        }
+        if (target.ElementTypeFlags != -1 && party != null)
+        {
+            int matchedFlags = party
+                .Where(member => member != null
+                    && member.IsAlive
+                    && (ElementFlag(member.ElementType) & target.ElementTypeFlags) != 0)
+                .Aggregate(0, (flags, member) => flags | (int)PositionFlag(member.PartyPosition));
+            if (matchedFlags == 0)
+            {
+                row = NetherCodeTargetRow.None;
+                return true;
+            }
+            rawFlags = rawFlags == -1 ? matchedFlags : (rawFlags & matchedFlags);
+            if (rawFlags == 0)
+            {
+                row = NetherCodeTargetRow.None;
+                return true;
+            }
         }
         if (!NetherCodeTargetRowRules.TryMapNativeFlags(rawFlags, out row))
         {
@@ -1835,10 +1915,11 @@ internal static class NetherCodePolicyEvidenceAssembler
             );
         }
         NetherStrategyNativeMechanic[] before = ownedMechanics.ToArray();
-        NetherStrategyNativeMechanic[] after = ownedMechanics
-            .Where(mechanic => mechanic != null && mechanic.MechanicId != removalCodeId)
-            .Append(candidate)
-            .ToArray();
+        NetherStrategyNativeMechanic[] after = ApplyMechanicReplacement(
+            ownedMechanics,
+            candidate,
+            removalCodeId
+        );
         return MapNativeComparisons(before, after, party);
     }
 
@@ -2019,10 +2100,11 @@ internal static class NetherCodePolicyEvidenceAssembler
         }
 
         NetherStrategyNativeMechanic[] before = ownedMechanics.ToArray();
-        NetherStrategyNativeMechanic[] after = ownedMechanics
-            .Where(mechanic => mechanic != null && mechanic.MechanicId != removalCodeId)
-            .Append(candidate)
-            .ToArray();
+        NetherStrategyNativeMechanic[] after = ApplyMechanicReplacement(
+            ownedMechanics,
+            candidate,
+            removalCodeId
+        );
         if (!TryBuildNativePortfolioWindows(
                 before,
                 party,
@@ -2309,10 +2391,7 @@ internal static class NetherCodePolicyEvidenceAssembler
     )
     => TryBuildDefenseComparison(
         ownedMechanics.ToArray(),
-        ownedMechanics
-            .Where(mechanic => mechanic.MechanicId != removalCodeId)
-            .Append(candidate)
-            .ToArray(),
+        ApplyMechanicReplacement(ownedMechanics, candidate, removalCodeId),
         party,
         out rows
     );
@@ -2523,16 +2602,24 @@ internal static class NetherCodePolicyEvidenceAssembler
     )
     => TryBuildProbabilityComparison(
         ownedMechanics.ToArray(),
-        ownedMechanics
-            .Where(mechanic => mechanic.MechanicId != removalCodeId)
-            .Append(candidate)
-            .ToArray(),
+        ApplyMechanicReplacement(ownedMechanics, candidate, removalCodeId),
         party,
         buffType,
         parameterKind,
         requireLiveMaximum,
         out rows
     );
+
+    private static NetherStrategyNativeMechanic[] ApplyMechanicReplacement(
+        IReadOnlyList<NetherStrategyNativeMechanic> ownedMechanics,
+        NetherStrategyNativeMechanic candidate,
+        long removalCodeId
+    ) => ownedMechanics
+        .Where(mechanic => mechanic != null
+            && mechanic.MechanicId != removalCodeId
+            && !(removalCodeId == 0 && mechanic.MechanicId == candidate.MechanicId))
+        .Append(candidate)
+        .ToArray();
 
     private static bool TryBuildProbabilityComparison(
         IReadOnlyList<NetherStrategyNativeMechanic> beforeMechanics,
