@@ -26,6 +26,8 @@ internal static class NetherLifecycleInteropBindings
     private const string UnitTypeName = "UniRx.Unit";
     private const BindingFlags InstanceFlags =
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const BindingFlags StaticFlags =
+        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
     public static NetherInteropPatchBinding StartStatusTask { get; } = Instance(
         "Project.Nether.FloorSelection.SubViewController",
@@ -51,6 +53,27 @@ internal static class NetherLifecycleInteropBindings
         "InitializePopupAsync",
         new[] { "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopup" },
         UniTaskTypeName
+    );
+
+    public static NetherInteropPatchBinding CodeListCanSelectAsReplaceRemoveTarget { get; } = Instance(
+        "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopupController",
+        "CanSelectAsReplaceRemoveTarget",
+        new[] { "System.Int64" },
+        "System.Boolean"
+    );
+
+    public static NetherInteropPatchBinding EventContinueGambleRound { get; } = Instance(
+        "Project.Nether.NetherEventPopup.NetherEventPopupController",
+        "ContinueGambleRound",
+        new[] { "System.Int32" },
+        "System.Void"
+    );
+
+    public static NetherInteropPatchBinding GetAvailablePlayCount { get; } = Static(
+        "Project.Nether.NetherUtility",
+        "GetAvailablePlayCount",
+        new[] { "Project.Master.NetherType" },
+        "System.Int32"
     );
 
     // The native OnEntered UniTaskVoid constructs this state machine directly and calls
@@ -143,6 +166,10 @@ internal static class NetherLifecycleInteropBindings
             "Project.Nether.AbyssCodeReceivedPopup.AbyssCodeReceivedPopup"
         ),
         Popup(
+            "Project.Nether.AbyssCodeLevelUpPopup.AbyssCodeLevelUpPopupController",
+            "Project.Nether.AbyssCodeLevelUpPopup.AbyssCodeLevelUpPopup"
+        ),
+        Popup(
             "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopupController",
             "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopup"
         ),
@@ -189,6 +216,10 @@ internal static class NetherLifecycleInteropBindings
         Popup(
             "Project.Nether.ErosionPointNotificationPopupController",
             "Project.Nether.ErosionPointNotificationPopup"
+        ),
+        Popup(
+            "Project.Nether.NetherErosionCautionPopupController",
+            "Project.Nether.NetherErosionCautionPopup"
         ),
         Popup(
             "Project.Nether.NetherFloorEventHintBox.NetherFloorEventHintBoxPopupController",
@@ -254,6 +285,21 @@ internal static class NetherLifecycleInteropBindings
             Il2CppActionTypeName,
             "Project.Nether.ErosionPointNotificationPopupController",
         },
+        "System.Void"
+    ) { IsStatic = false };
+
+    public static NetherCodePopupInteropMethodBinding AbyssCodeLevelUpConfirmCallback { get; } = new(
+        "_SetupPopupEvent_b__8_0",
+        "<SetupPopupEvent>b__8_0",
+        new[] { UnitTypeName, Il2CppActionTypeName },
+        "System.Void"
+    ) { IsStatic = false };
+
+    /// <summary>Cancel-only callback behind the erosion caution confirmation popup.</summary>
+    public static NetherCodePopupInteropMethodBinding ErosionCautionCancelCallback { get; } = new(
+        "_SetupPopupEvent_b__4_0",
+        "<SetupPopupEvent>b__4_0",
+        new[] { UnitTypeName, Il2CppActionTypeName, Il2CppActionTypeName },
         "System.Void"
     ) { IsStatic = false };
 
@@ -356,6 +402,20 @@ internal static class NetherLifecycleInteropBindings
         typeName,
         new NetherNativeMethodDescriptor(methodName, parameterTypeNames, returnTypeName),
         InstanceFlags
+    );
+
+    private static NetherInteropPatchBinding Static(
+        string typeName,
+        string methodName,
+        IReadOnlyList<string> parameterTypeNames,
+        string returnTypeName
+    ) => new(
+        typeName,
+        new NetherNativeMethodDescriptor(methodName, parameterTypeNames, returnTypeName)
+        {
+            IsStatic = true,
+        },
+        StaticFlags
     );
 
     private static NetherNativeMethodDescriptor Describe(MethodInfo method) => new(

@@ -69,6 +69,12 @@ internal static class NetherNativeBindingCatalog
     public const string ReturnScrollControllerType =
         "Project.Nether.NetherReturnItemSelectionPopup.NetherReturnableItemScrollViewController";
     public const string NetherUtilityType = "Project.Nether.NetherUtility";
+    public const string AbyssCodeLevelUpControllerType =
+        "Project.Nether.AbyssCodeLevelUpPopup.AbyssCodeLevelUpPopupController";
+    public const string ErosionCautionControllerType =
+        "Project.Nether.NetherErosionCautionPopupController";
+    public const string AbilityScopeEnemySideType =
+        "Project.Ingame.AbilityScope.AbilityScopeEnemySide";
 
     public static NetherInteropPatchBinding BattleStartTask { get; } = Instance(
         "Project.Ingame.Exploration.ExplorationQuestPreserveAPIService",
@@ -291,6 +297,9 @@ internal static class NetherNativeBindingCatalog
                 NetherLifecycleInteropBindings.StartStatusTask,
                 NetherLifecycleInteropBindings.StartStatusStateMachineMoveNext,
                 NetherLifecycleInteropBindings.CodeListInitializationTask,
+                NetherLifecycleInteropBindings.CodeListCanSelectAsReplaceRemoveTarget,
+                NetherLifecycleInteropBindings.EventContinueGambleRound,
+                NetherLifecycleInteropBindings.GetAvailablePlayCount,
                 BattleStartTask,
                 BattleTerminal,
                 ResultTask,
@@ -340,6 +349,14 @@ internal static class NetherNativeBindingCatalog
             Generated(
                 "Project.Nether.ErosionPointNotificationPopupController",
                 NetherLifecycleInteropBindings.ErosionPointNotificationConfirmCallback
+            ),
+            Generated(
+                AbyssCodeLevelUpControllerType,
+                NetherLifecycleInteropBindings.AbyssCodeLevelUpConfirmCallback
+            ),
+            Generated(
+                ErosionCautionControllerType,
+                NetherLifecycleInteropBindings.ErosionCautionCancelCallback
             ),
             Generated(
                 NetherBattleResultNextNativeBinding.ControllerTypeName,
@@ -506,7 +523,43 @@ internal static class NetherNativeBindingCatalog
             (NetherCheckpointContinueNativeBinding.ReturnConfirmControllerTypeName, "_onClickOk", "Il2CppSystem.Action"),
             (NetherCheckpointContinueNativeBinding.ReturnConfirmClosureTypeName, "__4__this", "Project.Nether.NetherContinueConfirmPopup.NetherContinueConfirmPopupController"),
             (NetherCheckpointContinueNativeBinding.ReturnConfirmClosureTypeName, "controller", NetherCheckpointContinueNativeBinding.ReturnConfirmControllerTypeName),
+            (AbyssCodeLevelUpControllerType, "_mNetherCodeId", "System.Int64"),
+            (ErosionCautionControllerType, "_onClickCancel", "Il2CppSystem.Action"),
+            (CodeListControllerType, "_canCancelReplace", "System.Boolean"),
+            (CodeListControllerType, "_allowHappeningAsReplaceSource", "System.Boolean"),
+            ("Project.BattleResult.NetherQuestBattleResultModel", "NetherType", "Project.Master.NetherType"),
+            ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "m_nether_code_id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "level", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_type", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_1", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_2", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_3", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "power", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherMapDifficulties", "m_nether_map_id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherMapDifficulties", "difficulty", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherMapDifficulties", "type", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherMapDifficulties", "parameter_1", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventRelations", "m_nether_map_floor_id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventRelations", "m_nether_floor_event_id", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventParts", "condition_type", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventParts", "condition_parameter", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventParts", "success_event_part_id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventParts", "failure_event_part_id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventParts", "m_nether_floor_event_part_content_id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherFloorEventParts", "m_nether_floor_event_part_amount", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherCodes", "type", "System.Int32"),
+            ("Project.User.NetherData", "MaxErosionPoint", "System.Int32"),
+            ("Project.User.NetherData", "DifficultyLevel", "System.Int32"),
+            ("Project.User.NetherData", "MaxClearedDifficultyLevel", "System.Int32"),
+            ("Project.User.NetherData", "LastCodeLotteRarityType", "System.Int32"),
+            ("Project.User.NetherData", "RouletteSuccessCount", "System.Int32"),
+            ("Project.User.NetherPointData", "FreeStack", "System.Int32"),
         };
+
+    public static IReadOnlyList<string> RequiredTypes { get; } = new[]
+    {
+        AbilityScopeEnemySideType,
+    };
 
     public static IReadOnlyList<(string TypeName, string Path, string ValueType)> RequiredStaticMembers { get; } =
         new[]
@@ -689,10 +742,23 @@ internal static class NetherNativeCompatibilityPreflight
             }
         }
 
+        ValidateTypes(loaded, failures);
         ValidateMembers(loaded, failures);
         int checkedClosureTasks = 0;
-        checkedClosureTasks += ValidateCodeConfirmClosureTask(loaded, failures);
-        checkedClosureTasks += ValidateCodeCancelClosureTask(loaded, failures);
+        checkedClosureTasks += ValidateCodeOfferClosureTask(
+            loaded,
+            failures,
+            "code-confirm-members",
+            NetherCodePopupNativeBinding.ConfirmTaskBinding,
+            NetherCodeConfirmTaskInvoker.TryResolve
+        );
+        checkedClosureTasks += ValidateCodeOfferClosureTask(
+            loaded,
+            failures,
+            "code-cancel-members",
+            NetherCodePopupNativeBinding.CancelTaskBinding,
+            NetherCodeCancelTaskInvoker.TryResolve
+        );
         checkedClosureTasks += ValidateCodeTransformClosureTask(loaded, failures);
         ValidatePatchCatalog(failures);
         int compiledReferences = NetherCompiledInteropPreflight.Validate(plugin, failures);
@@ -725,6 +791,22 @@ internal static class NetherNativeCompatibilityPreflight
             ))
         {
             failures.Add(method.DeclaringType?.FullName + "." + method.Name + ".return.Status => " + error);
+        }
+    }
+
+    private static void ValidateTypes(Assembly[] loaded, List<string> failures)
+    {
+        foreach (string typeName in NetherNativeBindingCatalog.RequiredTypes)
+        {
+            try
+            {
+                if (NetherLifecycleInteropBindings.ResolveType(loaded, typeName) == null)
+                    failures.Add(typeName + " => missing-type");
+            }
+            catch (Exception ex)
+            {
+                failures.Add(typeName + " => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
+            }
         }
     }
 
@@ -774,7 +856,21 @@ internal static class NetherNativeCompatibilityPreflight
         }
     }
 
-    private static int ValidateCodeCancelClosureTask(Assembly[] loaded, List<string> failures)
+    private delegate bool CodeOfferClosureResolver(
+        Type controllerType,
+        Type utilityType,
+        NetherCodePopupInteropMethodBinding binding,
+        out string error,
+        out NetherCodeOfferClosureBinding? resolved
+    );
+
+    private static int ValidateCodeOfferClosureTask(
+        Assembly[] loaded,
+        List<string> failures,
+        string errorLabel,
+        NetherCodePopupInteropMethodBinding binding,
+        CodeOfferClosureResolver resolver
+    )
     {
         try
         {
@@ -784,10 +880,10 @@ internal static class NetherNativeCompatibilityPreflight
             Type? utility = NetherLifecycleInteropBindings.ResolveType(
                 loaded, NetherNativeBindingCatalog.NetherUtilityType
             );
-            if (!NetherCodeCancelTaskInvoker.TryResolve(
+            if (!resolver(
                     controller!,
                     utility!,
-                    NetherCodePopupNativeBinding.CancelTaskBinding,
+                    binding,
                     out string error,
                     out NetherCodeOfferClosureBinding? resolved
                 ))
@@ -802,7 +898,7 @@ internal static class NetherNativeCompatibilityPreflight
         }
         catch (Exception ex)
         {
-            failures.Add("code-cancel-members => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
+            failures.Add(errorLabel + " => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
         }
         return 1;
     }
@@ -837,39 +933,6 @@ internal static class NetherNativeCompatibilityPreflight
         catch (Exception ex)
         {
             failures.Add("code-transform-members => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
-        }
-        return 1;
-    }
-
-    private static int ValidateCodeConfirmClosureTask(Assembly[] loaded, List<string> failures)
-    {
-        try
-        {
-            Type? controller = NetherLifecycleInteropBindings.ResolveType(
-                loaded, NetherNativeBindingCatalog.CodeSelectControllerType
-            );
-            Type? utility = NetherLifecycleInteropBindings.ResolveType(
-                loaded, NetherNativeBindingCatalog.NetherUtilityType
-            );
-            if (!NetherCodeConfirmTaskInvoker.TryResolve(
-                    controller!,
-                    utility!,
-                    NetherCodePopupNativeBinding.ConfirmTaskBinding,
-                    out string error,
-                    out NetherCodeOfferClosureBinding? resolved
-                ))
-            {
-                failures.Add(error);
-                return 1;
-            }
-
-            ValidateTaskStatus(resolved!.TaskMethod, failures);
-            ValidateMemberType(resolved.ClosureType, resolved.NetherTypeMember, "Project.Master.NetherType", failures);
-            ValidateMemberType(resolved.ClosureType, resolved.SelectionCompletedMember, "Cysharp.Threading.Tasks.UniTaskCompletionSource", failures);
-        }
-        catch (Exception ex)
-        {
-            failures.Add("code-confirm-members => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
         }
         return 1;
     }

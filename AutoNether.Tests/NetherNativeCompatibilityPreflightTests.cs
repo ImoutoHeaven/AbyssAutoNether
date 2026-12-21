@@ -112,8 +112,120 @@ public sealed class NetherNativeCompatibilityPreflightTests
             NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
 
         Assert.True(report.IsCompatible, string.Join(Environment.NewLine, report.Failures));
-        Assert.Equal(62, report.CheckedMethodCount);
-        Assert.Equal(20, report.CheckedGeneratedMethodCount);
+        Assert.Equal(67, report.CheckedMethodCount);
+        Assert.Equal(22, report.CheckedGeneratedMethodCount);
+        Assembly project = packaged.Assemblies.Single(assembly => assembly.GetName().Name == "Project");
+        Assert.NotNull(project.GetType(NetherNativeBindingCatalog.AbyssCodeLevelUpControllerType)!
+            .GetMethod("SetupPopupEvent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
+        Assert.NotNull(project.GetType(NetherNativeBindingCatalog.ErosionCautionControllerType)!
+            .GetMethod("SetupPopupEvent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
+        Assert.DoesNotContain(
+            NetherNativeBindingCatalog.RequiredGeneratedMethods,
+            contract => contract.TypeName == NetherNativeBindingCatalog.ErosionCautionControllerType
+                && contract.Method.ManagedName == "_SetupPopupEvent_b__4_1"
+        );
+    }
+
+    [Theory]
+    [InlineData(NetherNativeBindingCatalog.AbyssCodeLevelUpControllerType, "_mNetherCodeId")]
+    [InlineData(NetherNativeBindingCatalog.ErosionCautionControllerType, "_onClickCancel")]
+    [InlineData(NetherNativeBindingCatalog.CodeListControllerType, "_canCancelReplace")]
+    [InlineData(NetherNativeBindingCatalog.CodeListControllerType, "_allowHappeningAsReplaceSource")]
+    [InlineData("Project.BattleResult.NetherQuestBattleResultModel", "NetherType")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "m_nether_code_id")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "level")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_type")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_1")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_2")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_3")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "power")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherMapDifficulties", "m_nether_map_id")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherMapDifficulties", "difficulty")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherMapDifficulties", "type")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherMapDifficulties", "parameter_1")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventRelations", "m_nether_map_floor_id")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventRelations", "m_nether_floor_event_id")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventParts", "condition_type")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventParts", "condition_parameter")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventParts", "success_event_part_id")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventParts", "failure_event_part_id")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventParts", "m_nether_floor_event_part_content_id")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherFloorEventParts", "m_nether_floor_event_part_amount")]
+    [InlineData("Project.Master.NoaMessagePack.MNetherCodes", "type")]
+    [InlineData("Project.User.NetherData", "MaxErosionPoint")]
+    [InlineData("Project.User.NetherData", "DifficultyLevel")]
+    [InlineData("Project.User.NetherData", "MaxClearedDifficultyLevel")]
+    [InlineData("Project.User.NetherData", "LastCodeLotteRarityType")]
+    [InlineData("Project.User.NetherData", "RouletteSuccessCount")]
+    [InlineData("Project.User.NetherPointData", "FreeStack")]
+    public void Renamed_nether2_member_on_exact_declaring_type_rejects_load(
+        string declaringType,
+        string memberName
+    )
+    {
+        using var packaged = PackagedInteropAssemblies.Load(
+            renamedMember: memberName,
+            renamedMemberType: declaringType
+        );
+
+        NetherNativeCompatibilityReport report =
+            NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
+
+        Assert.False(report.IsCompatible);
+        Assert.Contains(
+            report.Failures,
+            failure => failure.Contains(declaringType + "." + memberName, StringComparison.Ordinal)
+        );
+    }
+
+    [Theory]
+    [InlineData(NetherNativeBindingCatalog.CodeListControllerType, "CanSelectAsReplaceRemoveTarget")]
+    [InlineData(NetherNativeBindingCatalog.CodeListControllerType, "OnClickReplace")]
+    [InlineData(NetherNativeBindingCatalog.EventControllerType, "ContinueGambleRound")]
+    [InlineData(NetherNativeBindingCatalog.NetherUtilityType, "GetAvailablePlayCount")]
+    [InlineData(NetherNativeBindingCatalog.AbyssCodeLevelUpControllerType + "+__c", "_SetupPopupEvent_b__8_0")]
+    [InlineData(NetherNativeBindingCatalog.ErosionCautionControllerType + "+__c", "_SetupPopupEvent_b__4_0")]
+    public void Renamed_nether2_method_or_callback_on_exact_declaring_type_rejects_load(
+        string declaringType,
+        string methodName
+    )
+    {
+        using var packaged = PackagedInteropAssemblies.Load(
+            renamedMethod: methodName,
+            renamedMethodType: declaringType
+        );
+
+        NetherNativeCompatibilityReport report =
+            NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
+
+        Assert.False(report.IsCompatible);
+        string expectedType = declaringType.EndsWith("+__c", StringComparison.Ordinal)
+            ? declaringType[..^4]
+            : declaringType;
+        Assert.Contains(
+            report.Failures,
+            failure => failure.Contains(expectedType, StringComparison.Ordinal)
+                && failure.Contains(methodName, StringComparison.Ordinal)
+        );
+    }
+
+    [Theory]
+    [InlineData(NetherNativeBindingCatalog.AbilityScopeEnemySideType)]
+    [InlineData(NetherNativeBindingCatalog.AbyssCodeLevelUpControllerType)]
+    [InlineData(NetherNativeBindingCatalog.ErosionCautionControllerType)]
+    public void Missing_required_nether2_type_rejects_load(string typeName)
+    {
+        using var packaged = PackagedInteropAssemblies.Load(renamedType: typeName);
+
+        NetherNativeCompatibilityReport report =
+            NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
+
+        Assert.False(report.IsCompatible);
+        Assert.Contains(
+            report.Failures,
+            failure => failure.Contains(typeName, StringComparison.Ordinal)
+                && failure.Contains("missing-type", StringComparison.Ordinal)
+        );
     }
 
     [Fact]
@@ -230,7 +342,10 @@ public sealed class NetherNativeCompatibilityPreflightTests
             string? renamedMember = null,
             bool? singletonThrows = null,
             string? renamedMethod = null,
-            bool renameGenericTaskStatus = false
+            bool renameGenericTaskStatus = false,
+            string? renamedMemberType = null,
+            string? renamedMethodType = null,
+            string? renamedType = null
         )
         {
             const string interopDirectory = "/game/BepInEx/interop";
@@ -246,30 +361,52 @@ public sealed class NetherNativeCompatibilityPreflightTests
                 candidate = Path.Combine(coreDirectory, name.Name + ".dll");
                 return File.Exists(candidate) ? context.LoadFromAssemblyPath(candidate) : null;
             };
-            if (renamedMember == null && singletonThrows == null && renamedMethod == null && !renameGenericTaskStatus)
+            if (renamedMember == null && singletonThrows == null && renamedMethod == null && !renameGenericTaskStatus && renamedType == null)
                 context.LoadFromAssemblyPath(Path.Combine(interopDirectory, "Project.dll"));
             else
             {
                 byte[] bytes = File.ReadAllBytes(Path.Combine(interopDirectory, renameGenericTaskStatus ? "UniTask.dll" : "Project.dll"));
                 using var pe = new PEReader(new MemoryStream(bytes, writable: false));
                 MetadataReader metadata = pe.GetMetadataReader();
+                StringHandle replacementName = metadata.MethodDefinitions.Select(metadata.GetMethodDefinition)
+                    .Select(method => method.Name).First(name => metadata.GetString(name) == "ToString");
+
+                if (renamedType != null)
+                {
+                    TypeDefinitionHandle typeHandle = FindTypeHandle(renamedType);
+                    RenameRow(TableIndex.TypeDef, MetadataTokens.GetRowNumber(typeHandle), 4, replacementName);
+                }
                 if (renamedMember != null)
                 {
-                    StringHandle[] names = metadata.PropertyDefinitions
-                        .Select(metadata.GetPropertyDefinition)
-                        .Where(property => metadata.GetString(property.Name) == renamedMember)
-                        .SelectMany(property => new[]
-                        {
-                            property.Name,
-                            metadata.GetMethodDefinition(property.GetAccessors().Getter).Name,
-                        })
-                        .Distinct()
-                        .ToArray();
-                    Assert.NotEmpty(names);
-                    int heap = pe.PEHeaders.MetadataStartOffset + metadata.GetHeapMetadataOffset(HeapIndex.String);
-                    // Preserve PE layout and method bodies; only the interop member identities drift.
-                    foreach (StringHandle name in names)
-                        bytes[heap + MetadataTokens.GetHeapOffset(name)] = (byte)'X';
+                    if (renamedMemberType != null)
+                    {
+                        TypeDefinition declaring = metadata.GetTypeDefinition(FindTypeHandle(renamedMemberType));
+                        PropertyDefinitionHandle propertyHandle = declaring.GetProperties()
+                            .Single(handle => metadata.GetString(metadata.GetPropertyDefinition(handle).Name) == renamedMember);
+                        PropertyDefinition property = metadata.GetPropertyDefinition(propertyHandle);
+                        RenameRow(TableIndex.Property, MetadataTokens.GetRowNumber(propertyHandle), 2, replacementName);
+                        MethodDefinitionHandle getter = property.GetAccessors().Getter;
+                        if (!getter.IsNil)
+                            RenameRow(TableIndex.MethodDef, MetadataTokens.GetRowNumber(getter), 8, replacementName);
+                    }
+                    else
+                    {
+                        StringHandle[] names = metadata.PropertyDefinitions
+                            .Select(metadata.GetPropertyDefinition)
+                            .Where(property => metadata.GetString(property.Name) == renamedMember)
+                            .SelectMany(property => new[]
+                            {
+                                property.Name,
+                                metadata.GetMethodDefinition(property.GetAccessors().Getter).Name,
+                            })
+                            .Distinct()
+                            .ToArray();
+                        Assert.NotEmpty(names);
+                        int heap = pe.PEHeaders.MetadataStartOffset + metadata.GetHeapMetadataOffset(HeapIndex.String);
+                        // Preserve PE layout and method bodies; only the interop member identities drift.
+                        foreach (StringHandle name in names)
+                            bytes[heap + MetadataTokens.GetHeapOffset(name)] = (byte)'X';
+                    }
                 }
                 if (singletonThrows.HasValue)
                 {
@@ -287,13 +424,26 @@ public sealed class NetherNativeCompatibilityPreflightTests
                 }
                 if (renamedMethod != null)
                 {
-                    StringHandle[] names = metadata.MethodDefinitions.Select(metadata.GetMethodDefinition)
-                        .Where(method => metadata.GetString(method.Name) == renamedMethod)
-                        .Select(method => method.Name).Distinct().ToArray();
-                    Assert.NotEmpty(names);
-                    int heap = pe.PEHeaders.MetadataStartOffset + metadata.GetHeapMetadataOffset(HeapIndex.String);
-                    foreach (StringHandle name in names)
-                        bytes[heap + MetadataTokens.GetHeapOffset(name)] = (byte)'X';
+                    if (renamedMethodType != null)
+                    {
+                        TypeDefinition declaring = metadata.GetTypeDefinition(FindTypeHandle(renamedMethodType));
+                        MethodDefinitionHandle[] targets = declaring.GetMethods()
+                            .Where(handle => metadata.GetString(metadata.GetMethodDefinition(handle).Name) == renamedMethod)
+                            .ToArray();
+                        Assert.NotEmpty(targets);
+                        foreach (MethodDefinitionHandle target in targets)
+                            RenameRow(TableIndex.MethodDef, MetadataTokens.GetRowNumber(target), 8, replacementName);
+                    }
+                    else
+                    {
+                        StringHandle[] names = metadata.MethodDefinitions.Select(metadata.GetMethodDefinition)
+                            .Where(method => metadata.GetString(method.Name) == renamedMethod)
+                            .Select(method => method.Name).Distinct().ToArray();
+                        Assert.NotEmpty(names);
+                        int heap = pe.PEHeaders.MetadataStartOffset + metadata.GetHeapMetadataOffset(HeapIndex.String);
+                        foreach (StringHandle name in names)
+                            bytes[heap + MetadataTokens.GetHeapOffset(name)] = (byte)'X';
+                    }
                 }
                 if (renameGenericTaskStatus)
                 {
@@ -303,17 +453,37 @@ public sealed class NetherNativeCompatibilityPreflightTests
                     PropertyDefinitionHandle status = task.GetProperties().Single(handle =>
                         metadata.GetString(metadata.GetPropertyDefinition(handle).Name) == "Status");
                     MethodDefinitionHandle getter = metadata.GetPropertyDefinition(status).GetAccessors().Getter;
-                    StringHandle replacement = metadata.MethodDefinitions.Select(metadata.GetMethodDefinition)
-                        .Select(method => method.Name).First(name => metadata.GetString(name) == "ToString");
                     // Name heap entries can be shared by generic and non-generic tasks. Redirect only
                     // these two rows, leaving the non-generic Status contract and all IL intact.
-                    RenameRow(TableIndex.Property, MetadataTokens.GetRowNumber(status), 2, replacement);
-                    RenameRow(TableIndex.MethodDef, MetadataTokens.GetRowNumber(getter), 8, replacement);
+                    RenameRow(TableIndex.Property, MetadataTokens.GetRowNumber(status), 2, replacementName);
+                    RenameRow(TableIndex.MethodDef, MetadataTokens.GetRowNumber(getter), 8, replacementName);
                 }
                 using var stream = new MemoryStream(bytes, writable: false);
                 context.LoadFromStream(stream);
                 if (renameGenericTaskStatus)
                     context.LoadFromAssemblyPath(Path.Combine(interopDirectory, "Project.dll"));
+
+                TypeDefinitionHandle FindTypeHandle(string fullName)
+                {
+                    string[] parts = fullName.Split('+');
+                    int lastDot = parts[0].LastIndexOf('.');
+                    string ns = lastDot >= 0 ? parts[0][..lastDot] : string.Empty;
+                    string name = lastDot >= 0 ? parts[0][(lastDot + 1)..] : parts[0];
+                    TypeDefinitionHandle current = metadata.TypeDefinitions.Single(handle =>
+                    {
+                        TypeDefinition type = metadata.GetTypeDefinition(handle);
+                        return !type.IsNested
+                            && metadata.GetString(type.Namespace) == ns
+                            && metadata.GetString(type.Name) == name;
+                    });
+                    for (int index = 1; index < parts.Length; index++)
+                    {
+                        string nestedName = parts[index];
+                        current = metadata.GetTypeDefinition(current).GetNestedTypes()
+                            .Single(handle => metadata.GetString(metadata.GetTypeDefinition(handle).Name) == nestedName);
+                    }
+                    return current;
+                }
 
                 void RenameRow(TableIndex table, int row, int nameOffset, StringHandle name)
                 {
