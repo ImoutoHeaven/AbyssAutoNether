@@ -20,8 +20,27 @@ internal static class NetherResearchObjectivePolicy
         NetherCodeFamily primary,
         NetherCodeFamily secondary,
         IReadOnlyList<NetherStrategyResearchFamilyState>? families
+    ) => Resolve(primary, secondary, families, NetherRunKind.Nether1);
+
+    public static NetherResearchObjectiveResolution Resolve(
+        NetherCodeFamily primary,
+        NetherCodeFamily secondary,
+        IReadOnlyList<NetherStrategyResearchFamilyState>? families,
+        NetherRunKind runKind
     )
     {
+        if (runKind == NetherRunKind.Nether2)
+        {
+            NetherCodeFamily active = primary != NetherCodeFamily.Unknown ? primary : secondary;
+            return active == NetherCodeFamily.Unknown
+                ? NetherResearchObjectiveResolution.Invalid("research-target-family-required")
+                : NetherResearchObjectiveResolution.Active(
+                    active,
+                    usesConservativePriority: true,
+                    "nether2-mileage-research"
+                );
+        }
+
         if (families == null)
             return NetherResearchObjectiveResolution.Invalid("research-family-evidence-unavailable");
 

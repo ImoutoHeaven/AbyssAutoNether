@@ -44,6 +44,10 @@ public static class Config
     internal static IConfigValue<bool> NetherAutoClimbEquipmentRecoveryCodeTransformEnabled { get; private set; } = new DefaultConfigValue<bool>(false);
     internal static IConfigValue<bool> NetherAutoClimbDetailedLogging { get; private set; } = new DefaultConfigValue<bool>(true);
     internal static IConfigValue<string> CheckpointPreserveItemIds { get; private set; } = new DefaultConfigValue<string>(string.Empty);
+    internal static IConfigValue<int> Nether2MaximumDepth { get; private set; } = new DefaultConfigValue<int>(30);
+    internal static IConfigValue<int> Nether2DifficultyLevel { get; private set; } = new DefaultConfigValue<int>(0);
+    internal static IConfigValue<int> Nether2MaxErosionLimit { get; private set; } = new DefaultConfigValue<int>(99);
+    internal static IConfigValue<NetherTreasureMode> Nether2TreasureMode { get; private set; } = new DefaultConfigValue<NetherTreasureMode>(NetherTreasureMode.Avoid);
 
     public static void Initialize()
     {
@@ -130,6 +134,30 @@ public static class Config
             "CheckpointPreserveItemIds",
             string.Empty,
             "Comma/semicolon/space-separated decimal item IDs to return at a ten-floor checkpoint. Empty uses the native safe default."
+        );
+        Nether2MaximumDepth = Bound(
+            "AutoNether",
+            "Nether2MaximumDepth",
+            30,
+            "Maximum floor to climb in Nether2. Bounded by server/master-data limits."
+        );
+        Nether2DifficultyLevel = Bound(
+            "AutoNether",
+            "Nether2DifficultyLevel",
+            0,
+            "Nether2 difficulty level. 0 selects the highest unlocked difficulty; positive values require that exact difficulty unlocked."
+        );
+        Nether2MaxErosionLimit = Bound(
+            "AutoNether",
+            "Nether2MaxErosionLimit",
+            99,
+            "Maximum projected erosion percentage allowed in Nether2 (1-999)."
+        );
+        Nether2TreasureMode = Bound(
+            "AutoNether",
+            "Nether2TreasureMode",
+            NetherTreasureMode.Avoid,
+            "Nether2 treasure strategy. Avoid skips Treasure routes when possible; KeyOnly and Off behave as in Nether1."
         );
 
         Plugin.ConfigFile.SettingChanged += (_, e) =>

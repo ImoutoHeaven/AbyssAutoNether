@@ -47,7 +47,8 @@ internal readonly record struct NetherContinueSceneContract(
     long ExpectedFloorId,
     int ExpectedSegmentFloorLevel,
     int TicketCost,
-    NetherSessionStatus ExpectedStatus
+    NetherSessionStatus ExpectedStatus,
+    NetherRunKind RunKind = NetherRunKind.Nether1
 );
 
 internal enum NetherContinueSceneStepKind
@@ -395,8 +396,19 @@ internal sealed class NetherContinueSceneCoordinator
             );
         }
 
-        if (after.TicketCount != before.TicketCount - _contract.TicketCost)
+        (int expectedUseFree, int expectedUseTicket) = NetherPlayResourcePolicy.SplitConsumption(
+            _contract.RunKind,
+            before.FreePlayStack,
+            before.TicketCount,
+            _contract.TicketCost
+        );
+        if (after.TicketCount != before.TicketCount - expectedUseTicket)
             return TerminalPause("continue-settlement-wrong-ticket");
+        if (_contract.RunKind == NetherRunKind.Nether2
+            && after.FreePlayStack != before.FreePlayStack - expectedUseFree)
+        {
+            return TerminalPause("continue-settlement-wrong-free-stack");
+        }
         if (HasPredictedDestination(_contract))
         {
             if (after.MapId != _contract.ExpectedMapId)
@@ -418,12 +430,21 @@ internal sealed class NetherContinueSceneCoordinator
 
     private bool IsExactSettlement(NetherSnapshot before, NetherSnapshot after)
     {
+        (int expectedUseFree, int expectedUseTicket) = NetherPlayResourcePolicy.SplitConsumption(
+            _contract.RunKind,
+            before.FreePlayStack,
+            before.TicketCount,
+            _contract.TicketCost
+        );
         bool destinationMatches = HasPredictedDestination(_contract)
             ? after.MapId == _contract.ExpectedMapId
                 && after.CurrentFloorId == _contract.ExpectedFloorId
             : after.MapId > 0
                 && after.CurrentFloorId > 0;
-        return after.TicketCount == before.TicketCount - _contract.TicketCost
+        bool freeStackMatches = _contract.RunKind != NetherRunKind.Nether2
+            || after.FreePlayStack == before.FreePlayStack - expectedUseFree;
+        return after.TicketCount == before.TicketCount - expectedUseTicket
+            && freeStackMatches
             && destinationMatches
             && after.FloorLevel == _contract.ExpectedSegmentFloorLevel
             && after.Status == _contract.ExpectedStatus;
@@ -431,14 +452,24 @@ internal sealed class NetherContinueSceneCoordinator
 
     private bool IsPlausiblePartialPropagation(NetherSnapshot before, NetherSnapshot after)
     {
-        int expectedTicket = before.TicketCount - _contract.TicketCost;
+        (int expectedUseFree, int expectedUseTicket) = NetherPlayResourcePolicy.SplitConsumption(
+            _contract.RunKind,
+            before.FreePlayStack,
+            before.TicketCount,
+            _contract.TicketCost
+        );
+        int expectedTicket = before.TicketCount - expectedUseTicket;
+        int expectedFree = before.FreePlayStack - expectedUseFree;
         bool ticketCanConverge = after.TicketCount == before.TicketCount
             || after.TicketCount == expectedTicket;
+        bool freeCanConverge = _contract.RunKind != NetherRunKind.Nether2
+            || after.FreePlayStack == before.FreePlayStack
+            || after.FreePlayStack == expectedFree;
         bool statusCanConverge = after.Status == before.Status
             || after.Status == _contract.ExpectedStatus;
         bool segmentCanConverge = after.FloorLevel == before.FloorLevel
             || after.FloorLevel == _contract.ExpectedSegmentFloorLevel;
-        if (!ticketCanConverge || !statusCanConverge || !segmentCanConverge)
+        if (!ticketCanConverge || !freeCanConverge || !statusCanConverge || !segmentCanConverge)
             return false;
 
         if (HasPredictedDestination(_contract))
@@ -487,7 +518,11 @@ internal sealed class NetherContinueSceneCoordinator
         && contract.TicketCost == 1
         && contract.ExpectedStatus != NetherSessionStatus.Unknown
         && before.Status == NetherSessionStatus.Sleep
-        && before.TicketCount >= contract.TicketCost
+        && NetherPlayResourcePolicy.GetAvailablePlayCount(
+            contract.RunKind,
+            before.FreePlayStack,
+            before.TicketCount
+        ) >= contract.TicketCost
         && ownerGeneration > 0;
 
     private static bool HasPredictedDestination(NetherContinueSceneContract contract) =>

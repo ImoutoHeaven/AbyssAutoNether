@@ -81,8 +81,24 @@ internal sealed class NetherAutoClimbSettingsSnapshotGate
             detail = "invalid-code-reload-reserve";
             return false;
         }
+        if (candidate.Nether2MaxDepth < 1)
+        {
+            detail = "invalid-nether2-max-depth";
+            return false;
+        }
+        if (candidate.Nether2DifficultyLevel < 0)
+        {
+            detail = "invalid-nether2-difficulty-level";
+            return false;
+        }
+        if (candidate.Nether2MaxErosionLimit is < 1 or > 999)
+        {
+            detail = "invalid-nether2-max-erosion-limit";
+            return false;
+        }
         if (!System.Enum.IsDefined(typeof(NetherCombatLane), candidate.CombatLane)
             || !System.Enum.IsDefined(typeof(NetherTreasureMode), candidate.TreasureMode)
+            || !System.Enum.IsDefined(typeof(NetherTreasureMode), candidate.Nether2TreasureMode)
             || !System.Enum.IsDefined(typeof(NetherShopMode), candidate.ShopMode)
             || !System.Enum.IsDefined(typeof(NetherStrategyMode), candidate.StrategyMode)
             || !System.Enum.IsDefined(typeof(NetherCodeFamily), candidate.ResearchPrimaryFamily)

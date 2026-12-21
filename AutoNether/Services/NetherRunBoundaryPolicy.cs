@@ -11,6 +11,7 @@ internal sealed record NetherRunBoundaryDecision
     public bool IsReady { get; init; }
     public int TargetFloorLevel { get; init; }
     public int StartFloorLevel { get; init; }
+    public int DifficultyLevel { get; init; }
     public NetherPauseReason PauseReason { get; init; }
     public string Detail { get; init; } = string.Empty;
 }
@@ -37,7 +38,9 @@ internal sealed class NetherRunBoundaryPolicy
 
         if (!Enum.IsDefined(typeof(NetherStrategyMode), settings.StrategyMode)
             || settings.MaxDepth < 1
-            || settings.ResearchMaxDepth < 1)
+            || settings.ResearchMaxDepth < 1
+            || settings.Nether2MaxDepth < 1
+            || settings.Nether2DifficultyLevel < 0)
         {
             return Pause(NetherPauseReason.InvalidConfiguration, "invalid-run-boundary-settings");
         }
@@ -58,12 +61,65 @@ internal sealed class NetherRunBoundaryPolicy
         }
 
         int[] bosses = rawBosses.OrderBy(floor => floor).ToArray();
-        int requested = settings.StrategyMode == NetherStrategyMode.Research
-            ? settings.ResearchMaxDepth
-            : settings.MaxDepth;
+        int requested = settings.EffectiveMaxDepth(snapshot.RunKind);
         int target = bosses.FirstOrDefault(floor => floor >= requested);
         if (target == 0)
             target = bosses[^1];
+
+        if (snapshot.RunKind == NetherRunKind.Nether2)
+        {
+            if (snapshot.AvailableDifficultyLevels == null
+                || snapshot.AvailableDifficultyLevels.Count == 0
+                || snapshot.AvailableDifficultyLevels.Any(level => level < 1))
+            {
+                return Pause(
+                    NetherPauseReason.UnknownMasterData,
+                    "nether2-available-difficulties-unavailable"
+                );
+            }
+
+            int[] available = snapshot.AvailableDifficultyLevels
+                .Distinct()
+                .OrderBy(level => level)
+                .ToArray();
+            int maxUnlocked = Math.Min(
+                available[^1],
+                Math.Max(0, snapshot.MaxClearedDifficultyLevel) + 1
+            );
+            int difficulty;
+            if (settings.Nether2DifficultyLevel == 0)
+            {
+                difficulty = maxUnlocked;
+                if (!available.Contains(difficulty))
+                {
+                    return Pause(
+                        NetherPauseReason.UnknownMasterData,
+                        "nether2-unlocked-difficulty-missing:" + difficulty
+                    );
+                }
+            }
+            else
+            {
+                difficulty = settings.Nether2DifficultyLevel;
+                if (!available.Contains(difficulty) || difficulty > maxUnlocked)
+                {
+                    return Pause(
+                        NetherPauseReason.InvalidConfiguration,
+                        "nether2-difficulty-not-unlocked:" + difficulty
+                    );
+                }
+            }
+
+            return new NetherRunBoundaryDecision
+            {
+                IsReady = true,
+                TargetFloorLevel = target,
+                StartFloorLevel = 0,
+                DifficultyLevel = difficulty,
+                PauseReason = NetherPauseReason.None,
+                Detail = "nether2-boss-aligned-run-boundary",
+            };
+        }
 
         // Both modes start from the deepest unlocked elevator step (tech-tree direct elevator).
         if (snapshot.RecoveryFloorLevel < 0)
@@ -83,6 +139,7 @@ internal sealed class NetherRunBoundaryPolicy
             IsReady = true,
             TargetFloorLevel = target,
             StartFloorLevel = start,
+            DifficultyLevel = 0,
             PauseReason = NetherPauseReason.None,
             Detail = "boss-aligned-run-boundary",
         };

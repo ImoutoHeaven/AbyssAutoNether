@@ -17,6 +17,13 @@ internal enum NetherSessionStatus
     Clear = 8,
 }
 
+internal enum NetherRunKind
+{
+    Unknown = 0,
+    Nether1 = 1,
+    Nether2 = 2,
+}
+
 internal enum NetherFloorNodeType
 {
     Unknown = 0,
@@ -28,6 +35,33 @@ internal enum NetherFloorNodeType
     Shop = 6,
     Treasure = 7,
     Default = 8,
+    Roulette = 9,
+    GreedAltar = 10,
+}
+
+internal static class NetherPlayResourcePolicy
+{
+    public static int GetAvailablePlayCount(NetherRunKind runKind, int freePlayStack, int ticketCount)
+    {
+        int safeTickets = Math.Max(0, ticketCount);
+        int safeFree = Math.Max(0, freePlayStack);
+        return runKind == NetherRunKind.Nether2 ? safeFree + safeTickets : safeTickets;
+    }
+
+    public static (int UseFreeStack, int UseTicket) SplitConsumption(
+        NetherRunKind runKind,
+        int freePlayStack,
+        int ticketCount,
+        int amount
+    )
+    {
+        if (amount <= 0)
+            return (0, 0);
+        if (runKind != NetherRunKind.Nether2)
+            return (0, amount);
+        int useFree = Math.Min(Math.Max(0, freePlayStack), amount);
+        return (useFree, amount - useFree);
+    }
 }
 
 internal enum NetherAutoClimbPhase
@@ -272,6 +306,7 @@ internal enum NetherTreasureMode
 {
     Off,
     KeyOnly,
+    Avoid,
 }
 
 internal enum NetherShopMode
@@ -297,6 +332,20 @@ internal enum NetherEffectKind
     TreasureKeyGain = 11,
     /// <summary>Native content_type=160: open the server-provided Abyss-code offer flow.</summary>
     AbyssCodeOffer = 12,
+    AddHappeningCode = 13,
+    SubHappeningCode = 14,
+    SubNetherGoldRatio = 15,
+    SellCode = 16,
+    LimitHp = 17,
+    AddRandomCode = 18,
+    ToRoulette = 19,
+    ToDamageCheckBattle = 20,
+    ToTimeAttackBattle = 21,
+    ChangeRoute = 22,
+    /// <summary>Opaque server-side lottery reward (m_nether_floor_event_part_content_id > 0).</summary>
+    OpaqueLotteryReward = 23,
+    /// <summary>Explicit zero-effect free exit part.</summary>
+    NoOp = 24,
 }
 
 internal enum NetherCodeEffectKind
@@ -335,6 +384,7 @@ internal enum NetherCodeMasterEffectType
     ErosionAdditionDown = 7,
     ErosionRateUp = 8,
     ErosionRateDown = 9,
+    ResearchPointBonus = 12,
 }
 
 /// <summary>
@@ -467,6 +517,10 @@ internal sealed record NetherCodeState(long CodeId, NetherCodeFamily Family, int
     /// </summary>
     public bool PartyCoverageKnown { get; init; }
     public int PartyCoverage { get; init; }
+    /// <summary>True for Happening/Chaos codes (MNetherCodes.type == 2).</summary>
+    public bool IsHappening { get; init; }
+    /// <summary>Maximum level supported by MNetherCodeLevelEffects (1 for Nether1).</summary>
+    public int MaxLevel { get; init; } = 1;
 }
 
 internal sealed record NetherEffect(NetherEffectKind Kind, int Amount)
@@ -520,6 +574,21 @@ internal sealed record NetherAutoClimbSettings
     /// </summary>
     public bool EquipmentRecoveryCodeTransformEnabled { get; init; }
     public bool DetailedLogging { get; init; } = true;
+    public int Nether2MaxDepth { get; init; } = 30;
+    public int Nether2DifficultyLevel { get; init; } = 0;
+    public int Nether2MaxErosionLimit { get; init; } = 99;
+    public NetherTreasureMode Nether2TreasureMode { get; init; } = NetherTreasureMode.Avoid;
+
+    public int EffectiveMaxDepth(NetherRunKind runKind) =>
+        runKind == NetherRunKind.Nether2
+            ? Nether2MaxDepth
+            : StrategyMode == NetherStrategyMode.Research ? ResearchMaxDepth : MaxDepth;
+
+    public NetherTreasureMode EffectiveTreasureMode(NetherRunKind runKind) =>
+        runKind == NetherRunKind.Nether2 ? Nether2TreasureMode : TreasureMode;
+
+    public int EffectiveErosionLimit(NetherRunKind runKind) =>
+        runKind == NetherRunKind.Nether2 ? Nether2MaxErosionLimit : SoftErosionLimit;
 }
 
 /// <summary>
@@ -567,6 +636,18 @@ internal sealed record NetherSnapshot
     public int CodeReloadCount { get; init; }
     public int CodeCapacity { get; init; }
     public int LockReward { get; init; }
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public int MaxErosionPoint { get; init; }
+    public int DifficultyLevel { get; init; }
+    public int MaxClearedDifficultyLevel { get; init; }
+    public int FreePlayStack { get; init; }
+    public int LastCodeLotteRarityType { get; init; }
+    public int RouletteSuccessCount { get; init; }
+    public IReadOnlyList<int> AvailableDifficultyLevels { get; init; } = Array.Empty<int>();
+    public int DifficultyErosionBonus { get; init; }
+    public int AvailablePlayCount =>
+        NetherPlayResourcePolicy.GetAvailablePlayCount(RunKind, FreePlayStack, TicketCount);
+    public bool IsPendingHappeningOffer => LastCodeLotteRarityType == 10;
     public NetherContinuationTarget? ContinuationTarget { get; init; }
     public IReadOnlyList<NetherCharacterState> Characters { get; init; } = Array.Empty<NetherCharacterState>();
     public IReadOnlyList<NetherCodeState> Codes { get; init; } = Array.Empty<NetherCodeState>();
@@ -705,6 +786,7 @@ internal readonly record struct NetherPlannedAction(NetherActionKind Kind)
     public long ReplaceCodeId { get; init; }
     public int TicketCount { get; init; }
     public int TicketCost { get; init; }
+    public int DifficultyLevel { get; init; }
     public long ExpectedMapId { get; init; }
     /// <summary>Exact post-Continue floor ID, not the source floor-selection ID.</summary>
     public long ExpectedFloorId { get; init; }

@@ -88,6 +88,12 @@ internal sealed record NetherStrategyServerEvidence
     public int RecoveryFloorLevel { get; init; }
     public int MasterMaxFloorLevel { get; init; }
     public IReadOnlyList<int> BossFloorLevels { get; init; } = Array.Empty<int>();
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public int MaxErosionPoint { get; init; }
+    public int DifficultyLevel { get; init; }
+    public int FreePlayStack { get; init; }
+    public int LastCodeLotteRarityType { get; init; }
+    public int DifficultyErosionBonus { get; init; }
 }
 
 internal readonly record struct NetherStrategyNamedValue(string Name, long Value);
@@ -788,6 +794,7 @@ internal enum NetherStrategyAbilityScopeKind
 {
     Unknown = 0,
     PlayerSide,
+    EnemySide,
 }
 
 /// <summary>
@@ -1222,6 +1229,7 @@ internal enum NetherCanonicalRewardTier
     GoldRankFive = 1,
     RedRankFive = 2,
     UncolouredRankFive = 3,
+    Nether2GoldBag = 4,
 }
 
 /// <summary>
@@ -1264,7 +1272,7 @@ internal readonly record struct NetherEventBattleRouteSafetyProviderEvidence(
         && FloorId > 0
         && NodeId > 0
         && BattleId > 0
-        && ProjectedErosion is >= 0 and < 100
+        && ProjectedErosion is >= 0 and <= 999
         && CurrentCombatCharacterIds != null
         && CurrentCombatCharacterIds.Count > 0
         && CurrentCombatCharacterIds.All(characterId => characterId > 0)
@@ -1542,6 +1550,12 @@ internal static class NetherStrategyEvidenceMapper
         RecoveryFloorLevel = snapshot.RecoveryFloorLevel,
         MasterMaxFloorLevel = snapshot.MasterMaxFloorLevel,
         BossFloorLevels = ReadOnly(snapshot.AuthoritativeBossFloorLevels.ToArray()),
+        RunKind = snapshot.RunKind,
+        MaxErosionPoint = snapshot.MaxErosionPoint,
+        DifficultyLevel = snapshot.DifficultyLevel,
+        FreePlayStack = snapshot.FreePlayStack,
+        LastCodeLotteRarityType = snapshot.LastCodeLotteRarityType,
+        DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
     };
 
     private static NetherStrategyEvidenceComponent<NetherStrategyPartyProfile> MapParty(

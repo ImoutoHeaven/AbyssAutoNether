@@ -33,6 +33,15 @@ internal sealed record NetherAuthoritativeTransitionState
     public int CodeReloadCount { get; init; }
     public int CodeCapacity { get; init; }
     public int LockReward { get; init; }
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Unknown;
+    public int MaxErosionPoint { get; init; }
+    public int DifficultyLevel { get; init; }
+    public int MaxClearedDifficultyLevel { get; init; }
+    public int FreePlayStack { get; init; }
+    public int LastCodeLotteRarityType { get; init; }
+    public int RouletteSuccessCount { get; init; }
+    public IReadOnlyList<int> AvailableDifficultyLevels { get; init; } = Array.Empty<int>();
+    public int DifficultyErosionBonus { get; init; }
     public NetherContinuationTarget? ContinuationTarget { get; init; }
     public IReadOnlyList<NetherCodeState> Codes { get; init; } = Array.Empty<NetherCodeState>();
     public IReadOnlyList<NetherRewardItem> AcquiredItems { get; init; } = Array.Empty<NetherRewardItem>();
@@ -214,6 +223,21 @@ internal sealed class NetherTransitionSnapshotCache
             CodeReloadCount = state.CodeReloadCount,
             CodeCapacity = state.CodeCapacity,
             LockReward = state.LockReward,
+            RunKind = state.RunKind != NetherRunKind.Unknown ? state.RunKind : cached.RunKind,
+            MaxErosionPoint = state.MaxErosionPoint,
+            DifficultyLevel = state.DifficultyLevel > 0 ? state.DifficultyLevel : cached.DifficultyLevel,
+            MaxClearedDifficultyLevel = state.MaxClearedDifficultyLevel > 0
+                ? state.MaxClearedDifficultyLevel
+                : cached.MaxClearedDifficultyLevel,
+            FreePlayStack = state.FreePlayStack,
+            LastCodeLotteRarityType = state.LastCodeLotteRarityType,
+            RouletteSuccessCount = state.RouletteSuccessCount,
+            AvailableDifficultyLevels = state.AvailableDifficultyLevels.Count > 0
+                ? state.AvailableDifficultyLevels.ToArray()
+                : cached.AvailableDifficultyLevels,
+            DifficultyErosionBonus = state.DifficultyErosionBonus > 0
+                ? state.DifficultyErosionBonus
+                : cached.DifficultyErosionBonus,
             ContinuationTarget = state.ContinuationTarget,
             Characters = validatedCharacters!,
             Codes = codes,

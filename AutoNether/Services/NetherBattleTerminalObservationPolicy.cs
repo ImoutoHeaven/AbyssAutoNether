@@ -19,6 +19,10 @@ internal enum NetherBattleTerminalKind
 internal static class NetherBattleTerminalObservationPolicy
 {
     internal const int NetherBattleQuestType = 110;
+    internal const int Nether2BattleQuestType = 111;
+
+    internal static bool IsNetherBattleQuestType(int questType) =>
+        questType is NetherBattleQuestType or Nether2BattleQuestType;
 
     internal static NetherBattleTerminalKind Classify(
         int battleQuestType,
@@ -28,7 +32,7 @@ internal static class NetherBattleTerminalObservationPolicy
         // IFinishQuestResponseEntity.QuestType is the authoritative response discriminator.
         // The live IL2CPP wrapper returned by startParam.GetType() is not guaranteed to retain
         // cpp2il's nested NetherParam source spelling, and therefore cannot gate settlement.
-        if (battleQuestType != NetherBattleQuestType)
+        if (!IsNetherBattleQuestType(battleQuestType))
             return NetherBattleTerminalKind.None;
 
         return battleResultType switch
