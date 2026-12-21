@@ -534,13 +534,16 @@ public sealed class NetherLifecycleInteropBindingsTests
         const BindingFlags flags = BindingFlags.Instance
             | BindingFlags.Public
             | BindingFlags.NonPublic;
+        const BindingFlags staticFlags = BindingFlags.Static
+            | BindingFlags.Public
+            | BindingFlags.NonPublic;
 
         PropertyInfo tabIndexes = Assert.Single(
-            controller.GetProperties(flags),
+            controller.GetProperties(staticFlags),
             property => property.Name == "TabIndexes"
         );
         Assert.Equal(
-            new[] { "System.Int32", "System.Int32" },
+            new[] { "Project.NetherCodeCategoryType", "System.Int32" },
             tabIndexes.PropertyType.GetGenericArguments()
                 .Select(argument => argument.FullName)
                 .ToArray()
@@ -712,9 +715,10 @@ public sealed class NetherLifecycleInteropBindingsTests
     {
         using var packaged = PackagedProjectAssembly.Load();
         Type dataStore = packaged.RequireType(NetherReadOnlyReconcileNativeBinding.DataStoreTypeName);
-        MethodInfo[] candidates = dataStore.GetMethods(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-        ).Where(method => method.Name == NetherReadOnlyReconcileNativeBinding.SyncDescriptor.Name).ToArray();
+        const BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        MethodInfo[] candidates = dataStore.GetMethods(staticFlags)
+            .Where(method => method.Name == NetherReadOnlyReconcileNativeBinding.SyncDescriptor.Name)
+            .ToArray();
         string actual = string.Join("|", candidates.Select(method =>
             method.ReturnType.FullName
             + "("
@@ -726,13 +730,48 @@ public sealed class NetherLifecycleInteropBindingsTests
             NetherLifecycleInteropBindings.TryResolveExactMethod(
                 dataStore,
                 NetherReadOnlyReconcileNativeBinding.SyncDescriptor,
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                staticFlags,
                 out string error,
                 out MethodInfo? resolved
             ),
             error + ";actual=" + actual
         );
         Assert.NotNull(resolved);
+    }
+
+    [Fact]
+    public void Packaged_event_select_callback_and_treasure_confirm_async_resolve_by_exact_signature()
+    {
+        using var packaged = PackagedProjectAssembly.Load();
+        Type eventController = packaged.RequireType(NetherNativeBindingCatalog.EventControllerType);
+        Type treasureController = packaged.RequireType(NetherNativeBindingCatalog.TreasureControllerType);
+
+        Assert.True(
+            NetherCodePopupInteropResolver.TryResolveGeneratedCallbackTarget(
+                eventController,
+                NetherNativeBindingCatalog.EventSelectCallback,
+                out string eventError,
+                out MemberInfo? singleton,
+                out MethodInfo? eventSelect
+            ),
+            eventError
+        );
+        Assert.NotNull(singleton);
+        Assert.Equal("_SetupPopupEvent_b__20_4", eventSelect!.Name);
+
+        Assert.True(
+            NetherLifecycleInteropBindings.TryResolveExactMethod(
+                treasureController,
+                NetherNativeBindingCatalog.TreasureConfirm.Method,
+                NetherNativeBindingCatalog.TreasureConfirm.Flags,
+                out string treasureError,
+                out MethodInfo? treasureConfirm
+            ),
+            treasureError
+        );
+        Assert.NotNull(treasureConfirm);
+        Assert.Equal("OnConfirmAsync", treasureConfirm!.Name);
+        Assert.Equal("Cysharp.Threading.Tasks.UniTask", treasureConfirm.ReturnType.FullName);
     }
 
     [Fact]
@@ -756,9 +795,9 @@ public sealed class NetherLifecycleInteropBindingsTests
             (returnConfirmController, NetherCheckpointContinueNativeBinding.ReturnConfirmOkCallbackInterop, "_SetupPopupEvent_b__9_1"),
             (continueController, NetherCheckpointContinueNativeBinding.ContinueCallbackInterop, "_SetupPopupEvent_b__10_2"),
             (continueController, NetherCheckpointContinueNativeBinding.FinishCallbackInterop, "_SetupPopupEvent_b__10_1"),
-            (skipController, NetherCheckpointContinueNativeBinding.SkipDeclineCallbackInterop, "_SetupPopupEvent_b__7_0"),
-            (boostController, NetherCheckpointContinueNativeBinding.BoostSetCountInterop, "_SetupPopupEvent_b__7_2"),
-            (boostController, NetherCheckpointContinueNativeBinding.BoostConfirmInterop, "_SetupPopupEvent_b__7_1"),
+            (skipController, NetherCheckpointContinueNativeBinding.SkipDeclineCallbackInterop, "_SetupPopupEvent_b__8_0"),
+            (boostController, NetherCheckpointContinueNativeBinding.BoostSetCountInterop, "_SetupPopupEvent_b__8_2"),
+            (boostController, NetherCheckpointContinueNativeBinding.BoostConfirmInterop, "_SetupPopupEvent_b__8_1"),
         };
 
         foreach ((Type controller, NetherCodePopupInteropMethodBinding binding, string expectedName) in cases)
@@ -891,32 +930,26 @@ public sealed class NetherLifecycleInteropBindingsTests
             out MemberInfo? closeSingleton,
             out MethodInfo? close
         ), closeError);
-        bool taskResolved = NetherCodePopupInteropResolver.TryResolveStaticMethod(
+        bool taskResolved = NetherCodeTransformTaskInvoker.TryResolve(
+            listController,
             utility,
-            NetherCodeTransformNativeBinding.TransformTaskBinding(listController.FullName!),
+            NetherCodeTransformNativeBinding.TransformTaskBinding,
             out string taskError,
-            out MethodInfo? task
+            out NetherCodeTransformClosureBinding? transformBinding
         );
         Assert.True(taskResolved, taskError);
 
         Assert.NotNull(confirmSingleton);
         Assert.NotNull(closeSingleton);
         Assert.Equal("_SetupPopupEvent_b__6_1", confirm!.Name);
-        Assert.Equal("_SetupPopupEvent_b__7_0", close!.Name);
+        Assert.Equal("_SetupPopupEvent_b__9_0", close!.Name);
+        Assert.Equal(transformBinding!.ClosureType, transformBinding.TaskMethod.DeclaringType);
         Assert.Equal(
-            new[]
-            {
-                listController.FullName,
-                "Project.Nether.FloorSelection.NetherModel",
-                "Project.Nether.NetherEventResultModel",
-                "System.Int64",
-                "UniRx.BoolReactiveProperty",
-                "Il2CppSystem.Threading.CancellationToken",
-            },
-            task!.GetParameters().Select(parameter => parameter.ParameterType.FullName).ToArray()
+            new[] { "System.Int64" },
+            transformBinding.TaskMethod.GetParameters().Select(parameter => parameter.ParameterType.FullName).ToArray()
         );
-        Assert.Equal("Cysharp.Threading.Tasks.UniTask", task.ReturnType.FullName);
-        Assert.True(task.IsStatic);
+        Assert.Equal("Cysharp.Threading.Tasks.UniTask", transformBinding.TaskMethod.ReturnType.FullName);
+        Assert.False(transformBinding.TaskMethod.IsStatic);
 
         MemberInfo completed = Assert.Single(
             confirmController.GetMembers(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),

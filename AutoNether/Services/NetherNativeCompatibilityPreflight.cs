@@ -123,6 +123,8 @@ internal static class NetherNativeBindingCatalog
         "TransitionNetherFloorSelectionSceneFromPartyAsync",
         new[]
         {
+            "Project.Master.NetherType",
+            "System.Int32",
             "System.Int32",
             "System.Int32",
             "System.Int32",
@@ -131,7 +133,7 @@ internal static class NetherNativeBindingCatalog
         UniTask
     );
 
-    public static NetherInteropPatchBinding ReadOnlySync { get; } = Instance(
+    public static NetherInteropPatchBinding ReadOnlySync { get; } = Static(
         NetherReadOnlyReconcileNativeBinding.DataStoreTypeName,
         NetherReadOnlyReconcileNativeBinding.SyncDescriptor
     );
@@ -143,12 +145,12 @@ internal static class NetherNativeBindingCatalog
         UniTask
     );
 
-    public static NetherInteropPatchBinding EventSelect { get; } = Instance(
-        EventControllerType,
-        "OnPanelSelected",
-        new[] { EventPopupType, "System.Int32" },
+    public static NetherCodePopupInteropMethodBinding EventSelectCallback { get; } = new(
+        "_SetupPopupEvent_b__20_4",
+        "<SetupPopupEvent>b__20_4",
+        new[] { "UniRx.Unit", EventPopupType, "System.Int32" },
         "System.Void"
-    );
+    ) { IsStatic = false };
     public static NetherInteropPatchBinding EventExecute { get; } = Instance(
         EventControllerType,
         "ExecuteEvent",
@@ -175,9 +177,9 @@ internal static class NetherNativeBindingCatalog
     );
     public static NetherInteropPatchBinding TreasureConfirm { get; } = Instance(
         TreasureControllerType,
-        "OnConfirm",
+        "OnConfirmAsync",
         new[] { TreasurePopupType },
-        "System.Void"
+        UniTask
     );
 
     public static NetherInteropPatchBinding ShopPurchase { get; } = Instance(
@@ -298,7 +300,6 @@ internal static class NetherNativeBindingCatalog
                 StartRun,
                 ReadOnlySync,
                 FloorClick,
-                EventSelect,
                 EventExecute,
                 RecoverySelect,
                 RecoveryExecute,
@@ -327,6 +328,7 @@ internal static class NetherNativeBindingCatalog
         new[]
         {
             Generated(ShopControllerType, NetherLifecycleInteropBindings.ShopCloseCallback),
+            Generated(EventControllerType, EventSelectCallback),
             Generated(
                 "Project.Nether.NetherShopConfirmPopup.NetherShopConfirmPopupController",
                 NetherLifecycleInteropBindings.ShopPurchaseConfirmCallback
@@ -356,24 +358,12 @@ internal static class NetherNativeBindingCatalog
                 NetherCodePopupNativeBinding.DetailCallbackBinding(CodeSelectControllerType)
             ),
             Generated(
-                NetherUtilityType,
-                NetherCodePopupNativeBinding.ConfirmTaskBinding(CodeSelectControllerType)
-            ),
-            Generated(
-                NetherUtilityType,
-                NetherCodePopupNativeBinding.CancelTaskBinding(CodeSelectControllerType)
-            ),
-            Generated(
                 "Project.Nether.AbyssCodeChangePopup.AbyssCodeChangePopupController",
                 NetherCodeTransformNativeBinding.ConfirmCallbackBinding
             ),
             Generated(
                 "Project.Nether.AbyssCodeChangeCompletePopup.AbyssCodeChangeCompletePopupController",
                 NetherCodeTransformNativeBinding.CompleteCloseCallbackBinding
-            ),
-            Generated(
-                NetherUtilityType,
-                NetherCodeTransformNativeBinding.TransformTaskBinding(CodeListControllerType)
             ),
             Generated(
                 "Project.Nether.NetherContinueConfirmPopup.NetherContinueConfirmPopupController",
@@ -422,6 +412,7 @@ internal static class NetherNativeBindingCatalog
             (NetherFloorEventSequenceNativeBinding.StateMachineTypeName, "__t__builder.Task.source", "Cysharp.Threading.Tasks.IUniTaskSource"),
             ("Project.Nether.FloorSelection.SubScene", "_subViewController", FloorControllerType),
             (FloorControllerType, "_netherModel", NetherModel),
+            (NetherModel, "NetherType", "Project.Master.NetherType"),
             (NetherModel, "MNetherId", "System.Int64"),
             (NetherModel, "MNetherMapId", "System.Int64"),
             (NetherModel, "StatusType", "Project.User.NetherStatusType"),
@@ -471,15 +462,17 @@ internal static class NetherNativeBindingCatalog
             ("Project.Outgame.AbilityEffectModel", "AwakeningLevel", "System.Int32"),
             ("Project.Outgame.AbilityEffectModel", "Type", "Project.AbilityType"),
             ("Project.Outgame.AbilityEffectModel", "Value", "System.Int32"),
-            (CodeSelectControllerType, "_mIds", StructArray + "<System.Int64>"),
+            (CodeSelectControllerType, "_netherType", "Project.Master.NetherType"),
+            (CodeSelectControllerType, "_selectableMNetherCodeIds", StructArray + "<System.Int64>"),
             (CodeSelectControllerType, "_model", "Project.Nether.AbyssCodeSelectPopup.AbyssCodeSelectPopupModel"),
             (CodeSelectControllerType, "_partyModel", PartyModel),
+            (CodeSelectControllerType, "_onConfirm", "Il2CppSystem.Action<System.Int64>"),
+            (CodeSelectControllerType, "_onCancel", "Il2CppSystem.Action"),
             (CodeSelectControllerType, "_cancellationToken", "Il2CppSystem.Threading.CancellationToken"),
             (CodeListControllerType, "_popupType", "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopupType"),
-            (CodeListControllerType, "_replaceMId", "System.Int64"),
+            (CodeListControllerType, "_afterMNetherCodeId", "System.Int64"),
             (CodeListControllerType, "_onChangeButtonClicked", "Il2CppSystem.Action<System.Int64>"),
             (CodeListControllerType, "_modelDictionary", "Il2CppSystem.Collections.Generic.Dictionary<System.Int32,Il2CppSystem.Collections.Generic.List<Project.Nether.AbyssCodeThumbnailModel>>"),
-            (CodeListControllerType, "TabIndexes", "Il2CppSystem.Collections.Generic.Dictionary<System.Int32,System.Int32>"),
             ("Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopup", "_tabGroupView", "Project.Outgame.UIParts.TabGroupView"),
             ("Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopup", "_tabGroupView.CurrentIndex", "System.Int32"),
             ("Project.Nether.AbyssCodeThumbnailModel", "MNetherCodeId", "System.Int64"),
@@ -499,7 +492,6 @@ internal static class NetherNativeBindingCatalog
             (EventControllerType, "_mNetherEventPartsArray", ReferenceArray + "<Project.Master.NoaMessagePack.MNetherFloorEventParts>"),
             (RecoveryControllerType, "_mNetherEvents", "Project.Master.NoaMessagePack.MNetherFloorEvents"),
             (RecoveryControllerType, "_mNetherEventPartsArray", ReferenceArray + "<Project.Master.NoaMessagePack.MNetherFloorEventParts>"),
-            (TreasureControllerType, "_mNetherEvents", "Project.Master.NoaMessagePack.MNetherFloorEvents"),
             (TreasureControllerType, "_mNetherEventPartsArray", ReferenceArray + "<Project.Master.NoaMessagePack.MNetherFloorEventParts>"),
             (TreasurePopupType, "SkipAndConfirmButton", "Project.AppButton"),
             (TreasurePopupType, "Animator", "UnityEngine.Animator"),
@@ -519,6 +511,7 @@ internal static class NetherNativeBindingCatalog
     public static IReadOnlyList<(string TypeName, string Path, string ValueType)> RequiredStaticMembers { get; } =
         new[]
         {
+            (CodeListControllerType, "TabIndexes", "Il2CppSystem.Collections.Generic.Dictionary<Project.NetherCodeCategoryType,System.Int32>"),
             (TreasurePopupType, "OpenAnim.Hash", "System.Int32"),
             (TreasurePopupType, "SkipAnim.Hash", "System.Int32"),
         };
@@ -566,14 +559,18 @@ internal static class NetherNativeBindingCatalog
         string methodName,
         IReadOnlyList<string> parameterTypeNames,
         string returnTypeName
-    ) => new(
+    ) => Static(
         typeName,
         new NetherNativeMethodDescriptor(methodName, parameterTypeNames, returnTypeName)
         {
             IsStatic = true,
-        },
-        StaticFlags
+        }
     );
+
+    private static NetherInteropPatchBinding Static(
+        string typeName,
+        NetherNativeMethodDescriptor method
+    ) => new(typeName, method with { IsStatic = true }, StaticFlags);
 
     private static string BindingIdentity(NetherInteropPatchBinding binding) =>
         binding.TypeName
@@ -653,16 +650,7 @@ internal static class NetherNativeCompatibilityPreflight
                 bool resolved;
                 string error;
                 MethodInfo? method;
-                if (contract.Method.IsStatic)
-                {
-                    resolved = NetherCodePopupInteropResolver.TryResolveStaticMethodExactIdentity(
-                        type,
-                        contract.Method,
-                        out error,
-                        out method
-                    );
-                }
-                else if (inspectGeneratedInstances)
+                if (inspectGeneratedInstances)
                 {
                     resolved = NetherCodePopupInteropResolver.TryResolveGeneratedCallback(
                         type,
@@ -702,14 +690,15 @@ internal static class NetherNativeCompatibilityPreflight
         }
 
         ValidateMembers(loaded, failures);
-        ValidateCodeConfirmationMembers(loaded, failures);
-        ValidateCodeCancelMembers(loaded, failures);
-        ValidateCodeTransformMembers(loaded, failures);
+        int checkedClosureTasks = 0;
+        checkedClosureTasks += ValidateCodeConfirmClosureTask(loaded, failures);
+        checkedClosureTasks += ValidateCodeCancelClosureTask(loaded, failures);
+        checkedClosureTasks += ValidateCodeTransformClosureTask(loaded, failures);
         ValidatePatchCatalog(failures);
         int compiledReferences = NetherCompiledInteropPreflight.Validate(plugin, failures);
         return new NetherNativeCompatibilityReport(
             NetherNativeBindingCatalog.RequiredMethods.Count,
-            NetherNativeBindingCatalog.RequiredGeneratedMethods.Count,
+            NetherNativeBindingCatalog.RequiredGeneratedMethods.Count + checkedClosureTasks,
             NetherNativeBindingCatalog.RequiredMembers.Count
                 + NetherNativeBindingCatalog.RequiredStaticMembers.Count,
             compiledReferences,
@@ -785,7 +774,7 @@ internal static class NetherNativeCompatibilityPreflight
         }
     }
 
-    private static void ValidateCodeCancelMembers(Assembly[] loaded, List<string> failures)
+    private static int ValidateCodeCancelClosureTask(Assembly[] loaded, List<string> failures)
     {
         try
         {
@@ -798,20 +787,27 @@ internal static class NetherNativeCompatibilityPreflight
             if (!NetherCodeCancelTaskInvoker.TryResolve(
                     controller!,
                     utility!,
-                    NetherCodePopupNativeBinding.CancelTaskBinding(NetherNativeBindingCatalog.CodeSelectControllerType),
+                    NetherCodePopupNativeBinding.CancelTaskBinding,
                     out string error,
-                    out _,
-                    out _
+                    out NetherCodeOfferClosureBinding? resolved
                 ))
+            {
                 failures.Add(error);
+                return 1;
+            }
+
+            ValidateTaskStatus(resolved!.TaskMethod, failures);
+            ValidateMemberType(resolved.ClosureType, resolved.NetherTypeMember, "Project.Master.NetherType", failures);
+            ValidateMemberType(resolved.ClosureType, resolved.SelectionCompletedMember, "Cysharp.Threading.Tasks.UniTaskCompletionSource", failures);
         }
         catch (Exception ex)
         {
             failures.Add("code-cancel-members => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
         }
+        return 1;
     }
 
-    private static void ValidateCodeTransformMembers(Assembly[] loaded, List<string> failures)
+    private static int ValidateCodeTransformClosureTask(Assembly[] loaded, List<string> failures)
     {
         try
         {
@@ -824,27 +820,28 @@ internal static class NetherNativeCompatibilityPreflight
             if (!NetherCodeTransformTaskInvoker.TryResolve(
                     controller!,
                     utility!,
-                    NetherCodeTransformNativeBinding.TransformTaskBinding(NetherNativeBindingCatalog.CodeListControllerType),
+                    NetherCodeTransformNativeBinding.TransformTaskBinding,
                     out string error,
-                    out _,
-                    out _,
-                    out _,
-                    out _,
-                    out _,
-                    out _,
-                    out _,
-                    out _,
-                    out _
+                    out NetherCodeTransformClosureBinding? resolved
                 ))
+            {
                 failures.Add(error);
+                return 1;
+            }
+
+            ValidateTaskStatus(resolved!.TaskMethod, failures);
+            ValidateMemberType(resolved.ClosureType, resolved.NetherModelMember, "Project.Nether.FloorSelection.NetherModel", failures);
+            ValidateMemberType(resolved.ClosureType, resolved.ResultModelMember, "Project.Nether.NetherEventResultModel", failures);
+            ValidateMemberType(resolved.ClosureType, resolved.CancellationTokenMember, "Il2CppSystem.Threading.CancellationToken", failures);
         }
         catch (Exception ex)
         {
             failures.Add("code-transform-members => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
         }
+        return 1;
     }
 
-    private static void ValidateCodeConfirmationMembers(Assembly[] loaded, List<string> failures)
+    private static int ValidateCodeConfirmClosureTask(Assembly[] loaded, List<string> failures)
     {
         try
         {
@@ -857,17 +854,49 @@ internal static class NetherNativeCompatibilityPreflight
             if (!NetherCodeConfirmTaskInvoker.TryResolve(
                     controller!,
                     utility!,
-                    NetherCodePopupNativeBinding.ConfirmTaskBinding(NetherNativeBindingCatalog.CodeSelectControllerType),
+                    NetherCodePopupNativeBinding.ConfirmTaskBinding,
                     out string error,
-                    out _,
-                    out _,
-                    out _
+                    out NetherCodeOfferClosureBinding? resolved
                 ))
+            {
                 failures.Add(error);
+                return 1;
+            }
+
+            ValidateTaskStatus(resolved!.TaskMethod, failures);
+            ValidateMemberType(resolved.ClosureType, resolved.NetherTypeMember, "Project.Master.NetherType", failures);
+            ValidateMemberType(resolved.ClosureType, resolved.SelectionCompletedMember, "Cysharp.Threading.Tasks.UniTaskCompletionSource", failures);
         }
         catch (Exception ex)
         {
             failures.Add("code-confirm-members => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
+        }
+        return 1;
+    }
+
+    private static void ValidateMemberType(
+        Type declaringType,
+        MemberInfo member,
+        string expectedTypeName,
+        List<string> failures
+    )
+    {
+        Type? actualType = member switch
+        {
+            PropertyInfo property => property.PropertyType,
+            FieldInfo field => field.FieldType,
+            _ => null,
+        };
+        if (actualType == null
+            || !string.Equals(NetherLifecycleInteropBindings.TypeName(actualType), expectedTypeName, StringComparison.Ordinal))
+        {
+            failures.Add(
+                (declaringType.FullName ?? declaringType.Name)
+                + "."
+                + member.Name
+                + " => missing-or-incompatible-member:"
+                + expectedTypeName
+            );
         }
     }
 

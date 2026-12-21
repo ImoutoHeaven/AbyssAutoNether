@@ -51,34 +51,32 @@ public class NetherCodePopupNativeBindingTests
     }
 
     [Fact]
-    public void Keep_cancel_sequence_requires_the_exact_static_generated_task_signature()
+    public void Keep_cancel_sequence_requires_the_exact_closure_instance_generated_task_signature()
     {
-        const string controller = "Project.Nether.AbyssCodeSelectPopup.AbyssCodeSelectPopupController";
-        NetherNativeMethodDescriptor expected = NetherCodePopupNativeBinding.CancelSequenceDescriptor(controller);
+        NetherNativeMethodDescriptor expected = NetherCodePopupNativeBinding.CancelSequenceDescriptor;
 
         NetherNativeBindingSelection selected = NetherNativeMethodBindingSelector.Select(
             expected,
             [
-                expected with { IsStatic = false },
-                expected with { ParameterTypeNames = new[] { controller } },
-                expected with { ReturnTypeName = "System.Void" },
                 expected with { IsStatic = true },
+                expected with { ParameterTypeNames = new[] { "System.Int64" } },
+                expected with { ReturnTypeName = "System.Void" },
+                expected with { IsStatic = false },
             ]
         );
 
         Assert.Equal(NetherNativeActionResultKind.Started, selected.ResultKind);
-        Assert.True(selected.Method!.IsStatic);
+        Assert.False(selected.Method!.IsStatic);
     }
 
     [Fact]
-    public void Keep_cancel_sequence_rejects_an_instance_lookalike_when_no_exact_static_target_exists()
+    public void Keep_cancel_sequence_rejects_a_static_lookalike_when_no_exact_instance_target_exists()
     {
-        const string controller = "Project.Nether.AbyssCodeSelectPopup.AbyssCodeSelectPopupController";
-        NetherNativeMethodDescriptor expected = NetherCodePopupNativeBinding.CancelSequenceDescriptor(controller);
+        NetherNativeMethodDescriptor expected = NetherCodePopupNativeBinding.CancelSequenceDescriptor;
 
         NetherNativeBindingSelection selected = NetherNativeMethodBindingSelector.Select(
             expected,
-            [expected with { IsStatic = false }]
+            [expected with { IsStatic = true }]
         );
 
         Assert.Equal(NetherNativeActionResultKind.BindingUnavailable, selected.ResultKind);

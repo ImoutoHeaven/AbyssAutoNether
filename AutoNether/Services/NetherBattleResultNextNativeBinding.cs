@@ -21,7 +21,7 @@ internal static class NetherBattleResultNextNativeBinding
     public static NetherCodePopupInteropMethodBinding NextCallbackInterop { get; } = new(
         "_InitializeViewAsync_b__21_1",
         "<InitializeViewAsync>b__21_1",
-        new[] { "UniRx.Unit" },
+        new[] { "UniRx.Unit", ControllerTypeName },
         "System.Void"
     ) { IsStatic = false };
 }

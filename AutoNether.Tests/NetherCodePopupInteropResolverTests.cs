@@ -74,16 +74,16 @@ public class NetherCodePopupInteropResolverTests
     }
 
     [Fact]
-    public void Resolver_rejects_system_threading_token_lookalike_for_packaged_cancel_task()
+    public void Resolver_rejects_system_threading_token_lookalike_for_instance_method_signature()
     {
         var expected = new NetherCodePopupInteropMethodBinding(
-            "Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_CancellationToken_0",
+            "Method_Internal_UniTask_CancellationToken_0",
             null,
-            new[] { typeof(SanitizedController).FullName!, "Il2CppSystem.Threading.CancellationToken" },
+            new[] { "Il2CppSystem.Threading.CancellationToken" },
             typeof(FakeUniTask).FullName!
-        ) { IsStatic = true };
-        bool resolved = NetherCodePopupInteropResolver.TryResolveStaticMethod(
-            typeof(SystemTokenUtility),
+        ) { IsStatic = false, SignatureOnly = true };
+        bool resolved = NetherCodePopupInteropResolver.TryResolveInstanceMethodExactIdentity(
+            typeof(SystemTokenClosure),
             expected,
             out string error,
             out _
@@ -94,82 +94,38 @@ public class NetherCodePopupInteropResolverTests
     }
 
     [Fact]
-    public void Resolver_uses_unique_full_signature_when_generated_static_wrapper_name_changes()
+    public void Resolver_resolves_unique_signature_only_instance_method_regardless_of_pdm_suffix()
     {
         var expected = new NetherCodePopupInteropMethodBinding(
-            "OldGeneratedTaskName",
-            "<LogicalGeneratedTask>",
-            new[] { typeof(SanitizedController).FullName!, typeof(FakeCancellationToken).FullName! },
+            "logical-closure-task",
+            null,
+            new[] { "System.Int64" },
             typeof(FakeUniTask).FullName!
-        ) { IsStatic = true };
+        ) { IsStatic = false, SignatureOnly = true };
 
-        bool resolved = NetherCodePopupInteropResolver.TryResolveStaticMethod(
-            typeof(RenamedTaskUtility),
+        bool resolved = NetherCodePopupInteropResolver.TryResolveInstanceMethodExactIdentity(
+            typeof(RenamedTaskClosure),
             expected,
             out string error,
             out MethodInfo? method
         );
 
         Assert.True(resolved, error);
-        Assert.Equal("NewGeneratedTaskName_PDM_0", method!.Name);
+        Assert.Equal("Method_Internal_UniTask_Int64_PDM_0", method!.Name);
     }
 
     [Fact]
-    public void Precheck_resolver_rejects_static_wrapper_identity_drift_even_when_signature_is_unique()
+    public void Resolver_rejects_ambiguous_signature_only_instance_methods()
     {
         var expected = new NetherCodePopupInteropMethodBinding(
-            "OldGeneratedTaskName",
-            "<LogicalGeneratedTask>",
-            new[] { typeof(SanitizedController).FullName!, typeof(FakeCancellationToken).FullName! },
-            typeof(FakeUniTask).FullName!
-        ) { IsStatic = true };
-
-        bool resolved = NetherCodePopupInteropResolver.TryResolveStaticMethodExactIdentity(
-            typeof(RenamedTaskUtility),
-            expected,
-            out string error,
-            out MethodInfo? method
-        );
-
-        Assert.False(resolved);
-        Assert.Null(method);
-        Assert.Contains("no-exact-versioned-signature", error, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Resolver_rejects_ambiguous_full_signature_fallback()
-    {
-        var expected = new NetherCodePopupInteropMethodBinding(
-            "OldGeneratedTaskName",
-            "<LogicalGeneratedTask>",
-            new[] { typeof(SanitizedController).FullName!, typeof(FakeCancellationToken).FullName! },
-            typeof(FakeUniTask).FullName!
-        ) { IsStatic = true };
-
-        bool resolved = NetherCodePopupInteropResolver.TryResolveStaticMethod(
-            typeof(AmbiguousRenamedTaskUtility),
-            expected,
-            out string error,
-            out MethodInfo? method
-        );
-
-        Assert.False(resolved);
-        Assert.Null(method);
-        Assert.Contains("ambiguous-exact-signature-fallback", error, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Resolver_requires_a_logical_generated_name_before_signature_fallback()
-    {
-        var expected = new NetherCodePopupInteropMethodBinding(
-            "OldGeneratedTaskName",
+            "logical-closure-task",
             null,
-            new[] { typeof(SanitizedController).FullName!, typeof(FakeCancellationToken).FullName! },
+            new[] { "System.Int64" },
             typeof(FakeUniTask).FullName!
-        ) { IsStatic = true };
+        ) { IsStatic = false, SignatureOnly = true };
 
-        bool resolved = NetherCodePopupInteropResolver.TryResolveStaticMethod(
-            typeof(RenamedTaskUtility),
+        bool resolved = NetherCodePopupInteropResolver.TryResolveInstanceMethodExactIdentity(
+            typeof(AmbiguousTaskClosure),
             expected,
             out string error,
             out MethodInfo? method
@@ -177,7 +133,7 @@ public class NetherCodePopupInteropResolverTests
 
         Assert.False(resolved);
         Assert.Null(method);
-        Assert.Contains("no-exact", error, StringComparison.Ordinal);
+        Assert.Contains("ambiguous-exact-versioned-signature", error, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -192,8 +148,8 @@ public class NetherCodePopupInteropResolverTests
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
         Assert.NotNull(
-            controller.GetProperty("_mIds", instanceFlags)
-                ?? (MemberInfo?)controller.GetField("_mIds", instanceFlags)
+            controller.GetProperty("_selectableMNetherCodeIds", instanceFlags)
+                ?? (MemberInfo?)controller.GetField("_selectableMNetherCodeIds", instanceFlags)
         );
         Assert.NotNull(
             controller.GetProperty("_model", instanceFlags)
@@ -234,55 +190,48 @@ public class NetherCodePopupInteropResolverTests
         Assert.Same(confirmSingleton, cancelSingleton);
         Assert.Same(confirmSingleton, detailSingleton);
         Assert.Equal("__c", confirm!.DeclaringType!.Name);
-        Assert.Equal("_SetupPopupEvent_b__12_2", confirm.Name);
-        Assert.Equal("_SetupPopupEvent_b__12_0", cancel!.Name);
-        Assert.Equal("_SetupPopupEvent_b__12_3", detail!.Name);
+        Assert.Equal("_SetupPopupEvent_b__13_2", confirm.Name);
+        Assert.Equal("_SetupPopupEvent_b__13_0", cancel!.Name);
+        Assert.Equal("_SetupPopupEvent_b__13_3", detail!.Name);
 
-        Assert.True(
-            NetherCodePopupInteropResolver.TryResolveStaticMethod(
-                utility,
-                NetherCodePopupNativeBinding.ConfirmTaskBinding(controller.FullName!),
-                out string confirmTaskError,
-                out MethodInfo? confirmTask
-            ),
-            confirmTaskError
-        );
-        Assert.True(
-            NetherCodePopupInteropResolver.TryResolveStaticMethod(
-                utility,
-                NetherCodePopupNativeBinding.CancelTaskBinding(controller.FullName!),
-                out string cancelTaskError,
-                out MethodInfo? cancelTask
-            ),
-            cancelTaskError
-        );
-        Assert.Matches(
-            "^Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_Int64_NetherPartyModel_Boolean_CancellationToken(_PDM)?_0$",
-            confirmTask!.Name
-        );
-        Assert.Matches(
-            "^Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_CancellationToken(_PDM)?_0$",
-            cancelTask!.Name
-        );
         Assert.True(
             NetherCodeConfirmTaskInvoker.TryResolve(
                 controller,
                 utility,
-                NetherCodePopupNativeBinding.ConfirmTaskBinding(controller.FullName!),
-                out string invocationError,
-                out MethodInfo? invocationTask,
-                out MemberInfo? partyMember,
-                out MemberInfo? cancellationTokenMember
+                NetherCodePopupNativeBinding.ConfirmTaskBinding,
+                out string confirmTaskError,
+                out NetherCodeOfferClosureBinding? confirmBinding
             ),
-            invocationError
+            confirmTaskError
         );
-        Assert.Same(confirmTask, invocationTask);
-        PropertyInfo partyProperty = Assert.IsAssignableFrom<PropertyInfo>(partyMember);
-        Assert.Equal("_partyModel", partyProperty.Name);
+        Assert.True(
+            NetherCodeCancelTaskInvoker.TryResolve(
+                controller,
+                utility,
+                NetherCodePopupNativeBinding.CancelTaskBinding,
+                out string cancelTaskError,
+                out NetherCodeOfferClosureBinding? cancelBinding
+            ),
+            cancelTaskError
+        );
+        Assert.Same(confirmBinding!.ClosureType, cancelBinding!.ClosureType);
+        Assert.False(confirmBinding.TaskMethod.IsStatic);
+        Assert.False(cancelBinding.TaskMethod.IsStatic);
+        Assert.Matches("^Method_Internal_UniTask_Int64(_PDM)?_0$", confirmBinding.TaskMethod.Name);
+        Assert.Matches("^Method_Internal_UniTask(_PDM)?_0$", cancelBinding.TaskMethod.Name);
+        Assert.Equal("_onConfirm", confirmBinding.ActionMember.Name);
+        Assert.Equal("Target", confirmBinding.DelegateTargetProperty.Name);
+        Assert.Equal("_onCancel", cancelBinding.ActionMember.Name);
+        Assert.Equal("Target", cancelBinding.DelegateTargetProperty.Name);
+        PropertyInfo netherTypeProperty = Assert.IsAssignableFrom<PropertyInfo>(confirmBinding.NetherTypeMember);
+        Assert.Equal("netherType", netherTypeProperty.Name);
+        Assert.Equal("Project.Master.NetherType", netherTypeProperty.PropertyType.FullName);
+        PropertyInfo partyProperty = Assert.IsAssignableFrom<PropertyInfo>(confirmBinding.PartyModelMember);
+        Assert.Equal("partyModel", partyProperty.Name);
         Assert.Equal("Project.Nether.NetherPartyModel", partyProperty.PropertyType.FullName);
-        PropertyInfo tokenProperty = Assert.IsAssignableFrom<PropertyInfo>(cancellationTokenMember);
-        Assert.Equal("_cancellationToken", tokenProperty.Name);
-        Assert.Equal("Il2CppSystem.Threading.CancellationToken", tokenProperty.PropertyType.FullName);
+        PropertyInfo selectionCompletedProperty = Assert.IsAssignableFrom<PropertyInfo>(confirmBinding.SelectionCompletedMember);
+        Assert.Equal("selectionCompleted", selectionCompletedProperty.Name);
+        Assert.Equal("Cysharp.Threading.Tasks.UniTaskCompletionSource", selectionCompletedProperty.PropertyType.FullName);
         Assert.DoesNotContain(confirm.CustomAttributes, attribute =>
             string.Equals(attribute.AttributeType.Name, "ObfuscatedNameAttribute", StringComparison.Ordinal)
         );
@@ -345,36 +294,24 @@ public class NetherCodePopupInteropResolverTests
         }
     }
 
-    public sealed class SystemTokenUtility
+    public sealed class SystemTokenClosure
     {
-        public static FakeUniTask Method_Internal_Static_UniTask_AbyssCodeSelectPopupController_CancellationToken_0(
-            SanitizedController controller,
+        public FakeUniTask Method_Internal_UniTask_CancellationToken_0(
             System.Threading.CancellationToken token
         ) => new();
     }
 
-    public sealed class RenamedTaskUtility
+    public sealed class RenamedTaskClosure
     {
-        public static FakeUniTask NewGeneratedTaskName_PDM_0(
-            SanitizedController controller,
-            FakeCancellationToken token
-        ) => new();
+        public FakeUniTask Method_Internal_UniTask_Int64_PDM_0(long codeId) => new();
     }
 
-    public sealed class AmbiguousRenamedTaskUtility
+    public sealed class AmbiguousTaskClosure
     {
-        public static FakeUniTask FirstGeneratedTask(
-            SanitizedController controller,
-            FakeCancellationToken token
-        ) => new();
+        public FakeUniTask FirstGeneratedTask(long codeId) => new();
 
-        public static FakeUniTask SecondGeneratedTask(
-            SanitizedController controller,
-            FakeCancellationToken token
-        ) => new();
+        public FakeUniTask SecondGeneratedTask(long codeId) => new();
     }
-
-    public readonly record struct FakeCancellationToken(int Value);
 
     public sealed class Unit
     {

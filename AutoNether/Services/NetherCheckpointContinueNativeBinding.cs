@@ -38,13 +38,13 @@ internal static class NetherCheckpointContinueNativeBinding
     );
 
     public static NetherNativeMethodDescriptor BoostSetCount { get; } = new(
-        "<SetupPopupEvent>b__7_2",
+        "<SetupPopupEvent>b__8_2",
         new[] { "System.Int32", BoostControllerTypeName, BoostPopupTypeName },
         "System.Void"
     );
 
     public static NetherNativeMethodDescriptor BoostConfirm { get; } = new(
-        "<SetupPopupEvent>b__7_1",
+        "<SetupPopupEvent>b__8_1",
         new[] { UnitTypeName, BoostControllerTypeName, BoostPopupTypeName },
         "System.Void"
     );
@@ -72,22 +72,22 @@ internal static class NetherCheckpointContinueNativeBinding
     ) { IsStatic = false };
 
     public static NetherCodePopupInteropMethodBinding SkipDeclineCallbackInterop { get; } = new(
-        "_SetupPopupEvent_b__7_0",
-        "<SetupPopupEvent>b__7_0",
+        "_SetupPopupEvent_b__8_0",
+        "<SetupPopupEvent>b__8_0",
         new[] { UnitTypeName, Il2CppActionTypeName },
         "System.Void"
     ) { IsStatic = false };
 
     public static NetherCodePopupInteropMethodBinding BoostSetCountInterop { get; } = new(
-        "_SetupPopupEvent_b__7_2",
-        "<SetupPopupEvent>b__7_2",
+        "_SetupPopupEvent_b__8_2",
+        "<SetupPopupEvent>b__8_2",
         new[] { "System.Int32", BoostControllerTypeName, BoostPopupTypeName },
         "System.Void"
     ) { IsStatic = false };
 
     public static NetherCodePopupInteropMethodBinding BoostConfirmInterop { get; } = new(
-        "_SetupPopupEvent_b__7_1",
-        "<SetupPopupEvent>b__7_1",
+        "_SetupPopupEvent_b__8_1",
+        "<SetupPopupEvent>b__8_1",
         new[] { UnitTypeName, BoostControllerTypeName, BoostPopupTypeName },
         "System.Void"
     ) { IsStatic = false };

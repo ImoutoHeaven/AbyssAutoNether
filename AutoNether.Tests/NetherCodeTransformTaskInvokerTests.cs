@@ -18,17 +18,16 @@ public sealed class NetherCodeTransformTaskInvokerTests
         FakeUtility.Reset();
         var netherModel = new FakeNetherModel();
         var resultModel = new FakeEventResultModel();
-        var completed = new FakeBoolReactiveProperty();
         var token = new FakeCancellationToken(73);
         var controller = new FakeListController();
-        var closure = new FakeUtility.DisplayClosure(controller, netherModel, resultModel, completed, token);
+        var closure = new FakeUtility.DisplayClosure(controller, netherModel, resultModel, false, token);
         controller.Bind(closure.OnClickChange);
 
         bool invoked = NetherCodeTransformTaskInvoker.TryInvoke(
             controller,
             typeof(FakeUtility),
             30012,
-            BindingFor<FakeListController>(),
+            Binding(),
             out object? task,
             out string error
         );
@@ -36,12 +35,8 @@ public sealed class NetherCodeTransformTaskInvokerTests
         Assert.True(invoked, error);
         Assert.Same(FakeUtility.ReturnedTask, task);
         Assert.Equal(1, FakeUtility.CallCount);
-        Assert.Same(controller, FakeUtility.Controller);
-        Assert.Same(netherModel, FakeUtility.NetherModel);
-        Assert.Same(resultModel, FakeUtility.ResultModel);
+        Assert.Same(closure, FakeUtility.InvokedClosure);
         Assert.Equal(30012, FakeUtility.BeforeCodeId);
-        Assert.Same(completed, FakeUtility.CompletedProperty);
-        Assert.Equal(token, FakeUtility.Token);
     }
 
     [Fact]
@@ -54,7 +49,7 @@ public sealed class NetherCodeTransformTaskInvokerTests
             uninitialized,
             typeof(FakeUtility),
             30012,
-            BindingFor<FakeListController>(),
+            Binding(),
             out object? nullActionTask,
             out string nullActionError
         ));
@@ -67,7 +62,7 @@ public sealed class NetherCodeTransformTaskInvokerTests
             otherController,
             new FakeNetherModel(),
             new FakeEventResultModel(),
-            new FakeBoolReactiveProperty(),
+            false,
             new FakeCancellationToken(11)
         );
         var activeController = new FakeListController();
@@ -77,7 +72,7 @@ public sealed class NetherCodeTransformTaskInvokerTests
             activeController,
             typeof(FakeUtility),
             30012,
-            BindingFor<FakeListController>(),
+            Binding(),
             out object? mismatchTask,
             out string mismatchError
         ));
@@ -99,46 +94,32 @@ public sealed class NetherCodeTransformTaskInvokerTests
         bool resolved = NetherCodeTransformTaskInvoker.TryResolve(
             controllerType,
             utilityType,
-            NetherCodeTransformNativeBinding.TransformTaskBinding(NetherNativeBindingCatalog.CodeListControllerType),
+            NetherCodeTransformNativeBinding.TransformTaskBinding,
             out string error,
-            out MethodInfo? taskMethod,
-            out MemberInfo? changeActionMember,
-            out PropertyInfo? targetProperty,
-            out Type? closureType,
-            out MemberInfo? closureControllerMember,
-            out MemberInfo? netherModelMember,
-            out MemberInfo? resultModelMember,
-            out MemberInfo? completedPropertyMember,
-            out MemberInfo? cancellationTokenMember
+            out NetherCodeTransformClosureBinding? binding
         );
 
         Assert.True(resolved, error);
-        Assert.NotNull(taskMethod);
-        Assert.Equal("Cysharp.Threading.Tasks.UniTask", taskMethod!.ReturnType.FullName);
-        Assert.Equal("_onChangeButtonClicked", changeActionMember!.Name);
-        Assert.Equal("Target", targetProperty!.Name);
-        Assert.Equal("Il2CppSystem.Object", closureType!.BaseType?.FullName);
-        Assert.Equal("controller", closureControllerMember!.Name);
-        Assert.Equal("netherModel", netherModelMember!.Name);
-        Assert.Equal("resultModel", resultModelMember!.Name);
-        Assert.Equal("isCompletedRP", completedPropertyMember!.Name);
-        Assert.Equal("ct", cancellationTokenMember!.Name);
+        Assert.NotNull(binding);
+        Assert.False(binding!.TaskMethod.IsStatic);
+        Assert.Equal(binding.ClosureType, binding.TaskMethod.DeclaringType);
+        Assert.Equal("Cysharp.Threading.Tasks.UniTask", binding.TaskMethod.ReturnType.FullName);
+        Assert.Equal(new[] { "System.Int64" }, binding.TaskMethod.GetParameters().Select(p => p.ParameterType.FullName).ToArray());
+        Assert.Equal("_onChangeButtonClicked", binding.ActionMember.Name);
+        Assert.Equal("Target", binding.DelegateTargetProperty.Name);
+        Assert.Equal("Il2CppSystem.Object", binding.ClosureType.BaseType?.FullName);
+        Assert.Equal("controller", binding.ClosureControllerMember.Name);
+        Assert.Equal("netherModel", binding.NetherModelMember.Name);
+        Assert.Equal("resultModel", binding.ResultModelMember.Name);
+        Assert.Equal("ct", binding.CancellationTokenMember.Name);
     }
 
-    private static NetherCodePopupInteropMethodBinding BindingFor<TController>() => new(
+    private static NetherCodePopupInteropMethodBinding Binding() => new(
         "transform-shape",
         null,
-        new[]
-        {
-            typeof(TController).FullName!,
-            typeof(FakeNetherModel).FullName!,
-            typeof(FakeEventResultModel).FullName!,
-            "System.Int64",
-            typeof(FakeBoolReactiveProperty).FullName!,
-            typeof(FakeCancellationToken).FullName!,
-        },
+        new[] { "System.Int64" },
         typeof(FakeUniTask).FullName!
-    ) { IsStatic = true, SignatureOnly = true };
+    ) { IsStatic = false, SignatureOnly = true };
 
     private sealed class FakeListController
     {
@@ -151,8 +132,6 @@ public sealed class NetherCodeTransformTaskInvokerTests
 
     private sealed class FakeEventResultModel;
 
-    private sealed class FakeBoolReactiveProperty;
-
     private readonly record struct FakeCancellationToken(int Value);
 
     private sealed class FakeUniTask;
@@ -164,66 +143,47 @@ public sealed class NetherCodeTransformTaskInvokerTests
             public FakeListController controller { get; }
             public FakeNetherModel netherModel { get; }
             public FakeEventResultModel resultModel { get; }
-            public FakeBoolReactiveProperty isCompletedRP { get; }
+            public bool isCompleted { get; }
             public FakeCancellationToken ct { get; }
 
             public DisplayClosure(
                 FakeListController controller,
                 FakeNetherModel netherModel,
                 FakeEventResultModel resultModel,
-                FakeBoolReactiveProperty isCompletedRP,
+                bool isCompleted,
                 FakeCancellationToken ct
             )
             {
                 this.controller = controller;
                 this.netherModel = netherModel;
                 this.resultModel = resultModel;
-                this.isCompletedRP = isCompletedRP;
+                this.isCompleted = isCompleted;
                 this.ct = ct;
             }
 
             public void OnClickChange(long beforeCodeId)
             {
             }
+
+            public FakeUniTask TransformAsync(long beforeMNetherCodeId)
+            {
+                CallCount++;
+                InvokedClosure = this;
+                BeforeCodeId = beforeMNetherCodeId;
+                return ReturnedTask;
+            }
         }
 
         public static readonly FakeUniTask ReturnedTask = new();
         public static int CallCount { get; private set; }
-        public static FakeListController? Controller { get; private set; }
-        public static FakeNetherModel? NetherModel { get; private set; }
-        public static FakeEventResultModel? ResultModel { get; private set; }
+        public static DisplayClosure? InvokedClosure { get; private set; }
         public static long BeforeCodeId { get; private set; }
-        public static FakeBoolReactiveProperty? CompletedProperty { get; private set; }
-        public static FakeCancellationToken Token { get; private set; }
-
-        public static FakeUniTask Transform(
-            FakeListController controller,
-            FakeNetherModel netherModel,
-            FakeEventResultModel resultModel,
-            long beforeMNetherCodeId,
-            FakeBoolReactiveProperty isCompletedRP,
-            FakeCancellationToken ct
-        )
-        {
-            CallCount++;
-            Controller = controller;
-            NetherModel = netherModel;
-            ResultModel = resultModel;
-            BeforeCodeId = beforeMNetherCodeId;
-            CompletedProperty = isCompletedRP;
-            Token = ct;
-            return ReturnedTask;
-        }
 
         public static void Reset()
         {
             CallCount = 0;
-            Controller = null;
-            NetherModel = null;
-            ResultModel = null;
+            InvokedClosure = null;
             BeforeCodeId = 0;
-            CompletedProperty = null;
-            Token = default;
         }
     }
 

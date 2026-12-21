@@ -67,7 +67,12 @@ public sealed class NetherNativeCompatibilityPreflightTests
     [InlineData("__t__builder")]
     [InlineData("__1__state")]
     [InlineData("_netherModel")]
-    [InlineData("_mIds")]
+    [InlineData("NetherType")]
+    [InlineData("_selectableMNetherCodeIds")]
+    [InlineData("_afterMNetherCodeId")]
+    [InlineData("_onConfirm")]
+    [InlineData("_onCancel")]
+    [InlineData("TabIndexes")]
     [InlineData("_model")]
     [InlineData("_onChangeButtonClicked")]
     [InlineData("_onCompleted")]
@@ -107,8 +112,8 @@ public sealed class NetherNativeCompatibilityPreflightTests
             NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
 
         Assert.True(report.IsCompatible, string.Join(Environment.NewLine, report.Failures));
-        Assert.Equal(63, report.CheckedMethodCount);
-        Assert.Equal(19, report.CheckedGeneratedMethodCount);
+        Assert.Equal(62, report.CheckedMethodCount);
+        Assert.Equal(20, report.CheckedGeneratedMethodCount);
     }
 
     [Fact]

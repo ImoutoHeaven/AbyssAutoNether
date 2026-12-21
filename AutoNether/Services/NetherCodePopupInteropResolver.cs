@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Il2CppInterop.Runtime.InteropTypes;
 
 namespace AutoNether.Services;
 
@@ -12,8 +13,8 @@ namespace AutoNether.Services;
 /// current managed name or its exact <c>ObfuscatedName</c> attribute matches and every part of
 /// its signature is identical.  This deliberately has no arity-only or substring fallback.
 /// <see cref="SignatureOnly"/> identifies generated members whose managed name embeds an
-/// unstable interop suffix (for example a <c>_PDM_0</c> local-function factory): those are
-/// accepted only when exactly one static member matches the complete return and parameter
+/// unstable interop suffix (for example a <c>_PDM_0</c> closure method): those are accepted only
+/// when exactly one member on the exact declaring type matches the complete return and parameter
 /// signature.
 /// </summary>
 internal sealed record NetherCodePopupInteropMethodBinding(
@@ -32,14 +33,34 @@ internal sealed record NetherCodePopupInteropMethodBinding(
     public bool SignatureOnly { get; init; }
 }
 
+internal sealed record NetherCodeOfferClosureBinding(
+    MethodInfo TaskMethod,
+    MemberInfo ActionMember,
+    PropertyInfo DelegateTargetProperty,
+    Type ClosureType,
+    MemberInfo ClosureControllerMember,
+    MemberInfo NetherTypeMember,
+    MemberInfo PartyModelMember,
+    MemberInfo SelectionCompletedMember
+);
+
+internal sealed record NetherCodeTransformClosureBinding(
+    MethodInfo TaskMethod,
+    MemberInfo ActionMember,
+    PropertyInfo DelegateTargetProperty,
+    Type ClosureType,
+    MemberInfo ClosureControllerMember,
+    MemberInfo NetherModelMember,
+    MemberInfo ResultModelMember,
+    MemberInfo CancellationTokenMember
+);
+
 /// <summary>
-/// Resolves the packaged generated Code-offer callbacks without assuming that cpp2il's source
-/// names survive BepInEx interop sanitization.  The current package exposes public
+/// Resolves packaged generated callbacks and closure-owned task methods without assuming that
+/// cpp2il's source names survive BepInEx interop sanitization.  The current package exposes public
 /// <c>__c</c>/<c>__9</c> and underscore callback names; a future package may expose the exact
-/// original name only through an <c>ObfuscatedNameAttribute</c>.  Static generated task wrappers
-/// may also change only their interop suffix between game builds; after exact-name resolution
-/// fails, those logically identified tasks may bind by one unique full return/parameter
-/// signature.  Every path is strict and unique, otherwise F12 remains fail-closed.
+/// original name only through an <c>ObfuscatedNameAttribute</c>.  Every path is strict and unique,
+/// otherwise F12 remains fail-closed.
 /// </summary>
 internal static class NetherCodePopupInteropResolver
 {
@@ -47,11 +68,21 @@ internal static class NetherCodePopupInteropResolver
     private const string GeneratedHolderObfuscatedName = "<>c";
     private const string GeneratedSingletonManagedName = "__9";
     private const string GeneratedSingletonObfuscatedName = "<>9";
+    private const string ControllerNetherTypeFieldName = "_netherType";
+    private const string ControllerPartyModelFieldName = "_partyModel";
+    private const string ControllerCancellationTokenFieldName = "_cancellationToken";
+    private const string ClosureControllerFieldName = "controller";
+    private const string ClosureNetherTypeFieldName = "netherType";
+    private const string ClosurePartyModelFieldName = "partyModel";
+    private const string ClosureShowReceivedFieldName = "showAbyssCodeReceivedPopup";
+    private const string ClosureCancellationTokenFieldName = "ct";
+    private const string ClosureSelectionCompletedFieldName = "selectionCompleted";
 
     private const BindingFlags DeclaredInstanceFlags =
         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
     private const BindingFlags DeclaredStaticFlags =
         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+    private const BindingFlags NestedFlags = BindingFlags.Public | BindingFlags.NonPublic;
 
     public static bool TryResolveGeneratedCallback(
         Type controllerType,
@@ -131,8 +162,8 @@ internal static class NetherCodePopupInteropResolver
         }
 
         Type[] holders = controllerType
-            .GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
-            .Where(type => MatchesName(type, GeneratedHolderManagedName, GeneratedHolderObfuscatedName))
+            .GetNestedTypes(NestedFlags)
+            .Where(nested => MatchesName(nested, GeneratedHolderManagedName, GeneratedHolderObfuscatedName))
             .ToArray();
         if (holders.Length != 1)
         {
@@ -147,43 +178,243 @@ internal static class NetherCodePopupInteropResolver
         if (!TryResolveSingletonMember(holder, out error, out singletonMember))
             return false;
 
-        return TryResolveMethod(
-            holder,
-            binding,
-            DeclaredInstanceFlags,
-            allowSignatureFallback: false,
-            out error,
-            out method
-        );
+        return TryResolveMethod(holder, binding, DeclaredInstanceFlags, out error, out method);
     }
 
-    public static bool TryResolveStaticMethod(
+    internal static bool TryResolveInstanceMethodExactIdentity(
         Type type,
         NetherCodePopupInteropMethodBinding binding,
         out string error,
         out MethodInfo? method
-    ) => TryResolveMethod(
-        type,
-        binding,
-        DeclaredStaticFlags,
-        allowSignatureFallback: true,
-        out error,
-        out method
-    );
+    ) => TryResolveMethod(type, binding, DeclaredInstanceFlags, out error, out method);
 
-    internal static bool TryResolveStaticMethodExactIdentity(
-        Type type,
+    internal static bool TryResolveOfferClosure(
+        Type controllerType,
+        Type utilityType,
+        string actionFieldName,
+        Type? expectedActionArgType,
         NetherCodePopupInteropMethodBinding binding,
+        string errorScope,
         out string error,
-        out MethodInfo? method
-    ) => TryResolveMethod(
-        type,
-        binding,
-        DeclaredStaticFlags,
-        allowSignatureFallback: false,
-        out error,
-        out method
-    );
+        out NetherCodeOfferClosureBinding? resolved
+    )
+    {
+        resolved = null;
+        if (controllerType == null || utilityType == null || binding == null)
+        {
+            error = "binding-unavailable:" + errorScope + ":null-input";
+            return false;
+        }
+
+        if (!TryResolveClosureActionMember(
+                controllerType,
+                actionFieldName,
+                expectedActionArgType,
+                errorScope,
+                out error,
+                out MemberInfo? actionMember,
+                out PropertyInfo? delegateTargetProperty
+            ))
+        {
+            return false;
+        }
+
+        if (!TryFindSingleMember(controllerType, ControllerNetherTypeFieldName, errorScope, out error, out _, out Type expectedNetherType)
+            || !TryFindSingleMember(controllerType, ControllerPartyModelFieldName, errorScope, out error, out _, out Type expectedPartyType)
+            || !TryFindSingleMember(controllerType, ControllerCancellationTokenFieldName, errorScope, out error, out _, out Type expectedTokenType))
+        {
+            return false;
+        }
+
+        var matches = new List<NetherCodeOfferClosureBinding>();
+        foreach (Type candidate in utilityType.GetNestedTypes(NestedFlags))
+        {
+            if (!IsNestedReferenceClosure(candidate))
+                continue;
+            if (!TryResolveExactMember(candidate, ClosureControllerFieldName, controllerType, errorScope, out _, out MemberInfo? cMember)
+                || !TryResolveExactMember(candidate, ClosureNetherTypeFieldName, expectedNetherType, errorScope, out _, out MemberInfo? nMember)
+                || !TryResolveExactMember(candidate, ClosurePartyModelFieldName, expectedPartyType, errorScope, out _, out MemberInfo? pMember)
+                || !TryResolveExactMember(candidate, ClosureShowReceivedFieldName, typeof(bool), errorScope, out _, out _)
+                || !TryResolveExactMember(candidate, ClosureCancellationTokenFieldName, expectedTokenType, errorScope, out _, out _)
+                || !TryFindSingleMember(candidate, ClosureSelectionCompletedFieldName, errorScope, out _, out MemberInfo? sMember, out Type selectionType)
+                || selectionType.IsValueType)
+            {
+                continue;
+            }
+            if (!TryResolveInstanceMethodExactIdentity(candidate, binding, out _, out MethodInfo? taskMethod))
+                continue;
+
+            matches.Add(new NetherCodeOfferClosureBinding(
+                taskMethod!,
+                actionMember!,
+                delegateTargetProperty!,
+                candidate,
+                cMember!,
+                nMember!,
+                pMember!,
+                sMember!
+            ));
+        }
+
+        if (matches.Count != 1)
+        {
+            error = "binding-unavailable:"
+                + errorScope
+                + ":closure:"
+                + (matches.Count == 0
+                    ? "no-exact"
+                    : "ambiguous:" + string.Join("|", matches.Select(m => m.ClosureType.Name).OrderBy(n => n, StringComparer.Ordinal)));
+            return false;
+        }
+
+        resolved = matches[0];
+        error = string.Empty;
+        return true;
+    }
+
+    internal static bool TryInvokeClosureTask(
+        object controller,
+        MemberInfo actionMember,
+        PropertyInfo delegateTargetProperty,
+        Type closureType,
+        MemberInfo closureControllerMember,
+        MethodInfo taskMethod,
+        object[] invokeArguments,
+        string errorScope,
+        string nullActionErrorCode,
+        IReadOnlyList<(MemberInfo Member, string NullErrorCode)> requiredNonNullClosureMembers,
+        out object? task,
+        out string error
+    )
+    {
+        task = null;
+        try
+        {
+            object? action = ReadMemberValue(actionMember, controller);
+            if (action == null)
+            {
+                error = "binding-unavailable:" + errorScope + ":" + nullActionErrorCode;
+                return false;
+            }
+
+            object? closure = CoerceClosureTarget(delegateTargetProperty.GetValue(action), closureType);
+            if (closure == null)
+            {
+                error = "binding-unavailable:" + errorScope + ":closure-target-mismatch";
+                return false;
+            }
+
+            object? closureController = ReadMemberValue(closureControllerMember, closure);
+            if (!IsSameNativeInstance(closureController, controller))
+            {
+                error = "binding-unavailable:" + errorScope + ":closure-controller-mismatch";
+                return false;
+            }
+
+            foreach ((MemberInfo member, string nullErrorCode) in requiredNonNullClosureMembers)
+            {
+                if (ReadMemberValue(member, closure) == null)
+                {
+                    error = "binding-unavailable:" + errorScope + ":" + nullErrorCode;
+                    return false;
+                }
+            }
+
+            task = taskMethod.Invoke(closure, invokeArguments);
+            if (task == null)
+            {
+                error = "binding-unavailable:" + errorScope + ":null-task";
+                return false;
+            }
+
+            error = string.Empty;
+            return true;
+        }
+        catch (TargetInvocationException ex)
+        {
+            task = null;
+            Exception cause = ex.InnerException ?? ex;
+            error = "native-" + errorScope + "-task-exception:" + cause.GetType().Name + ":" + cause.Message;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            task = null;
+            error = "native-" + errorScope + "-task-exception:" + ex.GetType().Name + ":" + ex.Message;
+            return false;
+        }
+    }
+
+    internal static bool IsNestedReferenceClosure(Type candidate)
+    {
+        if (candidate.IsValueType)
+            return false;
+        string? baseName = candidate.BaseType?.FullName;
+        return string.Equals(baseName, "Il2CppSystem.Object", StringComparison.Ordinal)
+            || string.Equals(baseName, "System.Object", StringComparison.Ordinal);
+    }
+
+    internal static bool TryResolveClosureActionMember(
+        Type controllerType,
+        string actionFieldName,
+        Type? expectedArgType,
+        string errorScope,
+        out string error,
+        out MemberInfo? member,
+        out PropertyInfo? targetProperty
+    )
+    {
+        member = null;
+        targetProperty = null;
+        if (!TryFindSingleMember(
+                controllerType,
+                actionFieldName,
+                errorScope,
+                out error,
+                out MemberInfo? candidate,
+                out Type actualType
+            ))
+        {
+            return false;
+        }
+
+        bool validType = expectedArgType == null
+            ? !actualType.IsGenericType
+                && string.Equals(actualType.Name, "Action", StringComparison.Ordinal)
+            : actualType.IsGenericType
+                && string.Equals(actualType.Name, "Action`1", StringComparison.Ordinal)
+                && actualType.GetGenericArguments().Length == 1
+                && actualType.GetGenericArguments()[0] == expectedArgType;
+        if (!validType)
+        {
+            error = "binding-unavailable:"
+                + errorScope
+                + ":"
+                + actionFieldName
+                + ":type-mismatch:"
+                + (actualType.FullName ?? actualType.Name);
+            return false;
+        }
+
+        PropertyInfo? target = actualType.GetProperty(
+            "Target",
+            BindingFlags.Public | BindingFlags.Instance
+        );
+        if (target?.GetMethod == null || target.GetIndexParameters().Length != 0)
+        {
+            error = "binding-unavailable:"
+                + errorScope
+                + ":"
+                + actionFieldName
+                + ":missing-delegate-target";
+            return false;
+        }
+
+        member = candidate;
+        targetProperty = target;
+        error = string.Empty;
+        return true;
+    }
 
     internal static bool TryResolveExactMember(
         Type targetType,
@@ -275,6 +506,30 @@ internal static class NetherCodePopupInteropResolver
         _ => null,
     };
 
+    private static object? CoerceClosureTarget(object? rawTarget, Type closureType)
+    {
+        if (rawTarget == null)
+            return null;
+        if (closureType.IsInstanceOfType(rawTarget))
+            return rawTarget;
+        if (rawTarget is Il2CppObjectBase && typeof(Il2CppObjectBase).IsAssignableFrom(closureType))
+        {
+            MethodInfo? tryCast = typeof(Il2CppObjectBase).GetMethod(
+                nameof(Il2CppObjectBase.TryCast),
+                Type.EmptyTypes
+            );
+            return tryCast?.MakeGenericMethod(closureType).Invoke(rawTarget, null);
+        }
+        return null;
+    }
+
+    private static bool IsSameNativeInstance(object? left, object? right) =>
+        ReferenceEquals(left, right)
+        || (left is Il2CppObjectBase a
+            && right is Il2CppObjectBase b
+            && a.Pointer != IntPtr.Zero
+            && a.Pointer == b.Pointer);
+
     private static string DescribeInstanceMembers(Type targetType)
     {
         var members = new List<string>();
@@ -347,7 +602,6 @@ internal static class NetherCodePopupInteropResolver
         Type type,
         NetherCodePopupInteropMethodBinding binding,
         BindingFlags flags,
-        bool allowSignatureFallback,
         out string error,
         out MethodInfo? method
     )
@@ -364,8 +618,7 @@ internal static class NetherCodePopupInteropResolver
             return false;
         }
 
-        MethodInfo[] allMethods = type.GetMethods(flags);
-        MethodInfo[] candidates = allMethods
+        MethodInfo[] candidates = type.GetMethods(flags)
             .Where(candidate => MatchesMethod(candidate, binding))
             .ToArray();
         if (candidates.Length == 1)
@@ -382,31 +635,6 @@ internal static class NetherCodePopupInteropResolver
                 + binding.ManagedName
                 + ":ambiguous-exact-versioned-signature";
             return false;
-        }
-
-        if (allowSignatureFallback
-            && binding.IsStatic
-            && !string.IsNullOrEmpty(binding.ObfuscatedName))
-        {
-            MethodInfo[] signatureCandidates = allMethods
-                .Where(candidate => MatchesSignature(candidate, binding))
-                .ToArray();
-            if (signatureCandidates.Length == 1)
-            {
-                method = signatureCandidates[0];
-                error = string.Empty;
-                return true;
-            }
-            if (signatureCandidates.Length > 1)
-            {
-                error = "binding-unavailable:"
-                    + (type.FullName ?? type.Name)
-                    + ":"
-                    + binding.ManagedName
-                    + ":ambiguous-exact-signature-fallback:"
-                    + string.Join(",", signatureCandidates.Select(candidate => candidate.Name).OrderBy(name => name));
-                return false;
-            }
         }
 
         error = "binding-unavailable:"

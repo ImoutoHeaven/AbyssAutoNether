@@ -11,18 +11,21 @@ namespace AutoNether.Services;
 internal readonly record struct NetherStartRunNativeRequest(
     int PartyNumber,
     int StartFloorLevel,
-    int TicketCount
+    int TicketCount,
+    int DifficultyLevel = 0
 );
 
 /// <summary>
-/// Positional arguments of the current party-owned native mutation.  Keep this distinct from
-/// <see cref="NetherStartRunNativeRequest"/>: semantic request field order must never be assumed
-/// to match the generated IL2CPP wrapper's positional contract.
+/// Positional arguments of the current party-owned native mutation (after NetherType and before
+/// CancellationToken).  Keep this distinct from <see cref="NetherStartRunNativeRequest"/>:
+/// semantic request field order must never be assumed to match the generated IL2CPP wrapper's
+/// positional contract.
 /// </summary>
 internal readonly record struct NetherStartRunNativeInvocation(
     int PartyNumber,
     int UseTicket,
-    int StartFloorLevel
+    int StartFloorLevel,
+    int DifficultyLevel
 );
 
 internal static class NetherStartRunNativeBinding
@@ -32,7 +35,8 @@ internal static class NetherStartRunNativeBinding
     ) => new(
         PartyNumber: request.PartyNumber,
         UseTicket: request.TicketCount,
-        StartFloorLevel: request.StartFloorLevel
+        StartFloorLevel: request.StartFloorLevel,
+        DifficultyLevel: request.DifficultyLevel
     );
 
     public static NetherNativeActionResult Invoke(

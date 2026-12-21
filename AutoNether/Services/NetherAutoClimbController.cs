@@ -2277,7 +2277,7 @@ internal static class NetherAutoClimbController
         }
 
         // AbyssCodeSelectPopupController registers after InitializeView has synchronously set
-        // _mIds but before InitializeViewAsync has populated _model.  That exact controller is
+        // _selectableMNetherCodeIds but before InitializeViewAsync has populated _model.  That exact controller is
         // already foreground authority, so neither a
         // Wait fail-closed nor a Play route may run behind it.  Preserve the stable boundary and
         // wait only for the bounded native initialization gap; no snapshot or mutation is
@@ -2615,7 +2615,7 @@ internal static class NetherAutoClimbController
         {
             // Keep is bound only as a child of the original SelectFloor parent.  A recovered
             // Wait session has no owner/parent UniTask to correlate with the generated cancel
-            // sequence, so it remains fail-closed rather than calling b__12_0 bare.
+            // sequence, so it remains fail-closed rather than calling b__13_0 bare.
             FailClosed(NetherPauseReason.BindingUnavailable, "code-keep-requires-owned-floor-parent:" + decision.Detail);
             return;
         }

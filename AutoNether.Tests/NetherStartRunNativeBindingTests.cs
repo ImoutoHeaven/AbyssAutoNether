@@ -10,19 +10,20 @@ public sealed class NetherStartRunNativeBindingTests
     [Fact]
     public void Native_invocation_preserves_current_party_ticket_start_floor_position_order()
     {
-        // Fresh Project.dll 075179ed...07ea:
+        // Fresh Project.dll (assembly-hash 35b883ca188f0d6e54b071dbef0c46c9):
         // NetherUtility.TransitionNetherFloorSelectionSceneFromPartyAsync
-        // is (partyNo, useTicket, startFloorLevel, ct). Deliberately distinct values keep
-        // semantic request fields from masking a positional swap.
+        // is (netherType, partyNo, useTicket, startFloorLevel, difficultyLevel, ct).
+        // Deliberately distinct values keep semantic request fields from masking a positional swap.
         NetherStartRunNativeInvocation invocation = NetherStartRunNativeBinding.ToNativeInvocation(
             new NetherStartRunNativeRequest(
                 PartyNumber: 7,
                 StartFloorLevel: 70,
-                TicketCount: 3
+                TicketCount: 3,
+                DifficultyLevel: 2
             )
         );
 
-        Assert.Equal(new NetherStartRunNativeInvocation(7, 3, 70), invocation);
+        Assert.Equal(new NetherStartRunNativeInvocation(7, 3, 70, 2), invocation);
     }
 
     [Fact]

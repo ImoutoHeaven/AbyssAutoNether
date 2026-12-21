@@ -9,121 +9,77 @@ namespace AutoNether.Tests;
 public class NetherCodeCancelTaskInvokerTests
 {
     [Fact]
-    public void Invoke_calls_exact_cancel_task_once_with_inherited_live_token()
+    public void Invoke_calls_exact_closure_cancel_task_once_with_live_closure_state()
     {
-        FakeUtility.Reset();
-        var token = new FakeCancellationToken(41);
-        var controller = new FakeController(token);
+        CodeOfferClosureTestFixture.Reset();
+        var party = new CodeOfferClosureTestFixture.FakePartyModel();
+        var token = new CodeOfferClosureTestFixture.FakeCancellationToken(41);
+        var completion = new CodeOfferClosureTestFixture.FakeCompletionSource();
+        var controller = new CodeOfferClosureTestFixture.FakeController(1, party, token);
+        var closure = new CodeOfferClosureTestFixture.FakeUtility.DisplayClosure(
+            controller,
+            1,
+            party,
+            true,
+            token,
+            completion
+        );
+        controller.BindCancel(closure.OnCancel);
 
         bool invoked = NetherCodeCancelTaskInvoker.TryInvoke(
             controller,
-            typeof(FakeUtility),
-            BindingFor<FakeController>(),
+            typeof(CodeOfferClosureTestFixture.FakeUtility),
+            CodeOfferClosureTestFixture.CancelBinding(),
             out object? task,
             out string error
         );
 
         Assert.True(invoked, error);
-        Assert.Same(FakeUtility.ReturnedTask, task);
-        Assert.Equal(1, FakeUtility.CallCount);
-        Assert.Same(controller, FakeUtility.Controller);
-        Assert.Equal(token, FakeUtility.Token);
+        Assert.Same(CodeOfferClosureTestFixture.FakeUtility.ReturnedTask, task);
+        Assert.Equal(1, CodeOfferClosureTestFixture.FakeUtility.CancelCallCount);
+        Assert.Same(closure, CodeOfferClosureTestFixture.FakeUtility.InvokedClosure);
     }
 
     [Fact]
-    public void Invoke_fails_before_native_call_when_cancellation_token_is_missing()
+    public void Invoke_fails_before_native_call_when_closure_controller_mismatches_or_action_is_null()
     {
-        MissingTokenUtility.Reset();
-        var controller = new MissingTokenController();
+        CodeOfferClosureTestFixture.Reset();
+        var party = new CodeOfferClosureTestFixture.FakePartyModel();
+        var token = new CodeOfferClosureTestFixture.FakeCancellationToken(41);
+        var uninitialized = new CodeOfferClosureTestFixture.FakeController(1, party, token);
 
-        bool invoked = NetherCodeCancelTaskInvoker.TryInvoke(
-            controller,
-            typeof(MissingTokenUtility),
-            BindingFor<MissingTokenController>(nameof(MissingTokenUtility.Cancel)),
-            out object? task,
-            out string error
+        Assert.False(NetherCodeCancelTaskInvoker.TryInvoke(
+            uninitialized,
+            typeof(CodeOfferClosureTestFixture.FakeUtility),
+            CodeOfferClosureTestFixture.CancelBinding(),
+            out object? nullActionTask,
+            out string nullActionError
+        ));
+        Assert.Null(nullActionTask);
+        Assert.Equal(0, CodeOfferClosureTestFixture.FakeUtility.CancelCallCount);
+        Assert.Contains("null-cancel-action", nullActionError, StringComparison.Ordinal);
+
+        var otherController = new CodeOfferClosureTestFixture.FakeController(1, party, token);
+        var closure = new CodeOfferClosureTestFixture.FakeUtility.DisplayClosure(
+            otherController,
+            1,
+            party,
+            true,
+            token,
+            new CodeOfferClosureTestFixture.FakeCompletionSource()
         );
+        var activeController = new CodeOfferClosureTestFixture.FakeController(1, party, token);
+        activeController.BindCancel(closure.OnCancel);
 
-        Assert.False(invoked);
-        Assert.Null(task);
-        Assert.Equal(0, MissingTokenUtility.CallCount);
-        Assert.Contains("_cancellationToken", error, StringComparison.Ordinal);
-    }
-
-    private static NetherCodePopupInteropMethodBinding BindingFor<TController>(
-        string methodName = nameof(FakeUtility.Cancel)
-    ) => new(
-        methodName,
-        null,
-        new[]
-        {
-            typeof(TController).FullName!,
-            typeof(FakeCancellationToken).FullName!,
-        },
-        typeof(FakeUniTask).FullName!
-    ) { IsStatic = true };
-
-    private class FakeControllerBase
-    {
-        protected readonly FakeCancellationToken _cancellationToken;
-
-        protected FakeControllerBase(FakeCancellationToken cancellationToken) =>
-            _cancellationToken = cancellationToken;
-    }
-
-    private sealed class FakeController : FakeControllerBase
-    {
-        public FakeController(FakeCancellationToken cancellationToken) : base(cancellationToken)
-        {
-        }
-    }
-
-    private sealed class MissingTokenController
-    {
-    }
-
-    private readonly record struct FakeCancellationToken(int Value);
-
-    private sealed class FakeUniTask
-    {
-    }
-
-    private static class FakeUtility
-    {
-        public static readonly FakeUniTask ReturnedTask = new();
-        public static int CallCount { get; private set; }
-        public static FakeController? Controller { get; private set; }
-        public static FakeCancellationToken Token { get; private set; }
-
-        public static FakeUniTask Cancel(FakeController controller, FakeCancellationToken token)
-        {
-            CallCount++;
-            Controller = controller;
-            Token = token;
-            return ReturnedTask;
-        }
-
-        public static void Reset()
-        {
-            CallCount = 0;
-            Controller = null;
-            Token = default;
-        }
-    }
-
-    private static class MissingTokenUtility
-    {
-        public static int CallCount { get; private set; }
-
-        public static FakeUniTask Cancel(
-            MissingTokenController controller,
-            FakeCancellationToken token
-        )
-        {
-            CallCount++;
-            return new FakeUniTask();
-        }
-
-        public static void Reset() => CallCount = 0;
+        Assert.False(NetherCodeCancelTaskInvoker.TryInvoke(
+            activeController,
+            typeof(CodeOfferClosureTestFixture.FakeUtility),
+            CodeOfferClosureTestFixture.CancelBinding(),
+            out object? mismatchTask,
+            out string mismatchError
+        ));
+        Assert.Null(mismatchTask);
+        Assert.Equal(0, CodeOfferClosureTestFixture.FakeUtility.CancelCallCount);
+        Assert.Contains("closure-controller-mismatch", mismatchError, StringComparison.Ordinal);
     }
 }

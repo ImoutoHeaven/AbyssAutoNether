@@ -77,9 +77,17 @@ public class NetherReadOnlyReconcileCoordinatorTests
     {
         NetherNativeMethodDescriptor descriptor = NetherReadOnlyReconcileNativeBinding.SyncDescriptor;
 
-        Assert.Equal("SyncNetherDataAsync", descriptor.Name);
-        Assert.Equal("Cysharp.Threading.Tasks.UniTask", descriptor.ReturnTypeName);
-        Assert.Equal(new[] { "Il2CppSystem.Threading.CancellationToken" }, descriptor.ParameterTypeNames);
+        Assert.Equal("Project.Api.NetherApiDataStore", NetherReadOnlyReconcileNativeBinding.DataStoreTypeName);
+        Assert.Equal("RequestNetherAsync", descriptor.Name);
+        Assert.True(descriptor.IsStatic);
+        Assert.Equal(
+            "Cysharp.Threading.Tasks.UniTask<Project.Api.NetherResponseEntity>",
+            descriptor.ReturnTypeName
+        );
+        Assert.Equal(
+            new[] { "Project.Master.NetherType", "Il2CppSystem.Threading.CancellationToken" },
+            descriptor.ParameterTypeNames
+        );
     }
 
     [Fact]
