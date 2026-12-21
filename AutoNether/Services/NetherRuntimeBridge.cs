@@ -2351,6 +2351,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     protected override NetherNativeActionResult InvokeOwnedSelectCode(NetherPlannedAction action) =>
         SelectCode(action);
 
+    protected override NetherNativeActionResult InvokeOwnedCodeOverflowReplace(NetherPlannedAction action) =>
+        ExecuteStandaloneCodeOverflowReplace(action);
+
     public NetherNativeActionResult PollFloorParent()
     {
         lock (_gate)
@@ -4079,6 +4082,16 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 return PollCodeSelectionFlow();
             }
 
+            if (_standaloneOverflowStage != StandaloneOverflowReplaceStage.Idle)
+                return PollStandaloneCodeOverflowReplace();
+
+            if (_standaloneCodeAckPopup != null)
+            {
+                NetherNativeActionResult ack = ConfirmStandaloneCodeAckPopupIfNeeded(recovered: true);
+                if (ack.Kind != NetherNativeActionResultKind.Completed)
+                    return ack;
+            }
+
             if (_resultScene.HasResultEvidence)
                 return ToNativeResult(_resultScene.Pump(PollResultTask));
 
@@ -4856,7 +4869,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     NetherNativeBindingCatalog.CodeListReplace.Method,
                     Array.Empty<object>(),
                     "confirm-code-overflow-replace",
-                    registerNativeActionTask: true
+                    registerNativeActionTask: false
                 );
                 if (replace.Kind != NetherNativeActionResultKind.Started)
                     return replace;
@@ -4898,6 +4911,14 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             case StandaloneOverflowReplaceStage.AwaitingReplaceCompletePopup:
                 if (completePopup is not PopupRegistration complete || !complete.IsLive)
                     return _codeReplacementCompletePopupWait.AwaitRegistration("standalone-code-overflow-complete");
+                if (!TryReadInt(complete.Controller, "_beforeMNetherCodeId", out long completeBeforeId)
+                    || !TryReadInt(complete.Controller, "_afterMNetherCodeId", out long completeAfterId)
+                    || completeBeforeId <= 0 || completeAfterId <= 0)
+                {
+                    return NetherNativeActionResult.Started("awaiting-standalone-overflow-complete-view");
+                }
+                if (completeBeforeId != removeCodeId || completeAfterId != afterCodeId)
+                    return NetherNativeActionResult.BindingUnavailable("standalone-code-overflow-complete-mismatch");
                 if (complete.Close == null)
                     return NetherNativeActionResult.BindingUnavailable("missing-standalone-code-overflow-complete-close");
                 NetherNativeActionResult dismissed = TryInvokeNoArgumentDelegate(
@@ -4940,7 +4961,23 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 && current.IsLive
                 && ReferenceEquals(current.Controller, controller))
             {
-                long nextSequence = checked(++_popupSequence);
+                long nextSequence;
+                if (current.OwnerAction != NetherActionKind.None && current.OwnerGeneration > 0)
+                {
+                    NetherPopupOwnership ownership = _popupOwnership.Register(
+                        current.Popup,
+                        current.OwnerAction,
+                        current.OwnerGeneration
+                    );
+                    nextSequence = ownership.Sequence > 0
+                        ? ownership.Sequence
+                        : checked(++_popupSequence);
+                    _popupSequence = Math.Max(_popupSequence, nextSequence);
+                }
+                else
+                {
+                    nextSequence = checked(++_popupSequence);
+                }
                 _eventPopup = current with { Sequence = nextSequence };
                 NetherAutoClimbController.LogDiagnostic(
                     "runtime-lifecycle",

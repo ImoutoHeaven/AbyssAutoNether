@@ -79,7 +79,8 @@ internal abstract class NetherOwnedPopupStageBridgeAdapter
             action,
             InvokeOwnedEventOption,
             InvokeOwnedLeaveShop,
-            InvokeOwnedSelectCode
+            InvokeOwnedSelectCode,
+            InvokeOwnedCodeOverflowReplace
         );
     }
 
@@ -111,6 +112,9 @@ internal abstract class NetherOwnedPopupStageBridgeAdapter
     protected abstract NetherNativeActionResult InvokeOwnedLeaveShop();
 
     protected abstract NetherNativeActionResult InvokeOwnedSelectCode(NetherPlannedAction action);
+
+    protected virtual NetherNativeActionResult InvokeOwnedCodeOverflowReplace(NetherPlannedAction action) =>
+        NetherNativeActionResult.Rejected("unsupported-owned-popup-action:" + action.Kind);
 }
 
 /// <summary>
@@ -161,7 +165,8 @@ internal sealed class NetherOwnedPopupStageBridgeEntry
         NetherPlannedAction action,
         Func<NetherPlannedAction, NetherNativeActionResult> selectEventOption,
         Func<NetherNativeActionResult> leaveShop,
-        Func<NetherPlannedAction, NetherNativeActionResult> selectCode
+        Func<NetherPlannedAction, NetherNativeActionResult> selectCode,
+        Func<NetherPlannedAction, NetherNativeActionResult>? codeOverflowReplace = null
     )
     {
         if (selectEventOption == null)
@@ -178,6 +183,9 @@ internal sealed class NetherOwnedPopupStageBridgeEntry
             NetherActionKind.BuyShopItem or NetherActionKind.ReloadCode or NetherActionKind.KeepCode
                 or NetherActionKind.TransformCode =>
                 _runtime.Dispatch(parent, popup, action),
+            NetherActionKind.CodeOverflowReplace => codeOverflowReplace != null
+                ? codeOverflowReplace(action)
+                : NetherNativeActionResult.Rejected("unsupported-owned-popup-action:" + action.Kind),
             NetherActionKind.SelectCode => _runtime.CanInvokeCodeTerminal(popup, action.Kind)
                 ? selectCode(action)
                 : NetherNativeActionResult.BindingUnavailable("stale-or-incomplete-owned-code-offer"),

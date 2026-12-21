@@ -519,6 +519,221 @@ public sealed class Nether2RuntimeIntegrationTests
         Assert.Equal(1, completed.Snapshot.TicketCount);
     }
 
+    [Fact]
+    public void Poll_native_flow_drives_standalone_code_overflow_replace_without_floor_parent()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            var tabGroup = new FakeTabGroupView { CurrentIndex = 0 };
+            var controller = new FakeOverflowListController();
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            FieldInfo stageField = typeof(NetherRuntimeBridge).GetField("_standaloneOverflowStage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            Type stageEnum = stageField.FieldType;
+
+            void SetField(string name, object? value) =>
+                typeof(NetherRuntimeBridge).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(bridge, value);
+
+            SetField("_standaloneOverflowStage", Enum.Parse(stageEnum, "AwaitingTabActivation"));
+            SetField("_standaloneOverflowListSequence", 10L);
+            SetField("_standaloneOverflowAfterCodeId", 20001L);
+            SetField("_standaloneOverflowRemoveCodeId", 10001L);
+            SetField("_standaloneOverflowTabIndex", 1);
+            SetField("_standaloneOverflowModelIndex", 2);
+            SetField("_standaloneOverflowTabGroup", tabGroup);
+            SetField("_standaloneOverflowController", controller);
+
+            // Tick 1: waiting for tab activation.
+            NetherNativeActionResult waitingTab = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.Started, waitingTab.Kind);
+            Assert.Equal("awaiting-standalone-overflow-tab-activation", waitingTab.Detail);
+
+            // Tick 2: tab activated -> selects thumbnail + invokes void OnClickReplace -> awaits confirm popup.
+            tabGroup.CurrentIndex = 1;
+            NetherNativeActionResult toConfirm = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.Started, toConfirm.Kind);
+            Assert.Equal("awaiting-standalone-overflow-confirm-popup", toConfirm.Detail);
+            Assert.Equal(2, controller.LastThumbnailIndex);
+            Assert.Equal(1, controller.ReplaceClickCount);
+
+            // Tick 3: confirm popup registered -> invokes _onCompleted(true) -> awaits complete popup.
+            bool? confirmedValue = null;
+            var confirmController = new FakeReplaceConfirmController(10001, 20001, value => confirmedValue = value);
+            object confirmReg = Activator.CreateInstance(
+                regType,
+                [confirmController, new object(), null, 11L, NetherActionKind.None, 0L, 0L, true]
+            )!;
+            SetField("_codeReplacementConfirmPopup", confirmReg);
+            NetherNativeActionResult toComplete = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.Started, toComplete.Kind);
+            Assert.Equal("awaiting-standalone-overflow-complete-popup", toComplete.Detail);
+            Assert.True(confirmedValue);
+
+            // Tick 4: complete popup registered with mismatched IDs -> fails closed.
+            bool closed = false;
+            object mismatchCompleteReg = Activator.CreateInstance(
+                regType,
+                [new FakeReplaceCompleteController(99999, 20001), new object(), (Action)(() => closed = true), 12L, NetherActionKind.None, 0L, 0L, true]
+            )!;
+            SetField("_codeReplacementCompletePopup", mismatchCompleteReg);
+            NetherNativeActionResult mismatch = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.BindingUnavailable, mismatch.Kind);
+            Assert.Equal("standalone-code-overflow-complete-mismatch", mismatch.Detail);
+            Assert.False(closed);
+
+            // Tick 5: complete popup registered with exact matching IDs -> invokes Close -> Completed.
+            object validCompleteReg = Activator.CreateInstance(
+                regType,
+                [new FakeReplaceCompleteController(10001, 20001), new object(), (Action)(() => closed = true), 13L, NetherActionKind.None, 0L, 0L, true]
+            )!;
+            SetField("_codeReplacementCompletePopup", validCompleteReg);
+            NetherNativeActionResult completed = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.Completed, completed.Kind);
+            Assert.Equal("standalone-code-overflow-replace-completed", completed.Detail);
+            Assert.True(closed);
+            Assert.Equal("Idle", stageField.GetValue(bridge)!.ToString());
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Floor_transaction_composer_and_stage_bridge_entry_compose_and_dispatch_code_overflow_replace()
+    {
+        var parent = new NetherPlannedAction(NetherActionKind.SelectFloor)
+        {
+            FloorId = 10,
+            FloorLevel = 3,
+            FloorIndex = 0,
+            ExpectedBeforeStatus = NetherSessionStatus.Play,
+            ExpectedAfterStatus = NetherSessionStatus.Play,
+        };
+        var popup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+            OwnerAction = NetherActionKind.SelectFloor,
+            OwnerGeneration = 5,
+            Sequence = 20,
+            OverflowAfterCodeId = 20001,
+            OverflowReplaceCodeId = 10001,
+        };
+        var child = new NetherPlannedAction(NetherActionKind.CodeOverflowReplace)
+        {
+            CodeId = 20001,
+            ReplaceCodeId = 10001,
+        };
+
+        Assert.True(NetherFloorActionTransactionComposer.TryCompose(parent, popup, child, out NetherPlannedAction composed));
+        Assert.True(NetherFloorActionTransactionComposer.IsCompleteForParentTerminal(composed));
+        Assert.Single(composed.OwnedPopupStages);
+
+        var entry = new NetherOwnedPopupStageBridgeEntry(new FakeStagePort());
+        NetherPlannedAction? dispatched = null;
+        NetherNativeActionResult result = entry.Dispatch(
+            parent,
+            popup,
+            child,
+            _ => NetherNativeActionResult.Rejected("wrong-event"),
+            () => NetherNativeActionResult.Rejected("wrong-shop"),
+            _ => NetherNativeActionResult.Rejected("wrong-code"),
+            overflow =>
+            {
+                dispatched = overflow;
+                return NetherNativeActionResult.Started("overflow-started");
+            }
+        );
+
+        Assert.Equal(NetherNativeActionResultKind.Started, result.Kind);
+        Assert.Equal("overflow-started", result.Detail);
+        Assert.Equal(20001, dispatched!.Value.CodeId);
+        Assert.Equal(10001, dispatched.Value.ReplaceCodeId);
+    }
+
+    [Fact]
+    public void Continue_gamble_round_observation_resynchronizes_owned_popup_registry_sequence()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            var controller = new object();
+            var popup = new object();
+            NetherPopupOwnershipRegistry registry = (NetherPopupOwnershipRegistry)typeof(NetherRuntimeBridge)
+                .GetField("_popupOwnership", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(bridge)!;
+            registry.BeginOwner(NetherActionKind.SelectFloor, 7);
+            NetherPopupOwnership initial = registry.Register(popup, NetherActionKind.SelectFloor, 7);
+
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            object reg = Activator.CreateInstance(
+                regType,
+                [controller, popup, null, initial.Sequence, NetherActionKind.SelectFloor, 7L, 1L, true]
+            )!;
+            FieldInfo eventField = typeof(NetherRuntimeBridge).GetField("_eventPopup", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo seqField = typeof(NetherRuntimeBridge).GetField("_popupSequence", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            seqField.SetValue(bridge, initial.Sequence);
+            eventField.SetValue(bridge, reg);
+
+            MethodInfo observe = typeof(NetherRuntimeBridge).GetMethod(
+                "ObserveContinueGambleRoundCore",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            observe.Invoke(bridge, [controller]);
+
+            object updated = eventField.GetValue(bridge)!;
+            long updatedSequence = (long)regType.GetProperty("Sequence")!.GetValue(updated)!;
+            Assert.True(registry.TryGetOwned(NetherActionKind.SelectFloor, 7, out NetherPopupOwnership owned));
+            Assert.Equal(owned.Sequence, updatedSequence);
+            Assert.True(updatedSequence > initial.Sequence);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    private sealed class FakeTabGroupView
+    {
+        public int CurrentIndex { get; set; }
+    }
+
+    private sealed class FakeOverflowListController
+    {
+        public int LastThumbnailIndex { get; private set; } = -1;
+        public int ReplaceClickCount { get; private set; }
+        public void OnClickThumbnail(int index) => LastThumbnailIndex = index;
+        public void OnClickReplace() => ReplaceClickCount++;
+    }
+
+    private sealed class FakeReplaceConfirmController(long beforeId, long afterId, Action<bool> onCompleted)
+    {
+        public long _beforeMNetherCodeId = beforeId;
+        public long _afterMNetherCodeId = afterId;
+        public Action<bool> _onCompleted = onCompleted;
+    }
+
+    private sealed class FakeReplaceCompleteController(long beforeId, long afterId)
+    {
+        public long _beforeMNetherCodeId = beforeId;
+        public long _afterMNetherCodeId = afterId;
+    }
+
+    private sealed class FakeStagePort : INetherOwnedPopupNativeStagePort
+    {
+        public bool IsCurrentOwnedPopup(NetherRuntimePopupKind kind, NetherOwnedPopupStageOwner owner) => true;
+        public NetherNativeActionResult InvokeShopPurchase(NetherOwnedPopupStageOwner owner, NetherPlannedAction action) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult PollShopPurchaseTask(NetherShopPurchaseCloseOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult InvokeExactShopClose(NetherShopPurchaseCloseOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherOwnedPopupCodeReloadStart CaptureCodeReloadStart(NetherOwnedPopupStageOwner owner) => NetherOwnedPopupCodeReloadStart.Failure("unused");
+        public NetherNativeActionResult InvokeCodeReload(NetherCodeReloadEpochOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult PollCodeReloadTask(NetherCodeReloadEpochOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherCodeReloadEpochRefresh CaptureFreshCodeReloadOffer(NetherCodeReloadEpochOwner owner) =>
+            new(owner, 0, NetherRuntimeCodeCandidatesResult.Failure("unused"));
+        public NetherNativeActionResult InvokeCodeKeepCancel(NetherCodeKeepCancelOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult PollCodeKeepCancelTask(NetherCodeKeepCancelOwner owner) => NetherNativeActionResult.Completed("ok");
+    }
+
     private sealed class NoOpContinueDriver(NetherSnapshot applied) : INetherContinueSceneDriver
     {
         public bool FloorOwnerTerminated => true;

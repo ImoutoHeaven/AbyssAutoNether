@@ -251,6 +251,9 @@ internal static class NetherFloorActionTransactionComposer
                 NetherSessionStatus.Play,
             NetherRuntimePopupKind.CodeTransform when child.Kind == NetherActionKind.TransformCode
                 && child.ReplaceCodeId > 0 => NetherSessionStatus.Play,
+            NetherRuntimePopupKind.CodeOverflowReplace when child.Kind == NetherActionKind.CodeOverflowReplace
+                && child.CodeId > 0 && child.ReplaceCodeId > 0 && child.CodeId != child.ReplaceCodeId =>
+                NetherSessionStatus.Play,
             _ => NetherSessionStatus.Unknown,
         };
 
@@ -263,9 +266,12 @@ internal static class NetherFloorActionTransactionComposer
         NetherSessionStatus intrinsic = GetTerminal(popupKind, child);
         return intrinsic == NetherSessionStatus.Play
             && existingTerminal == NetherSessionStatus.Battle
-            && popupKind is NetherRuntimePopupKind.CodeOffer or NetherRuntimePopupKind.CodeTransform
+            && popupKind is NetherRuntimePopupKind.CodeOffer
+                or NetherRuntimePopupKind.CodeTransform
+                or NetherRuntimePopupKind.CodeOverflowReplace
             && child.Kind is NetherActionKind.SelectCode or NetherActionKind.ReloadCode
                 or NetherActionKind.KeepCode or NetherActionKind.TransformCode
+                or NetherActionKind.CodeOverflowReplace
                 ? NetherSessionStatus.Battle
                 : intrinsic;
     }
@@ -441,9 +447,12 @@ internal static class NetherFloorActionTransactionComposer
         return intrinsic == stage.ExpectedAfterStatus
             || (intrinsic == NetherSessionStatus.Play
                 && stage.ExpectedAfterStatus == NetherSessionStatus.Battle
-                && stage.PopupKind is NetherRuntimePopupKind.CodeOffer or NetherRuntimePopupKind.CodeTransform
+                && stage.PopupKind is NetherRuntimePopupKind.CodeOffer
+                    or NetherRuntimePopupKind.CodeTransform
+                    or NetherRuntimePopupKind.CodeOverflowReplace
                 && stage.ActionKind is NetherActionKind.SelectCode or NetherActionKind.ReloadCode
-                    or NetherActionKind.KeepCode or NetherActionKind.TransformCode);
+                    or NetherActionKind.KeepCode or NetherActionKind.TransformCode
+                    or NetherActionKind.CodeOverflowReplace);
     }
 
     private static bool CanAppend(
@@ -497,6 +506,15 @@ internal static class NetherFloorActionTransactionComposer
                 && !hasCodeOfferStage
                 && next.ActionKind == NetherActionKind.TransformCode
                 && next.ReplaceCodeId > 0;
+        }
+
+        if (next.PopupKind == NetherRuntimePopupKind.CodeOverflowReplace)
+        {
+            return next.ActionKind == NetherActionKind.CodeOverflowReplace
+                && next.CodeId > 0
+                && next.ReplaceCodeId > 0
+                && next.CodeId != next.ReplaceCodeId
+                && stages.All(stage => stage.PopupKind != NetherRuntimePopupKind.CodeOverflowReplace);
         }
 
         if (next.PopupKind == NetherRuntimePopupKind.CodeOffer)
