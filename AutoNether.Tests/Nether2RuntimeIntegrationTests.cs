@@ -1,0 +1,382 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using AutoNether.Services;
+using Xunit;
+
+namespace AutoNether.Tests;
+
+public sealed class Nether2RuntimeIntegrationTests
+{
+    [Theory]
+    [InlineData(110, 1, "Clear")]
+    [InlineData(111, 1, "Clear")]
+    [InlineData(110, 2, "Close")]
+    [InlineData(111, 2, "Close")]
+    [InlineData(109, 1, "None")]
+    [InlineData(112, 1, "None")]
+    [InlineData(0, 1, "None")]
+    public void Battle_terminal_observation_accepts_nether1_and_nether2_only(
+        int questType,
+        int resultType,
+        string expected
+    )
+    {
+        bool isNether = questType is 110 or 111;
+        Assert.Equal(isNether, NetherBattleTerminalObservationPolicy.IsNetherBattleQuestType(questType));
+        Assert.Equal(expected, NetherBattleTerminalObservationPolicy.Classify(questType, resultType).ToString());
+    }
+
+    [Theory]
+    [InlineData((int)NetherFloorNodeType.Roulette)]
+    [InlineData((int)NetherFloorNodeType.GreedAltar)]
+    public void Popup_dispatch_accepts_roulette_and_greed_altar_event_floors(int rawFloorType)
+    {
+        var snapshot = CreateNether2Snapshot(erosion: 40);
+        var settings = CreateNether2Settings(maxErosionLimit: 250);
+        var popup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Event,
+            RawFloorType = rawFloorType,
+            Options = new[]
+            {
+                new NetherEventOption(1, new[] { new NetherEffect(NetherEffectKind.NoOp, 0) })
+                {
+                    EventId = 80002,
+                    EventPartId = 80002,
+                    FloorId = 100,
+                    NodeId = 100,
+                },
+            },
+        };
+
+        NetherPopupDispatchDecision decision = NetherPopupDispatchPolicy.Decide(snapshot, popup, settings);
+
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, decision.Kind);
+        Assert.Equal(NetherActionKind.SelectEventOption, decision.Action.Kind);
+        Assert.Equal(1, decision.Action.OptionNumber);
+    }
+
+    [Fact]
+    public void Popup_dispatch_rejects_unknown_event_raw_floor_type_and_awaits_erosion_caution()
+    {
+        var snapshot = CreateNether2Snapshot(erosion: 40);
+        var settings = CreateNether2Settings(maxErosionLimit: 250);
+
+        NetherPopupDispatchDecision unknownFloor = NetherPopupDispatchPolicy.Decide(
+            snapshot,
+            new NetherRuntimePopupContext { Kind = NetherRuntimePopupKind.Event, RawFloorType = 99 },
+            settings
+        );
+        Assert.Equal(NetherPopupDispatchKind.Pause, unknownFloor.Kind);
+        Assert.Equal(NetherPauseReason.UnknownFloor, unknownFloor.PauseReason);
+
+        NetherPopupDispatchDecision caution = NetherPopupDispatchPolicy.Decide(
+            snapshot,
+            new NetherRuntimePopupContext { Kind = NetherRuntimePopupKind.ErosionCaution },
+            settings
+        );
+        Assert.Equal(NetherPopupDispatchKind.AwaitNativeFlow, caution.Kind);
+    }
+
+    [Fact]
+    public void Popup_dispatch_handles_standalone_code_overflow_replace_and_fails_closed_when_unremovable()
+    {
+        var owned = new[]
+        {
+            new NetherCodeState(10001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1 },
+            new NetherCodeState(115001, NetherCodeFamily.Safe, 1) { PossessionAmount = 1, IsHappening = true },
+        };
+        var snapshot = CreateNether2Snapshot(erosion: 40) with { Codes = owned };
+        var settings = CreateNether2Settings(maxErosionLimit: 250);
+
+        NetherPopupDispatchDecision valid = NetherPopupDispatchPolicy.Decide(
+            snapshot,
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+                OverflowAfterCodeId = 20001,
+                OverflowReplaceCodeId = 10001,
+                RemovableReplaceCodeIds = new HashSet<long> { 10001 },
+            },
+            settings
+        );
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, valid.Kind);
+        Assert.Equal(NetherActionKind.CodeOverflowReplace, valid.Action.Kind);
+        Assert.Equal(20001, valid.Action.CodeId);
+        Assert.Equal(10001, valid.Action.ReplaceCodeId);
+
+        NetherPopupDispatchDecision blocked = NetherPopupDispatchPolicy.Decide(
+            snapshot,
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+                OverflowAfterCodeId = 20001,
+                OverflowReplaceCodeId = 115001,
+                RemovableReplaceCodeIds = new HashSet<long> { 10001 },
+            },
+            settings
+        );
+        Assert.Equal(NetherPopupDispatchKind.Pause, blocked.Kind);
+        Assert.Equal(NetherPauseReason.UnknownMasterData, blocked.PauseReason);
+    }
+
+    [Fact]
+    public void Interactive_pre_entry_capture_accepts_roulette_greed_altar_int32_relations_and_event_part_fields()
+    {
+        var capture = new NetherRuntimeInteractivePreEntryInputCapture();
+        var request = new NetherRuntimeInteractivePreEntryCaptureRequest(
+            FloorModel: new FakeFloorModel(MNetherMapFloorId: 2001, ExtendId: 0, FloorType: (int)NetherFloorNodeType.Roulette),
+            MapFloorRows: new[] { new FakeMapFloorRow(id: 2001, min_erosion_point: 0, max_erosion_point: 999) },
+            EventRows: new[]
+            {
+                new FakeEventRow(
+                    id: 715,
+                    m_nether_map_floor_id: 2001,
+                    weight: 100,
+                    type: 9,
+                    m_nether_floor_event_part_id_1: 80002,
+                    m_nether_floor_event_part_id_2: 0,
+                    m_nether_floor_event_part_id_3: 0,
+                    m_nether_floor_event_part_id_4: 0
+                ),
+            },
+            EventPartRows: new[]
+            {
+                new FakeEventPartRow(
+                    id: 80002,
+                    target_type_1: 0, select_parameter_1: 0,
+                    target_type_2: 0, select_parameter_2: 0,
+                    target_type_3: 0, select_parameter_3: 0,
+                    content_type: 0, content_id: 0, amount: 0,
+                    condition_type: 1, condition_parameter: 100,
+                    success_event_part_id: 80003, failure_event_part_id: 80004,
+                    m_nether_floor_event_part_content_id: 9001, m_nether_floor_event_part_amount: 2
+                ),
+            },
+            CurrentErosion: 120,
+            ActiveHpPermille: new[] { 1000 },
+            CurrentNetherGold: 150,
+            CurrentTreasureKeys: 1,
+            Settings: CreateNether2Settings(maxErosionLimit: 250),
+            CanCloseShop: true
+        )
+        {
+            FloorNodeId = 2001,
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = 120,
+            EventRelationRows = new[] { new FakeEventRelationRow(m_nether_map_floor_id: 2001, m_nether_floor_event_id: 715) },
+        };
+
+        NetherRuntimeInteractivePreEntryCaptureResult result = capture.Capture(request);
+
+        Assert.True(result.IsCaptured, result.Detail);
+        Assert.NotNull(result.Input);
+        Assert.Equal(NetherFloorNodeType.Roulette, result.Input!.FloorKind);
+        Assert.Equal(NetherRunKind.Nether2, result.Input.RunKind);
+        Assert.Equal(120, result.Input.MaxErosionPoint);
+        NetherFloorEventRelationMasterRow relation = Assert.Single(result.Input.EventRelationRows!);
+        Assert.Equal(2001L, relation.MapFloorMasterId);
+        Assert.Equal(715L, relation.EventId);
+        NetherFloorEventPartMasterRow part = Assert.Single(result.Input.EventPartRows!);
+        Assert.Equal(1, part.ConditionType);
+        Assert.Equal(100, part.ConditionParameter);
+        Assert.Equal(80003, part.SuccessEventPartId);
+        Assert.Equal(80004, part.FailureEventPartId);
+        Assert.Equal(9001, part.LotteryContentId);
+        Assert.Equal(2, part.LotteryAmount);
+    }
+
+    [Fact]
+    public void Route_safety_coordinator_allows_nether2_combat_above_100_erosion_with_difficulty_bonus_and_blocks_nether1()
+    {
+        var coordinator = new NetherRouteSafetyProductionCoordinator();
+        var current = new NetherFloorNode(1, 0, 0, NetherFloorNodeType.Battle) { NodeId = 1, IsUnlocked = false };
+        var battle = new NetherFloorNode(10, 1, 0, NetherFloorNodeType.Battle) { NodeId = 10, IsUnlocked = true, PreviousFloorIds = new[] { 1L } };
+        var boss = new NetherFloorNode(30, 2, 0, NetherFloorNodeType.Boss) { NodeId = 30, IsUnlocked = false, PreviousFloorIds = new[] { 10L } };
+        var runtime = new NetherRuntimeRouteSafetyData
+        {
+            FloorBoundsByFloorId = new Dictionary<long, NetherFloorMasterBounds>
+            {
+                [1] = new(1, 0, 999, true, string.Empty),
+                [10] = new(10, 0, 999, true, string.Empty),
+                [30] = new(30, 0, 999, true, string.Empty),
+            },
+            ActivePartyHp = new NetherActivePartyHpSafety(true, 1000, string.Empty)
+            {
+                LivingMembers = new[] { new NetherActiveLivingMemberHp(1, 1000) },
+            },
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+        };
+
+        NetherSnapshot nether2 = CreateNether2Snapshot(erosion: 110) with
+        {
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            MasterMaxFloorLevel = 2,
+            AuthoritativeBossFloorLevels = new[] { 2 },
+            Floors = new[] { current, battle, boss },
+            Characters = new[] { new NetherCharacterState(1, 1000, true) },
+        };
+        NetherProductionRouteSafetyPlan n2Plan = coordinator.Plan(
+            nether2,
+            effectiveMaximumDepth: 30,
+            CreateNether2Settings(maxErosionLimit: 250),
+            runtime
+        );
+        Assert.True(n2Plan.Context.HardSafeByFloorId[10], n2Plan.Context.DiagnosticDetail(10));
+        Assert.Equal(10, n2Plan.Context.ProjectedErosionDeltaByFloorId[10]);
+
+        NetherSnapshot nether1 = nether2 with
+        {
+            RunKind = NetherRunKind.Nether1,
+            ErosionPoint = 100,
+            MasterMaxFloorLevel = 150,
+            DifficultyLevel = 0,
+            DifficultyErosionBonus = 0,
+        };
+        NetherProductionRouteSafetyPlan n1Plan = coordinator.Plan(
+            nether1,
+            effectiveMaximumDepth: 150,
+            new NetherAutoClimbSettings { StrategyMode = NetherStrategyMode.Equipment, SoftErosionLimit = 90 },
+            runtime
+        );
+        Assert.False(n1Plan.Context.HardSafeByFloorId[10]);
+    }
+
+    [Fact]
+    public void Cold_start_battle_result_model_resolves_nether2_type()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            var fakeController = new FakeBattleResultViewController(
+                new FakeBattleResultModel(FakeNetherType.Nether2)
+            );
+            typeof(NetherRuntimeBridge)
+                .GetField("_battleResultViewController", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(bridge, fakeController);
+
+            MethodInfo resolve = typeof(NetherRuntimeBridge).GetMethod(
+                "TryResolveNetherTypeRaw",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            object?[] args = [0, null, null];
+            bool ok = (bool)resolve.Invoke(bridge, args)!;
+
+            Assert.True(ok);
+            Assert.Equal(2, (int)args[0]!);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Nether2_start_run_free_stack_settings_and_shop_bags_preserve_nether1_defaults()
+    {
+        NetherStartRunNativeInvocation invocation = NetherStartRunNativeBinding.ToNativeInvocation(
+            new NetherStartRunNativeRequest(PartyNumber: 1, StartFloorLevel: 0, TicketCount: 1, DifficultyLevel: 2)
+        );
+        Assert.Equal(1, invocation.PartyNumber);
+        Assert.Equal(1, invocation.UseTicket);
+        Assert.Equal(0, invocation.StartFloorLevel);
+        Assert.Equal(2, invocation.DifficultyLevel);
+
+        Assert.Equal(4, NetherPlayResourcePolicy.GetAvailablePlayCount(NetherRunKind.Nether2, freePlayStack: 3, ticketCount: 1));
+        Assert.Equal(1, NetherPlayResourcePolicy.GetAvailablePlayCount(NetherRunKind.Nether1, freePlayStack: 3, ticketCount: 1));
+        var (usedFree, usedTicket) = NetherPlayResourcePolicy.SplitConsumption(NetherRunKind.Nether2, freePlayStack: 3, ticketCount: 1, amount: 1);
+        Assert.Equal((1, 0), (usedFree, usedTicket));
+
+        var settings = CreateNether2Settings(maxErosionLimit: 250);
+        Assert.Equal(30, settings.EffectiveMaxDepth(NetherRunKind.Nether2));
+        Assert.Equal(NetherTreasureMode.Avoid, settings.EffectiveTreasureMode(NetherRunKind.Nether2));
+        Assert.Equal(250, settings.EffectiveErosionLimit(NetherRunKind.Nether2));
+        Assert.Equal(150, settings.EffectiveMaxDepth(NetherRunKind.Nether1));
+        Assert.Equal(NetherTreasureMode.KeyOnly, settings.EffectiveTreasureMode(NetherRunKind.Nether1));
+        Assert.Equal(90, settings.EffectiveErosionLimit(NetherRunKind.Nether1));
+
+        NetherShopContentMapResult shop = NetherShopContentMapper.Map(
+            new[] { new NetherRawShopContent(1, 30, 210421, 300, true, 1) },
+            new Dictionary<long, NetherShopItemMaster> { [210421] = new(210421, 91, NetherRewardRarity.Gold) },
+            runKind: NetherRunKind.Nether2
+        );
+        Assert.True(shop.IsSuccess, shop.Detail);
+        NetherShopContent bag = Assert.Single(shop.Contents);
+        Assert.Equal(210421, bag.itemId);
+        Assert.Equal(91, bag.itemType);
+        Assert.Equal(300, bag.price);
+    }
+
+    private static NetherSnapshot CreateNether2Snapshot(int erosion) => new()
+    {
+        Status = NetherSessionStatus.Play,
+        RunKind = NetherRunKind.Nether2,
+        NetherId = 2,
+        MapId = 2,
+        CurrentFloorId = 1,
+        CurrentNodeId = 1,
+        FloorLevel = 0,
+        MasterMaxFloorLevel = 30,
+        AuthoritativeBossFloorLevels = new[] { 10, 20, 30 },
+        ErosionPoint = erosion,
+        MaxErosionPoint = erosion,
+        FreePlayStack = 3,
+        TicketCount = 1,
+        CodeCapacity = 15,
+        NetherGold = 200,
+        TreasureKeyCount = 1,
+        Characters = new[] { new NetherCharacterState(1, 1000, true) },
+    };
+
+    private static NetherAutoClimbSettings CreateNether2Settings(int maxErosionLimit) => new()
+    {
+        StrategyMode = NetherStrategyMode.Equipment,
+        MaxDepth = 150,
+        SoftErosionLimit = 90,
+        TreasureMode = NetherTreasureMode.KeyOnly,
+        Nether2MaxDepth = 30,
+        Nether2DifficultyLevel = 0,
+        Nether2MaxErosionLimit = maxErosionLimit,
+        Nether2TreasureMode = NetherTreasureMode.Avoid,
+    };
+
+    private sealed record FakeFloorModel(long MNetherMapFloorId, long ExtendId, int FloorType);
+    private sealed record FakeMapFloorRow(long id, long min_erosion_point, long max_erosion_point);
+    private sealed record FakeEventRow(
+        long id,
+        long m_nether_map_floor_id,
+        int weight,
+        int type,
+        long m_nether_floor_event_part_id_1,
+        long m_nether_floor_event_part_id_2,
+        long m_nether_floor_event_part_id_3,
+        long m_nether_floor_event_part_id_4
+    );
+    private sealed record FakeEventPartRow(
+        long id,
+        int target_type_1, long select_parameter_1,
+        int target_type_2, long select_parameter_2,
+        int target_type_3, long select_parameter_3,
+        int content_type, long content_id, long amount,
+        int condition_type, int condition_parameter,
+        long success_event_part_id, long failure_event_part_id,
+        long m_nether_floor_event_part_content_id, int m_nether_floor_event_part_amount
+    );
+    private sealed record FakeEventRelationRow(long m_nether_map_floor_id, int m_nether_floor_event_id);
+    private enum FakeNetherType
+    {
+        Nether1 = 1,
+        Nether2 = 2,
+    }
+    private sealed record FakeBattleResultModel(FakeNetherType NetherType);
+    private sealed record FakeBattleResultViewController(FakeBattleResultModel _model);
+}
