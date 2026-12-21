@@ -1607,7 +1607,7 @@ public class NetherCodePolicyTests
     }
 
     [Fact]
-    public void Effective_category_counts_count_cards_not_ability_level_power_or_possession_amount()
+    public void Effective_category_counts_sum_possession_level_not_ability_level_or_power()
     {
         NetherCodeEffectiveLevels levels = NetherCodePolicy.CalculateEffectiveLevels(
             [
@@ -1619,7 +1619,7 @@ public class NetherCodePolicyTests
             ]
         );
 
-        Assert.Equal(0, levels.Safe);
+        Assert.Equal(998, levels.Safe);
         Assert.Equal(0, levels.Risk);
         Assert.Equal(1, levels.Rush);
         Assert.Equal(0, levels.Impact);

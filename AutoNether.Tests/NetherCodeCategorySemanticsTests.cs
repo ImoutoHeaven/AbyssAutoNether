@@ -79,9 +79,11 @@ public class NetherCodeCategorySemanticsTests
     }
 
     [Fact]
-    public void Unpublished_effect_type_twelve_is_not_assigned_invented_semantics()
+    public void Research_point_bonus_effect_type_twelve_is_known_and_unmapped_types_stay_unknown()
     {
-        Assert.False(NetherCodeCategorySemantics.IsKnownEffectType(12));
+        Assert.True(NetherCodeCategorySemantics.IsKnownEffectType(12));
+        Assert.False(NetherCodeCategorySemantics.IsKnownEffectType(13));
+        Assert.False(NetherCodeCategorySemantics.IsKnownEffectType(99));
     }
 
     private static NetherCodeState State(long id, NetherCodeFamily family) => new(id, family, 1)

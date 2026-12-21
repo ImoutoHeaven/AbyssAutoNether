@@ -59,12 +59,12 @@ public class NetherCodeRuntimeSemanticMapperTests
         Assert.Equal(3, safe.AbilityLevel);
         Assert.Equal(500, safe.PossessionAmount);
         NetherCodeEffectiveLevels levels = NetherCodePolicy.CalculateEffectiveLevels([safe, risk]);
-        Assert.Equal(0, levels.Safe);
+        Assert.Equal(499, levels.Safe);
         Assert.Equal(0, levels.Risk);
     }
 
     [Fact]
-    public void Unpublished_effect_type_preserves_proven_category_but_marks_effect_semantics_unknown()
+    public void Research_point_bonus_effect_type_twelve_preserves_category_and_is_known_non_combat()
     {
         NetherCodeCandidate candidate = NetherCodeRuntimeSemanticMapper.MapCandidate(
             codeId: 51012,
@@ -78,9 +78,9 @@ public class NetherCodeRuntimeSemanticMapperTests
         );
 
         Assert.True(candidate.IsKnown);
-        Assert.False(candidate.EffectSemanticsKnown);
+        Assert.True(candidate.EffectSemanticsKnown);
         Assert.Equal(NetherCodeFamily.Impact, candidate.Family);
-        Assert.Equal((NetherCodeMasterEffectType)12, candidate.MasterEffectType);
+        Assert.Equal(NetherCodeMasterEffectType.ResearchPointBonus, candidate.MasterEffectType);
         Assert.Equal((int)NetherCodeCategory.Safe, candidate.EffectParameter1);
         Assert.Equal(40, candidate.EffectParameter2);
         Assert.Equal(0, candidate.AbilityLevel);
