@@ -137,8 +137,13 @@ internal sealed class NetherCheckpointPolicy
             for (int i = 0; i < snapshot.Codes.Count; i++)
             {
                 NetherCodeState code = snapshot.Codes[i];
-                if (!code.IsHappening && code.AbilityLevel < Math.Max(1, code.MaxLevel))
+                if (code != null
+                    && code.PossessionAmount > 0
+                    && !code.IsHappening
+                    && code.CurrentLevel < Math.Max(1, code.MaxLevel))
+                {
                     return false;
+                }
             }
         }
         return true;

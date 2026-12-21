@@ -642,10 +642,22 @@ internal static class NetherCodePolicyEvidenceAssembler
             && mechanic.Scope.IsKnown
             && mechanic.Scope.Kind == NetherStrategyAbilityScopeKind.EnemySide)
         {
-            // Happening/Chaos enemy-side buffs (e.g. 115001/115002) are known negative payoffs.
-            decimal magnitude = mechanic.AbilityEffect.IsKnown && mechanic.AbilityEffect.ParametersKnown
-                ? Math.Max(1m, Math.Abs((decimal)mechanic.AbilityEffect.ManaEnergy))
-                : 1m;
+            // Happening/Chaos enemy-side buffs (e.g. 115001/115002) are known negative payoffs;
+            // sum BuffParameters values so distinct debuffs (e.g. ATK+20% vs DEF+30%) separate cleanly.
+            decimal buffMagnitude = 0m;
+            if (mechanic.AbilityEffect.BuffParameters != null)
+            {
+                foreach (NetherStrategyBuffParameterEvidence param in mechanic.AbilityEffect.BuffParameters)
+                {
+                    if (param != null && param.IsKnown && param.ParameterReference.IsKnown)
+                        buffMagnitude += Math.Abs((decimal)param.ParameterReference.Value);
+                }
+            }
+            decimal magnitude = buffMagnitude > 0m
+                ? buffMagnitude
+                : mechanic.AbilityEffect.IsKnown && mechanic.AbilityEffect.ParametersKnown
+                    ? Math.Max(1m, Math.Abs((decimal)mechanic.AbilityEffect.ManaEnergy))
+                    : 1m;
             return NetherMechanismValue.Quantified(
                 NetherMechanismQuantityKind.None,
                 -magnitude,
@@ -669,7 +681,8 @@ internal static class NetherCodePolicyEvidenceAssembler
             && HasOnlyScopeFlagBits(mechanic.Target.ElementTypeFlags, 0x7e)
             && !party.Any(member => member != null
                 && member.IsAlive
-                && (ElementFlag(member.ElementType) & mechanic.Target.ElementTypeFlags) != 0))
+                && (member.ElementType is 0 or 99
+                    || (ElementFlag(member.ElementType) & mechanic.Target.ElementTypeFlags) != 0)))
         {
             return NetherMechanismValue.Quantified(
                 NetherMechanismQuantityKind.None,
@@ -1729,6 +1742,11 @@ internal static class NetherCodePolicyEvidenceAssembler
                     : scope.UnknownReason;
                 return false;
             }
+            if (scope.Kind == NetherStrategyAbilityScopeKind.EnemySide)
+            {
+                row = NetherCodeTargetRow.None;
+                return true;
+            }
             if (scope.Kind != NetherStrategyAbilityScopeKind.PlayerSide)
             {
                 error = "native-self-target-scope-kind-not-authoritatively-mapped:"
@@ -1752,8 +1770,8 @@ internal static class NetherCodePolicyEvidenceAssembler
             }
             if (mechanic.PartyCoverage <= 0)
             {
-                error = "native-self-target-scope-has-no-recipient";
-                return false;
+                row = NetherCodeTargetRow.None;
+                return true;
             }
 
             if (party == null || party.Count == 0)
@@ -1843,7 +1861,8 @@ internal static class NetherCodePolicyEvidenceAssembler
             int matchedFlags = party
                 .Where(member => member != null
                     && member.IsAlive
-                    && (ElementFlag(member.ElementType) & target.ElementTypeFlags) != 0)
+                    && (member.ElementType is 0 or 99
+                        || (ElementFlag(member.ElementType) & target.ElementTypeFlags) != 0))
                 .Aggregate(0, (flags, member) => flags | (int)PositionFlag(member.PartyPosition));
             if (matchedFlags == 0)
             {

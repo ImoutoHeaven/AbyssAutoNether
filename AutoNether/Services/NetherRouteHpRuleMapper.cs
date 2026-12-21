@@ -34,7 +34,9 @@ internal static class NetherRouteHpRuleMapper
         {
             return NetherRouteHpRule.TreasureGroupSurvival;
         }
-        if (floorKind == NetherFloorNodeType.Event
+        if (floorKind is NetherFloorNodeType.Event
+                or NetherFloorNodeType.Roulette
+                or NetherFloorNodeType.GreedAltar
             && options.All(IsExactHpPaidKeyEvent))
         {
             return NetherRouteHpRule.HpPaidKeyGroupSurvival;

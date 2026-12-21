@@ -92,25 +92,53 @@ internal static class NetherEventNativeMapping
         int key,
         int normalCodeCount,
         int happeningCodeCount
+    ) => IsChoiceSelectable(
+        part.ConditionType,
+        part.ConditionParameter,
+        part.TargetType1,
+        part.SelectParameter1,
+        part.TargetType2,
+        part.SelectParameter2,
+        part.TargetType3,
+        part.SelectParameter3,
+        gold,
+        key,
+        normalCodeCount,
+        happeningCodeCount
+    );
+
+    public static bool IsChoiceSelectable(
+        int conditionType,
+        long conditionParameter,
+        int targetType1,
+        long selectParameter1,
+        int targetType2,
+        long selectParameter2,
+        int targetType3,
+        long selectParameter3,
+        int gold,
+        int key,
+        int normalCodeCount,
+        int happeningCodeCount
     )
     {
-        bool conditionMet = part.ConditionType switch
+        bool conditionMet = conditionType switch
         {
             0 => true,
-            1 => gold >= part.ConditionParameter,
-            2 => happeningCodeCount >= part.ConditionParameter,
-            3 => normalCodeCount >= part.ConditionParameter,
-            4 => key >= part.ConditionParameter,
+            1 => gold >= conditionParameter,
+            2 => happeningCodeCount >= conditionParameter,
+            3 => normalCodeCount >= conditionParameter,
+            4 => key >= conditionParameter,
             _ => false,
         };
         if (!conditionMet)
             return false;
 
-        if (part.TargetType1 == 10 && happeningCodeCount < part.SelectParameter1)
+        if (targetType1 == 10 && happeningCodeCount < selectParameter1)
             return false;
-        if (part.TargetType2 == 10 && happeningCodeCount < part.SelectParameter2)
+        if (targetType2 == 10 && happeningCodeCount < selectParameter2)
             return false;
-        if (part.TargetType3 == 10 && happeningCodeCount < part.SelectParameter3)
+        if (targetType3 == 10 && happeningCodeCount < selectParameter3)
             return false;
         return true;
     }

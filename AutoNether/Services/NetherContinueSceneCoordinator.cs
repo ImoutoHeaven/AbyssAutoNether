@@ -396,12 +396,7 @@ internal sealed class NetherContinueSceneCoordinator
             );
         }
 
-        (int expectedUseFree, int expectedUseTicket) = NetherPlayResourcePolicy.SplitConsumption(
-            _contract.RunKind,
-            before.FreePlayStack,
-            before.TicketCount,
-            _contract.TicketCost
-        );
+        (int expectedUseFree, int expectedUseTicket) = SplitPlayCost(before);
         if (after.TicketCount != before.TicketCount - expectedUseTicket)
             return TerminalPause("continue-settlement-wrong-ticket");
         if (_contract.RunKind == NetherRunKind.Nether2
@@ -428,14 +423,17 @@ internal sealed class NetherContinueSceneCoordinator
         return TerminalPause("continue-settlement-incomplete");
     }
 
-    private bool IsExactSettlement(NetherSnapshot before, NetherSnapshot after)
-    {
-        (int expectedUseFree, int expectedUseTicket) = NetherPlayResourcePolicy.SplitConsumption(
+    private (int UseFree, int UseTicket) SplitPlayCost(NetherSnapshot before) =>
+        NetherPlayResourcePolicy.SplitConsumption(
             _contract.RunKind,
             before.FreePlayStack,
             before.TicketCount,
             _contract.TicketCost
         );
+
+    private bool IsExactSettlement(NetherSnapshot before, NetherSnapshot after)
+    {
+        (int expectedUseFree, int expectedUseTicket) = SplitPlayCost(before);
         bool destinationMatches = HasPredictedDestination(_contract)
             ? after.MapId == _contract.ExpectedMapId
                 && after.CurrentFloorId == _contract.ExpectedFloorId
@@ -452,12 +450,7 @@ internal sealed class NetherContinueSceneCoordinator
 
     private bool IsPlausiblePartialPropagation(NetherSnapshot before, NetherSnapshot after)
     {
-        (int expectedUseFree, int expectedUseTicket) = NetherPlayResourcePolicy.SplitConsumption(
-            _contract.RunKind,
-            before.FreePlayStack,
-            before.TicketCount,
-            _contract.TicketCost
-        );
+        (int expectedUseFree, int expectedUseTicket) = SplitPlayCost(before);
         int expectedTicket = before.TicketCount - expectedUseTicket;
         int expectedFree = before.FreePlayStack - expectedUseFree;
         bool ticketCanConverge = after.TicketCount == before.TicketCount

@@ -91,44 +91,49 @@ internal static class NetherCanonicalRewardTierProvider
     }
 
     internal static bool IsCanonicalGoldRankFiveShopContent(NetherShopContent content) =>
-        content.Known
-        && content.ContentId > 0
-        && content.ItemId > 0
-        && content.ItemType == 91
-        && content.Amount > 0
-        && content.UsesNetherGold
-        && content.Price == 300
-        && content.CanonicalRewardTier == NetherCanonicalRewardTier.GoldRankFive;
+        IsEligibleBagShopContentForTier(content, NetherCanonicalRewardTier.GoldRankFive);
 
     internal static bool IsEligibleNether2GoldBagShopContent(NetherShopContent content) =>
-        content.Known
+        IsEligibleBagShopContentForTier(content, NetherCanonicalRewardTier.Nether2GoldBag);
+
+    internal static bool IsEligibleBagShopContent(NetherShopContent content, NetherRunKind runKind) =>
+        IsEligibleBagShopContentForTier(
+            content,
+            runKind == NetherRunKind.Nether2
+                ? NetherCanonicalRewardTier.Nether2GoldBag
+                : NetherCanonicalRewardTier.GoldRankFive
+        );
+
+    private static bool IsEligibleBagShopContentForTier(
+        NetherShopContent content,
+        NetherCanonicalRewardTier expectedTier
+    ) => content.Known
         && content.ContentId > 0
         && content.ItemId > 0
         && content.ItemType == 91
         && content.Amount > 0
         && content.UsesNetherGold
         && content.Price == 300
-        && content.CanonicalRewardTier == NetherCanonicalRewardTier.Nether2GoldBag;
-
-    internal static bool IsEligibleBagShopContent(NetherShopContent content, NetherRunKind runKind) =>
-        runKind == NetherRunKind.Nether2
-            ? IsEligibleNether2GoldBagShopContent(content)
-            : IsCanonicalGoldRankFiveShopContent(content);
+        && content.CanonicalRewardTier == expectedTier;
 
     internal static bool IsCanonicalGoldRankFiveShopRow(NetherStrategyVisibleContentRow? row) =>
-        row != null
-        && row.Kind == NetherStrategyVisibleContentKind.ShopInventory
-        && row.IsKnown
-        && row.MasterRowId > 0
-        && row.ContentId > 0
-        && row.ItemType == 91
-        && row.Amount > 0
-        && row.Cost == 300
-        && row.UsesNetherGold
-        && row.CanonicalRewardTier == NetherCanonicalRewardTier.GoldRankFive;
+        IsEligibleBagShopRowForTier(row, NetherCanonicalRewardTier.GoldRankFive);
 
     internal static bool IsEligibleNether2GoldBagShopRow(NetherStrategyVisibleContentRow? row) =>
-        row != null
+        IsEligibleBagShopRowForTier(row, NetherCanonicalRewardTier.Nether2GoldBag);
+
+    internal static bool IsEligibleBagShopRow(NetherStrategyVisibleContentRow? row, NetherRunKind runKind) =>
+        IsEligibleBagShopRowForTier(
+            row,
+            runKind == NetherRunKind.Nether2
+                ? NetherCanonicalRewardTier.Nether2GoldBag
+                : NetherCanonicalRewardTier.GoldRankFive
+        );
+
+    private static bool IsEligibleBagShopRowForTier(
+        NetherStrategyVisibleContentRow? row,
+        NetherCanonicalRewardTier expectedTier
+    ) => row != null
         && row.Kind == NetherStrategyVisibleContentKind.ShopInventory
         && row.IsKnown
         && row.MasterRowId > 0
@@ -137,12 +142,7 @@ internal static class NetherCanonicalRewardTierProvider
         && row.Amount > 0
         && row.Cost == 300
         && row.UsesNetherGold
-        && row.CanonicalRewardTier == NetherCanonicalRewardTier.Nether2GoldBag;
-
-    internal static bool IsEligibleBagShopRow(NetherStrategyVisibleContentRow? row, NetherRunKind runKind) =>
-        runKind == NetherRunKind.Nether2
-            ? IsEligibleNether2GoldBagShopRow(row)
-            : IsCanonicalGoldRankFiveShopRow(row);
+        && row.CanonicalRewardTier == expectedTier;
 
     internal static bool IsAuthoritativeShopKeyRow(NetherStrategyVisibleContentRow? row) =>
         row != null

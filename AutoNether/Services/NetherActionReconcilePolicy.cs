@@ -35,6 +35,7 @@ internal static class NetherActionReconcilePolicy
             NetherActionKind.ReloadCode => EvaluateCodeReload(before, after),
             NetherActionKind.KeepCode => EvaluateCodeKeep(before, after),
             NetherActionKind.TransformCode => EvaluateCodeTransform(action, before, after),
+            NetherActionKind.CodeOverflowReplace => EvaluateCodeOverflowReplace(action, before, after),
             NetherActionKind.Continue => EvaluateContinue(action, before, after),
             NetherActionKind.BattleSettlement => EvaluateBattleSettlement(action, before, after),
             NetherActionKind.FinishAtCheckpoint => after.Status == NetherSessionStatus.Clear
@@ -723,6 +724,42 @@ internal static class NetherActionReconcilePolicy
                 return NetherActionOutcome.Applied;
         }
         return UnchangedOrAmbiguous(before, after);
+    }
+
+    private static NetherActionOutcome EvaluateCodeOverflowReplace(
+        NetherPlannedAction action,
+        NetherSnapshot before,
+        NetherSnapshot after
+    )
+    {
+        long removeCodeId = action.ReplaceCodeId;
+        if (removeCodeId <= 0)
+            return NetherActionOutcome.Ambiguous;
+        Dictionary<long, NetherCodeState>? beforeCodes = TryGetCodeMap(before);
+        Dictionary<long, NetherCodeState>? afterCodes = TryGetCodeMap(after);
+        if (beforeCodes == null
+            || afterCodes == null
+            || !beforeCodes.ContainsKey(removeCodeId)
+            || afterCodes.ContainsKey(removeCodeId)
+            || string.Equals(before.CodeHash, after.CodeHash, StringComparison.Ordinal))
+        {
+            return UnchangedOrAmbiguous(before, after);
+        }
+
+        // Verify no unrelated owned code disappeared.
+        foreach (long codeId in beforeCodes.Keys)
+        {
+            if (codeId == removeCodeId)
+                continue;
+            if (!afterCodes.ContainsKey(codeId))
+                return UnchangedOrAmbiguous(before, after);
+        }
+
+        bool withinCapacity = after.CodeCapacity > 0 && afterCodes.Count <= after.CodeCapacity;
+        bool reducedByOne = afterCodes.Count == beforeCodes.Count - 1;
+        return withinCapacity || reducedByOne
+            ? NetherActionOutcome.Applied
+            : UnchangedOrAmbiguous(before, after);
     }
 
     private static NetherActionOutcome EvaluateCodeTransformThenSelect(

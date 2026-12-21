@@ -753,21 +753,112 @@ internal sealed class NetherEventPolicy
         }
 
         var keyCandidates = new List<EventCandidate>();
-        var hpCandidates = new List<EventCandidate>();
-        var avoidFallbackCandidates = new List<EventCandidate>();
+        var avoidSafeCandidates = new List<EventCandidate>();
+        var hpFallbackCandidates = new List<EventCandidate>();
         var optionAudits = new List<NetherEventOptionAudit>();
         foreach (NetherEventOption option in options)
         {
             bool isExactHpPayment = IsExactTreasureHpPayment(option);
-            bool isStrategicallyEligibleHpPayment = isExactHpPayment
-                && (option.PartialDeathEligibility?.AllowsTreasureHpPayment == true
-                    || treasureMode == NetherTreasureMode.Avoid);
+            bool isAuthorizedPartialDeath = isExactHpPayment
+                && option.PartialDeathEligibility?.AllowsTreasureHpPayment == true;
+            bool allowPartial = isAuthorizedPartialDeath;
+            if (treasureMode == NetherTreasureMode.Avoid
+                && !TryValidateOption(
+                    option,
+                    snapshot,
+                    settings,
+                    modifiers,
+                    allowPartialActiveDeaths: false,
+                    new NetherCodeTransformEligibilityEvidence
+                    {
+                        StrategyMode = settings.StrategyMode,
+                        EquipmentOptInEnabled = settings.EquipmentRecoveryCodeTransformEnabled,
+                        IsRecovery = false,
+                    },
+                    strategyEvidence: null,
+                    out EventCandidate avoidSafeCandidate,
+                    out NetherEventDecision avoidRejection
+                ))
+            {
+                if (isAuthorizedPartialDeath
+                    && TryValidateOption(
+                        option,
+                        snapshot,
+                        settings,
+                        modifiers,
+                        allowPartialActiveDeaths: true,
+                        new NetherCodeTransformEligibilityEvidence
+                        {
+                            StrategyMode = settings.StrategyMode,
+                            EquipmentOptInEnabled = settings.EquipmentRecoveryCodeTransformEnabled,
+                            IsRecovery = false,
+                        },
+                        strategyEvidence: null,
+                        out EventCandidate partialCandidate,
+                        out _
+                    ))
+                {
+                    hpFallbackCandidates.Add(partialCandidate);
+                    optionAudits.Add(CreateCandidateOptionAudit(partialCandidate, isRecovery: false));
+                    continue;
+                }
+                optionAudits.Add(CreateRejectedOptionAudit(option, avoidRejection));
+                continue;
+            }
+            if (treasureMode == NetherTreasureMode.Avoid)
+            {
+                // Re-read validated zero-death candidate for Avoid mode.
+                TryValidateOption(
+                    option,
+                    snapshot,
+                    settings,
+                    modifiers,
+                    allowPartialActiveDeaths: false,
+                    new NetherCodeTransformEligibilityEvidence
+                    {
+                        StrategyMode = settings.StrategyMode,
+                        EquipmentOptInEnabled = settings.EquipmentRecoveryCodeTransformEnabled,
+                        IsRecovery = false,
+                    },
+                    strategyEvidence: null,
+                    out avoidSafeCandidate,
+                    out _
+                );
+                int exactKeyCost = option.Effects.Count(effect => effect.Kind == NetherEffectKind.TreasureKeyUsed && effect.Amount == 1);
+                bool safeKeyOnly = option.Effects.All(effect => effect.Kind is not NetherEffectKind.Damage and not NetherEffectKind.Erosion)
+                    && option.Effects.All(effect => effect.Kind != NetherEffectKind.TreasureKeyUsed || effect.Amount == 1);
+                if (exactKeyCost == 1 && safeKeyOnly && snapshot.TreasureKeyCount >= 1)
+                {
+                    keyCandidates.Add(avoidSafeCandidate);
+                    optionAudits.Add(CreateCandidateOptionAudit(avoidSafeCandidate, isRecovery: false));
+                }
+                else if (exactKeyCost == 0 && snapshot.TreasureKeyCount < 1)
+                {
+                    avoidSafeCandidates.Add(avoidSafeCandidate);
+                    optionAudits.Add(CreateCandidateOptionAudit(avoidSafeCandidate, isRecovery: false));
+                }
+                else if (snapshot.TreasureKeyCount >= 1 && exactKeyCost == 0)
+                {
+                    avoidSafeCandidates.Add(avoidSafeCandidate);
+                    optionAudits.Add(CreateCandidateOptionAudit(avoidSafeCandidate, isRecovery: false));
+                }
+                else
+                {
+                    optionAudits.Add(CreateExcludedOptionAudit(
+                        option,
+                        "treasure-option-not-in-key-or-authorized-hp-panel",
+                        NetherEventOptionHardGate.TreasurePaymentShape
+                    ));
+                }
+                continue;
+            }
+
             if (!TryValidateOption(
                     option,
                     snapshot,
                     settings,
                     modifiers,
-                    allowPartialActiveDeaths: isStrategicallyEligibleHpPayment,
+                    allowPartialActiveDeaths: allowPartial,
                     new NetherCodeTransformEligibilityEvidence
                     {
                         StrategyMode = settings.StrategyMode,
@@ -790,14 +881,9 @@ internal sealed class NetherEventPolicy
                 keyCandidates.Add(candidate);
                 optionAudits.Add(CreateCandidateOptionAudit(candidate, isRecovery: false));
             }
-            else if (snapshot.TreasureKeyCount < 1 && isStrategicallyEligibleHpPayment)
+            else if (snapshot.TreasureKeyCount < 1 && isAuthorizedPartialDeath)
             {
-                hpCandidates.Add(candidate);
-                optionAudits.Add(CreateCandidateOptionAudit(candidate, isRecovery: false));
-            }
-            else if (treasureMode == NetherTreasureMode.Avoid)
-            {
-                avoidFallbackCandidates.Add(candidate);
+                hpFallbackCandidates.Add(candidate);
                 optionAudits.Add(CreateCandidateOptionAudit(candidate, isRecovery: false));
             }
             else
@@ -811,14 +897,14 @@ internal sealed class NetherEventPolicy
         }
 
         // The live popup exposes distinct Key/Hp/Abyss panels.  A verified one-key option is
-        // always preferred.  The exact Damage-only Hp panel is a fallback only when no key is
-        // held; in Avoid mode on forced Treasure floors, fall back to any non-lethal safe option
-        // preferring zero deaths and zero Chaos-Code crossings.
+        // always preferred.  In Avoid mode without a key, merge all zero-death non-Key safe
+        // options (-80% HP and +90% Erosion) ranked by HP safety floor, HappeningCrossings,
+        // erosion delta, and OptionNumber; partial-death HP payment is last resort only.
         List<EventCandidate> candidates = keyCandidates.Count > 0
             ? keyCandidates
-            : hpCandidates.Count > 0
-                ? hpCandidates
-                : avoidFallbackCandidates;
+            : treasureMode == NetherTreasureMode.Avoid && avoidSafeCandidates.Count > 0
+                ? avoidSafeCandidates
+                : hpFallbackCandidates;
         if (candidates.Count == 0)
         {
             return Pause(NetherPauseReason.NoSafeRoute, "no-key-only-treasure-option") with
@@ -830,15 +916,18 @@ internal sealed class NetherEventPolicy
         EventCandidate selected = treasureMode == NetherTreasureMode.Avoid
             ? candidates
                 .OrderBy(candidate =>
+                {
+                    bool meetsMinHp = snapshot.Characters
+                        .Where(c => c.IsActive)
+                        .All(c => c.HpPermille + candidate.HpDelta >= settings.MinimumCharacterHpPermille);
+                    return meetsMinHp ? 0 : 1;
+                })
+                .ThenBy(candidate =>
                     NetherErosionPolicy.ComputeHappeningCrossings(
                         Math.Max(snapshot.ErosionPoint, snapshot.MaxErosionPoint),
                         candidate.ProjectedErosion
                     ))
-                .ThenBy(candidate => candidate.HpDelta < 0
-                    && snapshot.Characters.Any(c => c.IsActive && c.HpPermille + candidate.HpDelta <= 0)
-                    ? 1
-                    : 0)
-                .ThenByDescending(candidate => candidate.Benefit)
+                .ThenBy(candidate => candidate.ErosionDelta)
                 .ThenBy(candidate => candidate.Option.OptionNumber)
                 .ThenBy(candidate => candidate.Option.EventId)
                 .ThenBy(candidate => candidate.Option.EventPartId)
@@ -1381,9 +1470,11 @@ internal sealed class NetherEventPolicy
             // deterministic alternatives have zero clipped value.  Rank that committed recovery
             // action before their raw (but already saturated) effect amounts.
             .OrderByDescending(candidate => candidate.ReplacementCodeId > 0)
-            .ThenByDescending(candidate => strategyEvidence?.IsKnown == true
+            .ThenByDescending(candidate => HasNether2SpecialEventSemantic(candidate.Option)
                 ? candidate.SemanticPriority
-                : belowHpSoftLimit && candidate.HpDelta > 0 ? 1 : 0)
+                : strategyEvidence?.IsKnown == true
+                    ? candidate.SemanticPriority
+                    : belowHpSoftLimit && candidate.HpDelta > 0 ? 1 : 0)
             .ThenBy(candidate => strategyEvidence?.IsKnown == true ? 0 : candidate.ErosionDelta)
             .ThenByDescending(candidate => strategyEvidence?.IsKnown == true ? 0 : candidate.HpDelta)
             .ThenByDescending(candidate => candidate.SafeCodeBenefit)
@@ -1548,24 +1639,15 @@ internal sealed class NetherEventPolicy
                 .Select(effect => (long)effect.Amount)
                 .DefaultIfEmpty(0L)
                 .Max();
-            var synthPart = new NetherFloorEventPartMasterRow(
-                option.EventPartId,
-                subHappeningParam > 0 ? 10 : 0,
-                subHappeningParam,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0
-            )
-            {
-                ConditionType = option.ConditionType,
-                ConditionParameter = option.ConditionParameter,
-            };
             if (!NetherEventNativeMapping.IsChoiceSelectable(
-                    synthPart,
+                    option.ConditionType,
+                    option.ConditionParameter,
+                    subHappeningParam > 0 ? 10 : 0,
+                    subHappeningParam,
+                    0,
+                    0,
+                    0,
+                    0,
                     snapshot.NetherGold,
                     snapshot.TreasureKeyCount,
                     normalCodes,
@@ -1681,7 +1763,15 @@ internal sealed class NetherEventPolicy
         else if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.SubNetherGoldRatio
                 && effect.Amount > 0 && effect.Amount < 1000)
             && option.Effects.Any(effect => effect.Kind == NetherEffectKind.AbyssCodeOffer))
-            semanticPriority = Math.Max(semanticPriority, 200);
+        {
+            bool codeValueApplies = snapshot.CodeCapacity <= 0
+                || snapshot.Codes.Count(c => c != null && c.PossessionAmount > 0) < snapshot.CodeCapacity
+                || snapshot.Codes.Any(c => c != null
+                    && c.PossessionAmount > 0
+                    && !c.IsHappening
+                    && c.CurrentLevel < Math.Max(1, c.MaxLevel));
+            semanticPriority = codeValueApplies ? Math.Max(semanticPriority, 200) : Math.Min(semanticPriority, 5);
+        }
         else if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.NoOp))
             semanticPriority = Math.Max(semanticPriority, 10);
         if (crossesCommittedProcurementThreshold)
@@ -1829,11 +1919,24 @@ internal sealed class NetherEventPolicy
         && option.Effects[0].Kind == kind
         && option.Effects[0].Amount >= 0;
 
-    private static bool IsExactTreasureHpPayment(NetherEventOption option) =>
-        option?.Effects != null
-        && option.Effects.Count == 1
-        && option.Effects[0].Kind == NetherEffectKind.Damage
-        && option.Effects[0].Amount is 40 or 80;
+    private static bool HasNether2SpecialEventSemantic(NetherEventOption option) =>
+        option.Effects.Any(effect => effect.Kind is NetherEffectKind.SubHappeningCode
+            or NetherEffectKind.AddHappeningCode
+            or NetherEffectKind.ToRoulette
+            or NetherEffectKind.SubNetherGoldRatio
+            or NetherEffectKind.NoOp);
+
+    private static bool IsExactTreasureHpPayment(NetherEventOption option)
+    {
+        if (option?.Effects == null)
+            return false;
+        NetherEffect[] nonLottery = option.Effects
+            .Where(effect => effect != null && effect.Kind != NetherEffectKind.OpaqueLotteryReward)
+            .ToArray();
+        return nonLottery.Length == 1
+            && nonLottery[0].Kind == NetherEffectKind.Damage
+            && nonLottery[0].Amount is 40 or 80 or 400 or 800;
+    }
 
     private static bool IsExactHpPaidKeyEvent(NetherEventOption option) =>
         option?.Effects != null

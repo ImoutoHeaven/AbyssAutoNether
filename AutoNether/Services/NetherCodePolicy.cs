@@ -867,17 +867,14 @@ internal sealed class NetherCodePolicy
         if (candidates.Length == 0)
             return ReloadOrKeep(portfolio, settings, lane, "no-hard-eligible-new-code-candidate");
 
+        bool atCapacity = portfolio.CurrentCodes.Count >= portfolio.Capacity;
         IReadOnlyList<long> removable = GetReplaceableCodeIds(portfolio.CurrentCodes);
         var valuePolicy = new NetherEquipmentCodeValuePolicy();
         EquipmentValueChoice? best = null;
-        NetherCodeCandidate[] upgradeOrSpare = candidates
-            .Where(candidate => portfolio.CurrentCodes.Count < portfolio.Capacity
-                || (ownedById.TryGetValue(candidate.CodeId, out NetherCodeState? owned)
-                    && IsInPlaceUpgrade(owned, candidate)))
-            .ToArray();
-        if (upgradeOrSpare.Length > 0)
+        NetherCodeCandidate[] legalUpgradesAtCapacity = Array.Empty<NetherCodeCandidate>();
+        if (!atCapacity)
         {
-            NetherCodeCandidate[] legalAdditions = upgradeOrSpare
+            NetherCodeCandidate[] legalAdditions = candidates
                 .Where(candidate => IsEquipmentMutationLegal(
                     portfolio.CurrentCodes,
                     ApplyDecision(portfolio.CurrentCodes, candidate, 0),
@@ -917,57 +914,82 @@ internal sealed class NetherCodePolicy
             {
                 return Select(ranked.Candidate, 0, lane, removable) with
                 {
-                    Detail = portfolio.CurrentCodes.Count >= portfolio.Capacity
-                        ? "in-place-upgrade-at-capacity;mechanism-specific-ranking"
-                        : "spare-equipment-capacity;mechanism-specific-ranking",
+                    Detail = "spare-equipment-capacity;mechanism-specific-ranking",
                 };
             }
 
-            if (portfolio.CurrentCodes.Count < portfolio.Capacity)
+            if (legalAdditions.Length == 0)
             {
-                if (legalAdditions.Length == 0)
-                {
-                    return ReloadOrKeep(
-                        portfolio,
-                        settings,
-                        lane,
-                        "no-compatible-spare-capacity-candidate",
-                        removable
-                    );
-                }
+                return ReloadOrKeep(
+                    portfolio,
+                    settings,
+                    lane,
+                    "no-compatible-spare-capacity-candidate",
+                    removable
+                );
+            }
 
-                NetherCodeCandidate? displayRanked = legalAdditions.Length > 1
-                    ? legalAdditions
-                        .Select(candidate => (
-                            Candidate: candidate,
-                            Known: TryGetNativeDisplayPower(candidate, out long power),
-                            Power: power
-                        ))
-                        .Where(row => row.Known)
-                        .OrderByDescending(row => row.Power)
-                        .ThenBy(row => row.Candidate.CodeId)
-                        .Select(row => row.Candidate)
-                        .FirstOrDefault()
-                    : null;
-                NetherCodeCandidate spareSelection = displayRanked
-                    ?? legalAdditions.OrderBy(candidate => candidate.CodeId).First();
-                return Select(spareSelection, 0, lane, removable) with
-                {
-                    Detail = displayRanked == null
-                        ? "spare-equipment-capacity;hard-safe-code-id-fallback"
-                        : "spare-equipment-capacity;native-display-power-ranking",
-                };
-            }
-            if (legalAdditions.Length > 0)
+            NetherCodeCandidate? displayRanked = legalAdditions.Length > 1
+                ? legalAdditions
+                    .Select(candidate => (
+                        Candidate: candidate,
+                        Known: TryGetNativeDisplayPower(candidate, out long power),
+                        Power: power
+                    ))
+                    .Where(row => row.Known)
+                    .OrderByDescending(row => row.Power)
+                    .ThenBy(row => row.Candidate.CodeId)
+                    .Select(row => row.Candidate)
+                    .FirstOrDefault()
+                : null;
+            NetherCodeCandidate spareSelection = displayRanked
+                ?? legalAdditions.OrderBy(candidate => candidate.CodeId).First();
+            return Select(spareSelection, 0, lane, removable) with
             {
-                NetherCodeCandidate upgradeSelection = legalAdditions
-                    .OrderBy(candidate => candidate.CodeId)
-                    .First();
-                return Select(upgradeSelection, 0, lane, removable) with
-                {
-                    Detail = "in-place-upgrade-at-capacity;hard-safe-code-id-fallback",
-                };
+                Detail = displayRanked == null
+                    ? "spare-equipment-capacity;hard-safe-code-id-fallback"
+                    : "spare-equipment-capacity;native-display-power-ranking",
+            };
+        }
+
+        // At capacity: score legal in-place upgrades (RemoveCodeId = 0) in the same best loop as
+        // replacements (RemoveCodeId > 0) so a zero-value upgrade cannot beat a better replacement.
+        legalUpgradesAtCapacity = candidates
+            .Where(candidate => ownedById.TryGetValue(candidate.CodeId, out NetherCodeState? owned)
+                && IsInPlaceUpgrade(owned, candidate)
+                && IsEquipmentMutationLegal(
+                    portfolio.CurrentCodes,
+                    ApplyDecision(portfolio.CurrentCodes, candidate, 0),
+                    candidate.Family,
+                    0,
+                    settings,
+                    evidence
+                ))
+            .ToArray();
+        foreach (NetherCodeCandidate candidate in legalUpgradesAtCapacity)
+        {
+            if (!evidence.MechanismValuesByCodeId.TryGetValue(
+                    candidate.CodeId,
+                    out NetherMechanismValue candidateMechanism
+                )
+                || candidateMechanism.Kind is NetherCombatValueEvidenceKind.Missing
+                    or NetherCombatValueEvidenceKind.ReachableUnquantified
+                || evidence.EquipmentMutationValuesByKey == null
+                || !evidence.EquipmentMutationValuesByKey.TryGetValue(
+                    new NetherCodeMutationKey(candidate.CodeId, 0),
+                    out NetherCodeEquipmentMutationEvidence? mutation
+                )
+                || mutation == null)
+            {
+                continue;
             }
+
+            NetherEquipmentMutationValue value = valuePolicy.Evaluate(mutation);
+            if (!value.CanSelect)
+                continue;
+            var choice = new EquipmentValueChoice(candidate, 0, value, 0);
+            if (best == null || CompareEquipmentChoice(choice, best.Value, valuePolicy) > 0)
+                best = choice;
         }
 
         foreach (NetherCodeCandidate candidate in candidates)
@@ -1105,18 +1127,30 @@ internal sealed class NetherCodePolicy
                 }
             }
         }
-        return displayBest is { } nativeDisplay
-            ? Select(nativeDisplay.Candidate, nativeDisplay.Removal, lane, removable) with
+        if (displayBest is { } nativeDisplay)
+        {
+            return Select(nativeDisplay.Candidate, nativeDisplay.Removal, lane, removable) with
             {
                 Detail = "native-retained-portfolio;native-display-power",
-            }
-            : ReloadOrKeep(
-                portfolio,
-                settings,
-                lane,
-                "no-strict-equipment-value-improvement",
-                removable
-            );
+            };
+        }
+        if (legalUpgradesAtCapacity.Length > 0)
+        {
+            NetherCodeCandidate upgradeSelection = legalUpgradesAtCapacity
+                .OrderBy(candidate => candidate.CodeId)
+                .First();
+            return Select(upgradeSelection, 0, lane, removable) with
+            {
+                Detail = "in-place-upgrade-at-capacity;hard-safe-code-id-fallback",
+            };
+        }
+        return ReloadOrKeep(
+            portfolio,
+            settings,
+            lane,
+            "no-strict-equipment-value-improvement",
+            removable
+        );
     }
 
     private static NetherCodeDecision DecideResearch(
@@ -1716,6 +1750,13 @@ internal sealed class NetherCodePolicy
         long excludeCodeId,
         NetherAutoClimbSettings settings,
         NetherCodePolicyEvidence evidence
+    ) => DecideForcedOverflowReplacementCore(portfolio, excludeCodeId, settings, evidence);
+
+    private static long DecideForcedOverflowReplacementCore(
+        NetherCodePortfolio portfolio,
+        long excludeCodeId,
+        NetherAutoClimbSettings settings,
+        NetherCodePolicyEvidence evidence
     )
     {
         if (portfolio == null)
@@ -1735,9 +1776,9 @@ internal sealed class NetherCodePolicy
         NetherCodeState[] pool = nonHappening.Length > 0 ? nonHappening : candidates;
         if (nonHappening.Length == 0)
         {
-            // Zero non-happening codes exist: sacrifice the least-harmful happening code.
+            // Zero non-happening codes exist: discard the MOST harmful happening debuff.
             return pool
-                .OrderBy(code => Math.Abs(code.Power))
+                .OrderByDescending(code => GetHappeningHarmMagnitude(evidence, code.CodeId, code.Power))
                 .ThenBy(code => code.CodeId)
                 .First()
                 .CodeId;
@@ -1769,16 +1810,16 @@ internal sealed class NetherCodePolicy
             .ToDictionary(group => group.Key, group => group.Sum(code => Math.Max(1, code.PossessionAmount)));
 
         NetherCodeCandidate selected = candidates
-            .OrderBy(candidate => GetHappeningHarmMagnitude(evidence, candidate))
+            .OrderBy(candidate => GetHappeningHarmMagnitude(evidence, candidate.CodeId, candidate.Power))
             .ThenBy(candidate => levelByFamily.TryGetValue(Opposing(candidate.Family), out int opp) ? opp : 0)
             .ThenBy(candidate => candidate.CodeId)
             .First();
 
         bool isUpgrade = portfolio.CurrentCodes.Any(code =>
             code.CodeId == selected.CodeId
-            && code.PossessionAmount < Math.Max(1, Math.Max(code.MaxLevel, selected.MaxLevel)));
+            && code.CurrentLevel < Math.Max(1, Math.Max(code.MaxLevel, selected.MaxLevel)));
         long removeCodeId = !isUpgrade && portfolio.CurrentCodes.Count >= portfolio.Capacity
-            ? DecideForcedOverflowReplacementStatic(portfolio, selected.CodeId, settings, evidence)
+            ? DecideForcedOverflowReplacementCore(portfolio, selected.CodeId, settings, evidence)
             : 0;
         return Select(selected, removeCodeId, lane, removable) with
         {
@@ -1786,31 +1827,20 @@ internal sealed class NetherCodePolicy
         };
     }
 
-    private static long DecideForcedOverflowReplacementStatic(
-        NetherCodePortfolio portfolio,
-        long excludeCodeId,
-        NetherAutoClimbSettings settings,
-        NetherCodePolicyEvidence evidence
-    ) => new NetherCodePolicy().DecideForcedOverflowReplacement(
-        portfolio,
-        excludeCodeId,
-        settings,
-        evidence
-    );
-
     private static decimal GetHappeningHarmMagnitude(
         NetherCodePolicyEvidence evidence,
-        NetherCodeCandidate candidate
+        long codeId,
+        int power
     )
     {
         if (evidence.MechanismValuesByCodeId != null
-            && evidence.MechanismValuesByCodeId.TryGetValue(candidate.CodeId, out NetherMechanismValue value)
+            && evidence.MechanismValuesByCodeId.TryGetValue(codeId, out NetherMechanismValue value)
             && value.Kind == NetherCombatValueEvidenceKind.Quantified
             && value.Quantity.Value < 0)
         {
             return Math.Abs(value.Quantity.Value);
         }
-        return candidate.Power < 0 ? Math.Abs(candidate.Power) : Math.Max(0, candidate.Power);
+        return power < 0 ? Math.Abs(power) : Math.Max(0, power);
     }
 
     private static decimal GetMechanismScalarSortKey(

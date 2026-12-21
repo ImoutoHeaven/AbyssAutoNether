@@ -1060,7 +1060,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                 CanonicalRewardTier = semanticTiers.TryGetCanonicalRewardTier(
                     content.ItemId,
                     out NetherCanonicalRewardTier tier
-                ) ? tier : NetherCanonicalRewardTier.Unknown,
+                ) ? tier : content.CanonicalRewardTier,
                 UsesNetherGold = content.UsesNetherGold,
                 IsTreasureKey = typedShopKey,
                 ShopKeyIdentity = typedShopKey ? shopKeyIdentity : 0,

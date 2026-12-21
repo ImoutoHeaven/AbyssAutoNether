@@ -119,7 +119,8 @@ internal static class NetherEventProductionEvidenceBinding
     /// </summary>
     public static NetherRuntimePopupContext BindRankFiveShopCommitment(
         NetherRuntimePopupContext popup,
-        NetherRankFiveKeyProcurementDecision? decision
+        NetherRankFiveKeyProcurementDecision? decision,
+        NetherRunKind runKind = NetherRunKind.Nether1
     )
     {
         if (popup == null)
@@ -131,7 +132,10 @@ internal static class NetherEventProductionEvidenceBinding
             return popup;
         }
         NetherShopContent[] exactBags = (popup.ShopContents ?? Array.Empty<NetherShopContent>())
-            .Where(NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopContent)
+            .Where(content => NetherCanonicalRewardTierProvider.IsEligibleBagShopContent(
+                content,
+                runKind
+            ))
             .Take(2)
             .ToArray();
         return popup with
@@ -536,13 +540,6 @@ internal static class NetherEventProductionEvidenceBinding
 
         long currentNodeId = server.CurrentNodeId;
         long currentFloorId = server.CurrentFloorId;
-        NetherFloorNodeType expectedKind = popup.Kind switch
-        {
-            NetherRuntimePopupKind.Event => NetherFloorNodeType.Event,
-            NetherRuntimePopupKind.Recovery => NetherFloorNodeType.Recovery,
-            NetherRuntimePopupKind.Treasure => NetherFloorNodeType.Treasure,
-            _ => default,
-        };
         if (currentNodeId <= 0
             || currentFloorId <= 0
             || !interactive.ByFloorNodeId.TryGetValue(
@@ -552,11 +549,21 @@ internal static class NetherEventProductionEvidenceBinding
             || !currentCapture.IsCaptured
             || currentCapture.Input is not NetherInteractiveFloorPreEntrySafetyInput currentInput
             || currentInput.FloorNodeId != currentNodeId
-            || currentInput.FloorMasterId != currentFloorId
-            || currentInput.FloorKind != expectedKind)
+            || currentInput.FloorMasterId != currentFloorId)
         {
             return 0;
         }
+        bool expectedMatches = popup.Kind switch
+        {
+            NetherRuntimePopupKind.Event => currentInput.FloorKind is NetherFloorNodeType.Event
+                or NetherFloorNodeType.Roulette
+                or NetherFloorNodeType.GreedAltar,
+            NetherRuntimePopupKind.Recovery => currentInput.FloorKind == NetherFloorNodeType.Recovery,
+            NetherRuntimePopupKind.Treasure => currentInput.FloorKind == NetherFloorNodeType.Treasure,
+            _ => false,
+        };
+        if (!expectedMatches)
+            return 0;
 
         // A shared MNetherFloorEvents row may be exposed by several map nodes.  At least one
         // exact native option must resolve exclusively against the captured current node before
@@ -898,8 +905,10 @@ internal static class NetherEventProductionEvidenceBinding
                 package.Server.ErosionPoint,
                 option.Effects,
                 erosionModifiers!,
-                settings.SoftErosionLimit,
-                isMandatoryBoss: false
+                settings.EffectiveErosionLimit(package.Server.RunKind),
+                isMandatoryBoss: false,
+                package.Server.RunKind,
+                package.Server.MaxErosionPoint
             );
             if (!projectedErosion.IsAllowed)
                 continue;

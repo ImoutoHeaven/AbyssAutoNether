@@ -167,6 +167,8 @@ internal sealed record NetherInteractiveFloorPreEntrySafetyInput(
     /// links resolve the real possible events (e.g. Map 2 Treasures 715/716 instead of dummy rows).
     /// </summary>
     public IReadOnlyList<NetherFloorEventRelationMasterRow>? EventRelationRows { get; init; }
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public int MaxErosionPoint { get; init; }
     /// <summary>
     /// Optional authoritative semantic provider. The native capture currently supplies no
     /// provider because its item/battle rows expose only raw fields; absent or ambiguous evidence
@@ -399,7 +401,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
 
         return input.FloorKind switch
         {
-            NetherFloorNodeType.Event => EvaluatePossibleEventRows(input, snapshot!),
+            NetherFloorNodeType.Event
+                or NetherFloorNodeType.Roulette
+                or NetherFloorNodeType.GreedAltar => EvaluatePossibleEventRows(input, snapshot!),
             NetherFloorNodeType.Recovery => EvaluatePossibleEventRows(input, snapshot!),
             NetherFloorNodeType.Shop => EvaluateShopOff(input),
             NetherFloorNodeType.Treasure => EvaluatePossibleEventRows(input, snapshot!),
@@ -455,6 +459,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
 
         snapshot = new NetherSnapshot
         {
+            RunKind = input.RunKind,
+            MaxErosionPoint = input.MaxErosionPoint,
             ErosionPoint = input.CurrentErosion.Value,
             NetherGold = input.CurrentNetherGold.Value,
             TreasureKeyCount = input.CurrentTreasureKeys.Value,
@@ -866,6 +872,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                         && eligibility.ExactTreasureRank == 5,
                 RankFiveKeyProcurementCommitment = rankFiveCommitment,
                 RankFiveTreasureObjective = rankFiveObjective,
+                ConditionType = part.ConditionType,
+                ConditionParameter = part.ConditionParameter,
             });
         }
         if (mapped.Count == 0)
@@ -1102,6 +1110,17 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 return false;
             }
             mapped.Add(content);
+        }
+        else if (part.LotteryContentId > 0 && part.LotteryAmount > 0)
+        {
+            mapped.Add(new NetherEffect(NetherEffectKind.OpaqueLotteryReward, part.LotteryAmount)
+            {
+                ContentId = part.LotteryContentId,
+            });
+        }
+        else if (NetherEventNativeMapping.IsZeroEffectPart(part))
+        {
+            mapped.Add(new NetherEffect(NetherEffectKind.NoOp, 0));
         }
 
         if (mapped.Count is < 1 or > 4)
@@ -1840,7 +1859,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         bool requireCompleteRecoveryBranchSafety
     ) => floorKind switch
     {
-        NetherFloorNodeType.Event => _eventPolicy.DecideEvent(snapshot, options, settings),
+        NetherFloorNodeType.Event
+            or NetherFloorNodeType.Roulette
+            or NetherFloorNodeType.GreedAltar => _eventPolicy.DecideEvent(snapshot, options, settings),
         NetherFloorNodeType.Recovery => DecideRecoveryOption(
             snapshot,
             options,

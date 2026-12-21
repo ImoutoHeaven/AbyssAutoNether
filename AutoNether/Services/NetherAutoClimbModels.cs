@@ -111,6 +111,8 @@ internal enum NetherActionKind
     RestoreBattleSettings,
     /// <summary>Native floor-event Abyss-code conversion: remove one current code and receive one server-selected code.</summary>
     TransformCode,
+    /// <summary>Standalone forced overflow code replacement (AbyssCodeListPopup Replace=2).</summary>
+    CodeOverflowReplace,
 }
 
 internal enum NetherPauseReason
@@ -509,8 +511,10 @@ internal sealed record NetherCodeState(long CodeId, NetherCodeFamily Family, int
     public long EffectParameter3 { get; init; }
     /// <summary>p1 for effect types 1/2; zero for non-ability effects.</summary>
     public long AbilityAssetId { get; init; }
-    /// <summary>Server possession amount. Native category counters deliberately ignore it.</summary>
+    /// <summary>Server possession amount (NetherCodeLevel).</summary>
     public int PossessionAmount { get; init; } = 1;
+    /// <summary>Effective code level (NetherCodeModel.NetherCodeLevel, distinct from AbilityLevel).</summary>
+    public int CurrentLevel => Math.Max(1, PossessionAmount);
     /// <summary>
     /// A numeric zero is not evidence that no party member benefits.  Runtime mapping keeps
     /// this false until an exact ability/party authority proves the value.

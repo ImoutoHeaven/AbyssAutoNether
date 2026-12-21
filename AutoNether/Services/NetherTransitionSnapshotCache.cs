@@ -199,6 +199,12 @@ internal sealed class NetherTransitionSnapshotCache
             return NetherRuntimeSnapshotResult.Failure("invalid-authoritative-transition-codes");
         }
 
+        NetherRunKind effectiveRunKind = state.RunKind != NetherRunKind.Unknown
+            ? state.RunKind
+            : cached.RunKind;
+        bool inheritNether2Metadata = effectiveRunKind == cached.RunKind
+            && effectiveRunKind == NetherRunKind.Nether2;
+
         var snapshot = new NetherSnapshot
         {
             Status = state.Status,
@@ -223,21 +229,23 @@ internal sealed class NetherTransitionSnapshotCache
             CodeReloadCount = state.CodeReloadCount,
             CodeCapacity = state.CodeCapacity,
             LockReward = state.LockReward,
-            RunKind = state.RunKind != NetherRunKind.Unknown ? state.RunKind : cached.RunKind,
+            RunKind = effectiveRunKind,
             MaxErosionPoint = state.MaxErosionPoint,
-            DifficultyLevel = state.DifficultyLevel > 0 ? state.DifficultyLevel : cached.DifficultyLevel,
+            DifficultyLevel = state.DifficultyLevel > 0
+                ? state.DifficultyLevel
+                : inheritNether2Metadata ? cached.DifficultyLevel : 0,
             MaxClearedDifficultyLevel = state.MaxClearedDifficultyLevel > 0
                 ? state.MaxClearedDifficultyLevel
-                : cached.MaxClearedDifficultyLevel,
+                : inheritNether2Metadata ? cached.MaxClearedDifficultyLevel : 0,
             FreePlayStack = state.FreePlayStack,
             LastCodeLotteRarityType = state.LastCodeLotteRarityType,
             RouletteSuccessCount = state.RouletteSuccessCount,
             AvailableDifficultyLevels = state.AvailableDifficultyLevels.Count > 0
                 ? state.AvailableDifficultyLevels.ToArray()
-                : cached.AvailableDifficultyLevels,
+                : inheritNether2Metadata ? cached.AvailableDifficultyLevels : Array.Empty<int>(),
             DifficultyErosionBonus = state.DifficultyErosionBonus > 0
                 ? state.DifficultyErosionBonus
-                : cached.DifficultyErosionBonus,
+                : inheritNether2Metadata ? cached.DifficultyErosionBonus : 0,
             ContinuationTarget = state.ContinuationTarget,
             Characters = validatedCharacters!,
             Codes = codes,

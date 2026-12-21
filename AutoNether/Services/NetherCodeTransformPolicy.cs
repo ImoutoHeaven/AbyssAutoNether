@@ -67,6 +67,13 @@ internal static class NetherCodeTransformHardExclusionMapper
     public static NetherCodeTransformHardExclusionEvidence Map(
         NetherSnapshot snapshot,
         NetherCodePolicyEvidence evidence
+    ) => Map(snapshot, evidence, snapshot?.RunKind ?? NetherRunKind.Nether1, 90);
+
+    public static NetherCodeTransformHardExclusionEvidence Map(
+        NetherSnapshot snapshot,
+        NetherCodePolicyEvidence evidence,
+        NetherRunKind runKind,
+        int effectiveErosionLimit
     )
     {
         if (snapshot == null || evidence == null || snapshot.Codes == null)
@@ -76,6 +83,7 @@ internal static class NetherCodeTransformHardExclusionMapper
             );
         }
 
+        bool allowHighErosionRisk = runKind == NetherRunKind.Nether2 && effectiveErosionLimit >= 100;
         var exclusions = new List<NetherCodeTransformHardExclusion>();
         foreach (NetherCodeState code in snapshot.Codes)
         {
@@ -103,7 +111,7 @@ internal static class NetherCodeTransformHardExclusionMapper
             {
                 NetherCodeRiskRule.AdverseErosionAdjustment =>
                     NetherCodeTransformHardExclusionReason.AdverseErosionAdjustment,
-                NetherCodeRiskRule.MinimumErosionSeventy =>
+                NetherCodeRiskRule.MinimumErosionSeventy when !allowHighErosionRisk =>
                     NetherCodeTransformHardExclusionReason.MinimumErosionSeventy,
                 _ => NetherCodeTransformHardExclusionReason.None,
             };

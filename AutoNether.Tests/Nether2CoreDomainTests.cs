@@ -660,6 +660,374 @@ public sealed class Nether2CoreDomainTests
         Assert.DoesNotContain("999", result.Detail, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Cp1_checkpoint_uses_current_level_not_ability_level_for_saturation()
+    {
+        var settings = new NetherAutoClimbSettings
+        {
+            StrategyMode = NetherStrategyMode.Research,
+            ResearchPrimaryFamily = NetherCodeFamily.Safe,
+            Nether2MaxDepth = 30,
+        };
+        NetherSnapshot sleepWithHighAbilityLv1 = Nether2Snapshot(NetherSessionStatus.Sleep, floor: 10) with
+        {
+            FreePlayStack = 1,
+            AvailableDifficultyLevels = [1, 2],
+            CodeCapacity = 1,
+            // AbilityLevel = 4 (effect_parameter_2) while PossessionAmount = 1 (Lv.1 code) and MaxLevel = 4.
+            Codes = [new NetherCodeState(130024, NetherCodeFamily.Safe, AbilityLevel: 4) { PossessionAmount = 1, MaxLevel = 4 }],
+        };
+        Assert.Equal(1, sleepWithHighAbilityLv1.Codes[0].CurrentLevel);
+        Assert.Equal(NetherCheckpointDecisionKind.ContinueOneTicket, new NetherCheckpointPolicy().Decide(sleepWithHighAbilityLv1, settings).Kind);
+    }
+
+    [Fact]
+    public void Cp1_transition_cache_does_not_leak_nether2_difficulty_fields_into_nether1()
+    {
+        var cache = new NetherTransitionSnapshotCache();
+        NetherFloorNode node = new(100, 1, 0, NetherFloorNodeType.Battle) { NodeId = 100 };
+        cache.ObserveFullSnapshot(Nether2Snapshot(NetherSessionStatus.Play, floor: 1) with
+        {
+            CurrentFloorId = 100,
+            CurrentNodeId = 100,
+            DifficultyLevel = 2,
+            MaxClearedDifficultyLevel = 1,
+            AvailableDifficultyLevels = [1, 2, 3],
+            DifficultyErosionBonus = 5,
+            Characters = [new NetherCharacterState(1, 1000, IsActive: true)],
+            Floors = [node],
+        });
+
+        NetherRuntimeSnapshotResult n1 = cache.TryCompose(new NetherAuthoritativeTransitionState
+        {
+            Status = NetherSessionStatus.Play,
+            NetherId = 2,
+            MapId = 2,
+            CurrentFloorId = 100,
+            FloorLevel = 1,
+            FloorIndex = 0,
+            MasterMaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = [10, 20, 30],
+            RunKind = NetherRunKind.Nether1,
+        }, requireFreshBattleCharacters: false);
+
+        Assert.True(n1.IsSuccess, n1.Detail);
+        Assert.Equal(NetherRunKind.Nether1, n1.Snapshot!.RunKind);
+        Assert.Equal(0, n1.Snapshot.DifficultyLevel);
+        Assert.Equal(0, n1.Snapshot.MaxClearedDifficultyLevel);
+        Assert.Empty(n1.Snapshot.AvailableDifficultyLevels);
+        Assert.Equal(0, n1.Snapshot.DifficultyErosionBonus);
+    }
+
+    [Fact]
+    public void Cp1_forced_overflow_replaces_worst_chaos_debuff_and_reconciles_code_overflow_replace()
+    {
+        NetherCodeState mildChaos = new(115001, NetherCodeFamily.Rush, 1) { IsHappening = true, Power = -200, PossessionAmount = 1 };
+        NetherCodeState worstChaos = new(115002, NetherCodeFamily.Impact, 1) { IsHappening = true, Power = -1000, PossessionAmount = 1 };
+        var policy = new NetherCodePolicy();
+        var evidence = new NetherCodePolicyEvidence
+        {
+            RunKind = NetherRunKind.Nether2,
+            MechanismValuesByCodeId = new Dictionary<long, NetherMechanismValue>
+            {
+                [115001] = NetherMechanismValue.Quantified(NetherMechanismQuantityKind.None, -20m, "atk-20"),
+                [115002] = NetherMechanismValue.Quantified(NetherMechanismQuantityKind.None, -30m, "def-30"),
+            },
+        };
+        long removeId = policy.DecideForcedOverflowReplacement(
+            new NetherCodePortfolio { CurrentCodes = [mildChaos, worstChaos], Capacity = 1, IsMasterComplete = true, RunKind = NetherRunKind.Nether2 },
+            excludeCodeId: 115099,
+            new NetherAutoClimbSettings(),
+            evidence
+        );
+        Assert.Equal(115002, removeId);
+
+        NetherSnapshot before = Nether2Snapshot(NetherSessionStatus.Play, floor: 5) with { CodeCapacity = 1, Codes = [mildChaos, worstChaos], CodeHash = "before" };
+        NetherSnapshot afterOk = before with { Codes = [mildChaos], CodeHash = "after" };
+        Assert.Equal(NetherActionOutcome.Applied, NetherActionReconcilePolicy.Evaluate(
+            new NetherPlannedAction(NetherActionKind.CodeOverflowReplace) { ReplaceCodeId = 115002 },
+            before,
+            afterOk
+        ));
+        NetherSnapshot afterLostBoth = before with { Codes = [], CodeHash = "after2" };
+        Assert.Equal(NetherActionOutcome.Ambiguous, NetherActionReconcilePolicy.Evaluate(
+            new NetherPlannedAction(NetherActionKind.CodeOverflowReplace) { ReplaceCodeId = 115002 },
+            before,
+            afterLostBoth
+        ));
+    }
+
+    [Fact]
+    public void Cp1_zero_value_upgrade_loses_to_strictly_better_replacement_at_capacity()
+    {
+        NetherCodeState ownedUpgradeable = new(110026, NetherCodeFamily.Rush, 1)
+        {
+            Category = NetherCodeCategory.Rush,
+            Power = 100,
+            PossessionAmount = 1,
+            MaxLevel = 3,
+        };
+        NetherCodeState ownedWeak = new(110002, NetherCodeFamily.Rush, 1)
+        {
+            Category = NetherCodeCategory.Rush,
+            Power = 100,
+            PossessionAmount = 1,
+            MaxLevel = 1,
+        };
+        NetherCodeCandidate upgrade = new(110026, NetherCodeFamily.Rush, 2) { Category = NetherCodeCategory.Rush, Power = 100, MaxLevel = 3 };
+        NetherCodeCandidate strongNew = new(110010, NetherCodeFamily.Rush, 1) { Category = NetherCodeCategory.Rush, Power = 500, MaxLevel = 3 };
+
+        var attackBuff = new NetherStrategyBuffType((int)NetherKnownBuffType.AttackUp1);
+        var zeroVal = NetherMechanismValue.Quantified(NetherMechanismQuantityKind.ErosionLinkedPayoff, 0m, "zero", attackBuff, NetherStrategyBuffParameterReferenceKind.RatePermille);
+        var highVal = NetherMechanismValue.Quantified(NetherMechanismQuantityKind.ErosionLinkedPayoff, 50m, "high", attackBuff, NetherStrategyBuffParameterReferenceKind.RatePermille);
+        var survivalOk = new NetherSurvivalRepairEvidence(true, false, false, string.Empty);
+        var positions = new Dictionary<long, NetherPartyPosition> { [1] = NetherPartyPosition.Back };
+        var evidence = new NetherCodePolicyEvidence
+        {
+            RunKind = NetherRunKind.Nether2,
+            MechanicsByCodeId = new Dictionary<long, NetherCodeHardEligibilityEvidence>
+            {
+                [110026] = new() { IsKnown = true },
+                [110010] = new() { IsKnown = true },
+            },
+            MechanismValuesByCodeId = new Dictionary<long, NetherMechanismValue>
+            {
+                [110026] = zeroVal,
+                [110010] = highVal,
+            },
+            EquipmentMutationValuesByKey = new Dictionary<NetherCodeMutationKey, NetherCodeEquipmentMutationEvidence>
+            {
+                [new(110026, 0)] = new(110026, 0, new(Array.Empty<NetherNativeBuffWindow>(), Array.Empty<NetherNativeBuffWindow>(), 30), zeroVal)
+                {
+                    CombatTier = NetherEquipmentCombatTier.RearOrFullOffense,
+                    Survival = survivalOk,
+                    RecipientPositions = positions,
+                    MechanismPortfolio = NetherMechanismPortfolioComparisonEvidence.Known(
+                        [new(110026, zeroVal), new(110002, zeroVal)],
+                        [new(110026, zeroVal), new(110002, zeroVal)]
+                    ),
+                },
+                [new(110010, 110002)] = new(110010, 110002, new(Array.Empty<NetherNativeBuffWindow>(), Array.Empty<NetherNativeBuffWindow>(), 30), highVal)
+                {
+                    CombatTier = NetherEquipmentCombatTier.RearOrFullOffense,
+                    Survival = survivalOk,
+                    RecipientPositions = positions,
+                    MechanismPortfolio = NetherMechanismPortfolioComparisonEvidence.Known(
+                        [new(110026, zeroVal), new(110002, zeroVal)],
+                        [new(110026, zeroVal), new(110010, highVal)]
+                    ),
+                },
+            },
+        };
+        NetherCodeDecision decision = new NetherCodePolicy().Decide(
+            new NetherCodePortfolio { CurrentCodes = [ownedUpgradeable, ownedWeak], Capacity = 2, IsMasterComplete = true, RunKind = NetherRunKind.Nether2 },
+            [upgrade, strongNew],
+            new NetherAutoClimbSettings(),
+            evidence
+        );
+        Assert.Equal(NetherCodeDecisionKind.Select, decision.Kind);
+        Assert.Equal(110010, decision.SelectedCodeId);
+        Assert.Equal(110002, decision.RemoveCodeId);
+        Assert.Equal("native-retained-portfolio;mechanism-specific-value", decision.Detail);
+    }
+
+    [Fact]
+    public void Cp1_enemy_side_buff_parameters_produce_distinct_negative_magnitudes()
+    {
+        NetherStrategyPartyMember member = new(1, 0, NetherPartyPosition.Forward, 1, NetherCrestIdentity.General, 1000, true, 1, 0);
+        NetherStrategyNativeMechanic MakeEnemyBuff(long id, int value) => new(
+            id,
+            NetherCodeMasterEffectType.NetherAbility,
+            Array.Empty<NetherStrategyTriggerEvidence>(),
+            new NetherStrategyTargetEvidence(NetherStrategyTargetKind.Self)
+            {
+                ParametersKnown = true,
+                RequiredBuffTypes = Array.Empty<NetherStrategyBuffType>(),
+            }
+        )
+        {
+            Scope = new NetherStrategyAbilityScopeEvidence(NetherStrategyAbilityScopeKind.EnemySide)
+            {
+                ParametersKnown = true,
+                ElementTypeFlags = -1,
+                ManaTypeFlags = -1,
+                PartyPositionFlags = -1,
+                UnionTypeFlags = -1,
+                JobGroupFlags = -1,
+                JobSpeciesFlags = -1,
+            },
+            AbilityEffect = new NetherStrategyAbilityEffectEvidence(NetherStrategyAbilityEffectKind.NativeCodeEffect)
+            {
+                ParametersKnown = true,
+                BuffParameters =
+                [
+                    new NetherStrategyBuffParameterEvidence(
+                        new NetherStrategyBuffType((int)NetherKnownBuffType.AttackUp1),
+                        null,
+                        new NetherStrategyBuffParameterReferenceEvidence(NetherStrategyBuffParameterReferenceKind.RatePermille, "native")
+                        {
+                            Value = value,
+                            ValuesKnown = true,
+                        }
+                    ),
+                ],
+            },
+        };
+
+        NetherSnapshot snap = Nether2Snapshot(NetherSessionStatus.Play, floor: 5) with { Characters = [new NetherCharacterState(1, 1000, true)] };
+        NetherStrategyEvidencePackage pkg = new()
+        {
+            Identity = new NetherStrategyEvidenceIdentity(1, 1, 1, snap.Fingerprint),
+            Server = new NetherStrategyServerEvidence { RunKind = NetherRunKind.Nether2, NetherId = 2, MapId = 2 },
+            Party = NetherStrategyEvidenceComponent<NetherStrategyPartyProfile>.Known(new NetherStrategyPartyProfile([member])),
+            NativeMechanics = NetherStrategyEvidenceComponent<NetherStrategyNativeMechanicsEvidence>.Known(
+                new NetherStrategyNativeMechanicsEvidence(Array.Empty<NetherStrategyNativeMechanic>())
+            ),
+        };
+        NetherCodeCandidate c1 = new(115001, NetherCodeFamily.Rush, 1) { Category = NetherCodeCategory.Rush, Power = -1000, IsHappening = true };
+        NetherCodeCandidate c2 = new(115002, NetherCodeFamily.Impact, 1) { Category = NetherCodeCategory.Impact, Power = -1000, IsHappening = true };
+        NetherRuntimeCodePolicyEvidenceResult assembled = NetherCodePolicyEvidenceAssembler.Assemble(
+            pkg,
+            snap,
+            [c1, c2],
+            [MakeEnemyBuff(115001, 200), MakeEnemyBuff(115002, 300)],
+            new NetherAutoClimbSettings { Nether2MaxErosionLimit = 200 },
+            routeEvidence: null
+        );
+        Assert.True(assembled.IsSuccess, assembled.Detail);
+        Assert.Equal(-200m, assembled.Evidence!.MechanismValuesByCodeId[115001].Quantity.Value);
+        Assert.Equal(-300m, assembled.Evidence.MechanismValuesByCodeId[115002].Quantity.Value);
+    }
+
+    [Fact]
+    public void Cp1_transform_hard_exclusion_scopes_minimum_erosion_seventy_to_nether1_or_low_limit()
+    {
+        NetherCodeState risk = new(140024, NetherCodeFamily.Risk, 1) { Category = NetherCodeCategory.Risk, Power = 200, PossessionAmount = 1 };
+        var evidence = new NetherCodePolicyEvidence
+        {
+            MechanicsByCodeId = new Dictionary<long, NetherCodeHardEligibilityEvidence>
+            {
+                [140024] = new() { IsKnown = true, RiskRule = NetherCodeRiskRule.MinimumErosionSeventy },
+            },
+        };
+        NetherSnapshot n2 = Nether2Snapshot(NetherSessionStatus.Play, floor: 5) with { Codes = [risk] };
+        NetherCodeTransformHardExclusionEvidence highLimit = NetherCodeTransformHardExclusionMapper.Map(n2, evidence, NetherRunKind.Nether2, 200);
+        Assert.True(highLimit.IsKnown);
+        Assert.Empty(highLimit.HardExcludedCodes);
+
+        NetherCodeTransformHardExclusionEvidence lowLimit = NetherCodeTransformHardExclusionMapper.Map(n2, evidence, NetherRunKind.Nether2, 99);
+        Assert.True(lowLimit.IsKnown);
+        Assert.Single(lowLimit.HardExcludedCodes);
+    }
+
+    [Fact]
+    public void Cp1_roulette_noop_without_strategy_evidence_forced_treasure_erosion_and_greed_altar_maxed()
+    {
+        var policy = new NetherEventPolicy();
+        var n2Settings = new NetherAutoClimbSettings { Nether2MaxErosionLimit = 200, Nether2TreasureMode = NetherTreasureMode.Avoid };
+        NetherSnapshot snap = Nether2Snapshot(NetherSessionStatus.Play, floor: 5) with
+        {
+            NetherGold = 400,
+            ErosionPoint = 10,
+            Characters = [new NetherCharacterState(1, 500, IsActive: true)],
+            CodeCapacity = 1,
+            Codes = [new NetherCodeState(130024, NetherCodeFamily.Safe, 3) { PossessionAmount = 3, MaxLevel = 3 }],
+        };
+
+        // Roulette with strategyEvidence == null MUST pick NoOp (80002) over ToRoulette (80001).
+        NetherEventDecision roulette = policy.DecideEvent(
+            snap,
+            [
+                new NetherEventOption(1, [new NetherEffect(NetherEffectKind.ToRoulette, 0)]) { EventPartId = 80001 },
+                new NetherEventOption(2, [new NetherEffect(NetherEffectKind.NoOp, 0)]) { EventPartId = 80002 },
+            ],
+            n2Settings
+        );
+        Assert.Equal(NetherEventDecisionKind.Select, roulette.Kind);
+        Assert.Equal(2, roulette.OptionNumber);
+
+        // Forced Treasure Avoid: -80% HP is lethal at 500 permille, +90% Erosion is safe under limit 200.
+        NetherEventDecision treasure = policy.DecideTreasure(
+            snap,
+            [
+                new NetherEventOption(1, [new NetherEffect(NetherEffectKind.Damage, 800), new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1)]),
+                new NetherEventOption(2, [new NetherEffect(NetherEffectKind.Erosion, 90), new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1)]),
+            ],
+            n2Settings
+        );
+        Assert.Equal(NetherEventDecisionKind.Select, treasure.Kind);
+        Assert.Equal(2, treasure.OptionNumber);
+
+        // GreedAltar when code capacity is full and all owned codes are maxed prefers NoOp (80013).
+        NetherEventDecision greed = policy.DecideEvent(
+            snap,
+            [
+                new NetherEventOption(1, [new NetherEffect(NetherEffectKind.SubNetherGoldRatio, 500), new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1)]) { EventPartId = 80012 },
+                new NetherEventOption(2, [new NetherEffect(NetherEffectKind.NoOp, 0)]) { EventPartId = 80013 },
+            ],
+            n2Settings
+        );
+        Assert.Equal(NetherEventDecisionKind.Select, greed.Kind);
+        Assert.Equal(2, greed.OptionNumber);
+    }
+
+    [Fact]
+    public void Cp1_interactive_preentry_roulette_greedaltar_and_visible_mapper_preserve_nether2_gold_bag()
+    {
+        var rouletteInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            FloorKind: NetherFloorNodeType.Roulette,
+            FloorMasterId: 750,
+            MapFloorRows: [new NetherFloorMasterBoundsRow(750, 0, 10)],
+            EventRows: [new NetherFloorEventMasterRow(638, 750, 1, 80001, 80002, 0, 0)],
+            EventPartRows:
+            [
+                new NetherFloorEventPartMasterRow(80001, 15, 0, 0, 0, 0, 0, 0, 0, 0),
+                new NetherFloorEventPartMasterRow(80002, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            ],
+            CurrentErosion: 10,
+            ActiveHpPermille: [1000],
+            CurrentNetherGold: 100,
+            CurrentTreasureKeys: 0,
+            Settings: new NetherAutoClimbSettings { Nether2MaxErosionLimit = 200 }
+        )
+        {
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = 10,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult preEntry = new NetherInteractiveFloorPreEntrySafety().Evaluate(rouletteInput);
+        Assert.NotEqual(NetherPauseReason.UnknownFloor, preEntry.PauseReason);
+        Assert.NotEqual(NetherPauseReason.UnknownEffect, preEntry.PauseReason);
+
+        var shopFloor = new NetherFloorNode(50, 3, 0, NetherFloorNodeType.Shop) { NodeId = 50, IsUnlocked = true };
+        var shopContent = new NetherShopContent(1, 210421, 91, NetherRewardRarity.Gold, 300, true, 1, known: true)
+        {
+            CanonicalRewardTier = NetherCanonicalRewardTier.Nether2GoldBag,
+            RawContentType = 31,
+            RawItemType = 91,
+            RawRarity = NetherRewardRarity.Gold,
+        };
+        NetherStrategyVisibleEvidenceCaptureResult visible = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                Floors: [shopFloor],
+                BattleRows: Array.Empty<NetherStrategyBattleMasterRow>(),
+                TreasureRows: Array.Empty<NetherStrategyTreasureMasterRow>(),
+                EventRows: Array.Empty<NetherFloorEventMasterRow>(),
+                EventPartRows: Array.Empty<NetherFloorEventPartMasterRow>(),
+                ItemRows: Array.Empty<NetherStrategyItemMasterRow>()
+            )
+            {
+                ExtendIdByNodeId = new Dictionary<long, long>(),
+                ShopInventoryByNodeId = new Dictionary<long, NetherStrategyShopInventoryCapture>
+                {
+                    [50] = new(IsMaterialized: true, Contents: [shopContent], UnknownReason: string.Empty),
+                },
+            }
+        );
+        Assert.True(visible.IsSuccess, visible.Detail);
+        NetherStrategyVisibleContentRow row = Assert.Single(visible.Evidence!.ContentRows);
+        Assert.Equal(NetherCanonicalRewardTier.Nether2GoldBag, row.CanonicalRewardTier);
+    }
+
     private static NetherSnapshot Nether2Snapshot(NetherSessionStatus status, int floor) => new()
     {
         RunKind = NetherRunKind.Nether2,
