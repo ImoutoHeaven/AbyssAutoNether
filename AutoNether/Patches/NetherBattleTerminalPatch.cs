@@ -51,12 +51,13 @@ internal static class NetherBattleTerminalPatch
                     break;
             }
 
-            if (questType == NetherBattleTerminalObservationPolicy.NetherBattleQuestType)
+            if (NetherBattleTerminalObservationPolicy.IsNetherBattleQuestType(questType))
             {
                 NetherAutoClimbController.LogDiagnostic(
                     "runtime-lifecycle",
                     new("action", "battle-result-terminal-observed"),
                     new("source", "BattleResultUtility.CreateBattleResultModel"),
+                    new("questType", questType.ToString()),
                     new("resultType", resultType.ToString()),
                     new("resultTypeValue", ((int)resultType).ToString()),
                     new("terminal", terminal.ToString()),

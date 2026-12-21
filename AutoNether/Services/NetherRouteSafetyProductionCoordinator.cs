@@ -660,7 +660,12 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         {
             StrategyMode = settings.StrategyMode,
             PrimaryResearchFamily = settings.ResearchPrimaryFamily,
+            RunKind = snapshot.RunKind,
         });
+        context = context with
+        {
+            StrategySettings = settings,
+        };
         NetherRankFiveKeyProcurementDecision[] horizonProcurementDecisions =
             EvaluateRankFiveHorizonDecisions(snapshot, context, serverFloors, runtime.VisibleMap);
         context = context with
@@ -895,6 +900,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             AlreadyEnteredNodeId = snapshot.CurrentNodeId > 0
                 ? snapshot.CurrentNodeId
                 : snapshot.CurrentFloorId,
+            EffectiveTreasureMode = context.StrategySettings?.EffectiveTreasureMode(snapshot.RunKind)
+                ?? NetherTreasureMode.KeyOnly,
             MaximumBattleEntryErosionPoint = battleEntry.MaximumBattleEntryErosionPoint,
             RecoveryToSeventyOrBelowCertainBeforeNextBattle =
                 battleEntry.RecoveryToSeventyOrBelowCertainBeforeNextBattle,
@@ -1007,6 +1014,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         if (maximumBattleEntryErosion == int.MinValue)
             return new RankFiveBattleEntryProjection(null, false);
 
+        int recoveryCeiling = context.RunKind == NetherRunKind.Nether2
+            ? (context.StrategySettings?.EffectiveErosionLimit(NetherRunKind.Nether2) ?? HardErosionLimit)
+            : 70;
         bool recoveredBeforeNextBattle = false;
         for (int index = sourceIndex + 1; index < nextBattleIndex; index++)
         {
@@ -1015,7 +1025,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             if (step.NodeType == NetherFloorNodeType.Recovery
                 && step.IsConfirmedRecovery
                 && audit.ProjectedErosion < audit.StartErosion
-                && audit.ProjectedErosion <= 70)
+                && audit.ProjectedErosion <= recoveryCeiling)
             {
                 recoveredBeforeNextBattle = true;
                 break;
@@ -1023,7 +1033,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         }
         return new RankFiveBattleEntryProjection(
             maximumBattleEntryErosion,
-            maximumBattleEntryErosion <= 70 && recoveredBeforeNextBattle
+            maximumBattleEntryErosion <= recoveryCeiling && recoveredBeforeNextBattle
         );
     }
 
@@ -1197,8 +1207,10 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherErosionProjection purificationProjection = new NetherErosionPolicy().ProjectEffects(
             currentErosion,
             purification.ExpectedEffects,
-            input.Settings.SoftErosionLimit,
-            isMandatoryBoss: false
+            input.Settings.EffectiveErosionLimit(input.RunKind),
+            isMandatoryBoss: false,
+            input.RunKind,
+            input.MaxErosionPoint
         );
         bool purificationHasValue = !purificationProjection.IsAllowed
             || purificationProjection.ProjectedErosion != currentErosion;
@@ -1237,14 +1249,22 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             );
         }
 
+        bool isNether2 = input.RunKind == NetherRunKind.Nether2;
+        int effectiveSoftLimit = isNether2
+            ? Math.Clamp(input.Settings?.EffectiveErosionLimit(NetherRunKind.Nether2) ?? 99, 1, 999)
+            : 70;
+        int horizonSoftLimit = isNether2 ? effectiveSoftLimit + 1 : 70;
+        int hardLimit = isNether2 ? effectiveSoftLimit + 1 : HardErosionLimit;
         NetherRouteHorizonStep[] steps = horizon.HorizonSteps.ToArray();
         NetherRouteHorizonStep first = steps[0];
         NetherErosionProjection projected = _erosionPolicy.ProjectEffects(
             input.CurrentErosion.Value,
             projection.ExpectedEffects,
             first.ErosionModifiers,
-            70,
-            isMandatoryBoss: true
+            effectiveSoftLimit,
+            isMandatoryBoss: true,
+            input.RunKind,
+            input.MaxErosionPoint
         );
         if (!projected.IsAllowed)
         {
@@ -1268,13 +1288,14 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 input.CurrentErosion.Value,
                 input.ActiveHpPermille,
                 steps,
-                70,
-                HardErosionLimit
+                horizonSoftLimit,
+                hardLimit
             )
             {
                 IsVisibleHorizonComplete = true,
                 StrategyMode = input.Settings?.StrategyMode ?? NetherStrategyMode.Equipment,
                 PrimaryResearchFamily = input.Settings?.ResearchPrimaryFamily ?? NetherCodeFamily.Unknown,
+                RunKind = input.RunKind,
             }
         );
         return new RecoveryBranchSimulation(
@@ -1454,14 +1475,21 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         bool hasCode = codeProjection.ErosionProjectionKnown
             && !string.IsNullOrEmpty(codeProjection.CodeHash)
             && codeProjection.ErosionEffects != null;
-        bool hasValidCurrentErosion = snapshot.ErosionPoint is >= 0 and < HardErosionLimit;
+        bool isNether2 = snapshot.RunKind == NetherRunKind.Nether2;
+        int hardLimit = isNether2
+            ? Math.Clamp(settings.EffectiveErosionLimit(NetherRunKind.Nether2), 1, 999) + 1
+            : HardErosionLimit;
+        (int battleMinErosion, int battleMaxErosion) = isNether2
+            ? NetherBattleRouteProjectionBuilder.ResolveNether2BattleErosionRange(snapshot.DifficultyErosionBonus)
+            : (BattleBaseErosionIncrease, BattleBaseErosionIncrease);
+        bool hasValidCurrentErosion = snapshot.ErosionPoint >= 0 && snapshot.ErosionPoint < hardLimit;
         bool allInputsKnown = hasBounds && hasHp && hasCode && hasValidCurrentErosion;
 
         return _battleProjectionBuilder.Build(new NetherBattleRouteProjectionInput(
             FloorId: floor.FloorId,
             FloorKind: floor.NodeType,
-            MinimumErosionPoint: hasBounds ? BattleBaseErosionIncrease : null,
-            MaximumErosionPoint: hasBounds ? BattleBaseErosionIncrease : null,
+            MinimumErosionPoint: hasBounds ? battleMinErosion : null,
+            MaximumErosionPoint: hasBounds ? battleMaxErosion : null,
             CurrentErosion: snapshot.ErosionPoint,
             ActiveHpPermille: hasHp ? activeHp : Array.Empty<int>(),
             ActiveCodeEffects: hasCode
@@ -1469,12 +1497,13 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 : Array.Empty<NetherCodeEffect>(),
             CodeHash: hasCode ? codeProjection.CodeHash : string.Empty,
             Settings: settings,
-            HardErosionLimit: HardErosionLimit
+            HardErosionLimit: hardLimit
         )
         {
             HasMasterData = hasBounds,
             IsCodeHashKnown = hasCode,
             AllInputsKnown = allInputsKnown,
+            RunKind = snapshot.RunKind,
         });
     }
 
@@ -1559,7 +1588,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         IReadOnlyList<NetherErosionModifier> erosionModifiers = Array.Empty<NetherErosionModifier>();
         if (floor.NodeType is NetherFloorNodeType.Event
             or NetherFloorNodeType.Recovery
-            or NetherFloorNodeType.Treasure)
+            or NetherFloorNodeType.Treasure
+            or NetherFloorNodeType.Roulette
+            or NetherFloorNodeType.GreedAltar)
         {
             if (activeCodeErosion == null
                 || !activeCodeErosion.ErosionProjectionKnown
@@ -1574,6 +1605,11 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             erosionModifiers = mappedModifiers!;
         }
 
+        bool isNether2 = snapshot.RunKind == NetherRunKind.Nether2;
+        int effectiveSoft = isNether2
+            ? Math.Clamp(settings.EffectiveErosionLimit(NetherRunKind.Nether2), 1, 999) + 1
+            : settings.SoftErosionLimit;
+        int effectiveHard = isNether2 ? effectiveSoft : HardErosionLimit;
         safetyInput = new NetherFloorSafetyInput(
             CurrentErosion: snapshot.ErosionPoint,
             // Selecting an interactive floor has no generic erosion cost. Exact event-option
@@ -1589,12 +1625,13 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             // character remains above zero. The configurable HP floor is a later preference and
             // remains the combat-entry gate; it must not turn a surviving Event result into death.
             MinimumHpPermille: 1,
-            SoftErosionLimit: settings.SoftErosionLimit,
-            HardErosionLimit: HardErosionLimit,
+            SoftErosionLimit: effectiveSoft,
+            HardErosionLimit: effectiveHard,
             AllInputsKnown: true
         )
         {
             ErosionModifiers = erosionModifiers,
+            RunKind = snapshot.RunKind,
         };
         return true;
     }
@@ -1611,7 +1648,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
 
         if (floorKind is NetherFloorNodeType.Event
             or NetherFloorNodeType.Recovery
-            or NetherFloorNodeType.Treasure)
+            or NetherFloorNodeType.Treasure
+            or NetherFloorNodeType.Roulette
+            or NetherFloorNodeType.GreedAltar)
         {
             if (safety.SafeOptionNumberByEventId == null
                 || safety.SafeOptionProjectionByEventId == null
@@ -1654,12 +1693,13 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NodeType: floor.NodeType,
         CurrentHpPermille: Array.Empty<int>(),
         MinimumHpPermille: 0,
-        SoftErosionLimit: 90,
-        HardErosionLimit: HardErosionLimit,
+        SoftErosionLimit: snapshot.RunKind == NetherRunKind.Nether2 ? 1000 : 90,
+        HardErosionLimit: snapshot.RunKind == NetherRunKind.Nether2 ? 1000 : HardErosionLimit,
         AllInputsKnown: false
     )
     {
         ErosionModifiers = null,
+        RunKind = snapshot.RunKind,
     };
 
     private static NetherBattleProjectionPayload CreatePayload(
@@ -1695,7 +1735,12 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherFloorNodeType.Battle or NetherFloorNodeType.MiniBoss or NetherFloorNodeType.Boss;
 
     private static bool IsInteractive(NetherFloorNodeType type) => type is
-        NetherFloorNodeType.Event or NetherFloorNodeType.Recovery or NetherFloorNodeType.Shop or NetherFloorNodeType.Treasure;
+        NetherFloorNodeType.Event
+        or NetherFloorNodeType.Recovery
+        or NetherFloorNodeType.Shop
+        or NetherFloorNodeType.Treasure
+        or NetherFloorNodeType.Roulette
+        or NetherFloorNodeType.GreedAltar;
 
     private static HashSet<long> ResolveNecessaryTerminalFloorIds(IReadOnlyList<NetherFloorNode> floors)
     {

@@ -29,6 +29,9 @@ internal sealed record NetherRuntimeInteractivePreEntryCaptureRequest(
     public IReadOnlyList<NetherCodeState> CurrentCodes { get; init; } = Array.Empty<NetherCodeState>();
     public int CodeCapacity { get; init; }
     public long FloorNodeId { get; init; }
+    public IEnumerable? EventRelationRows { get; init; }
+    public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public int MaxErosionPoint { get; init; }
     public IEnumerable? ItemRows { get; init; }
     public IEnumerable? BattleRows { get; init; }
     /// <summary>
@@ -141,6 +144,8 @@ internal sealed class NetherRuntimeInteractivePreEntryInputCapture
             return Failure(eventError);
         if (!TryMapEventPartRows(request.EventPartRows, out IReadOnlyList<NetherFloorEventPartMasterRow>? eventPartRows, out string partError))
             return Failure(partError);
+        if (!TryMapEventRelationRows(request.EventRelationRows, out IReadOnlyList<NetherFloorEventRelationMasterRow>? eventRelationRows, out string relationError))
+            return Failure(relationError);
         if (!TryMapItemRows(request.ItemRows, out IReadOnlyList<NetherStrategyItemMasterRow>? itemRows, out string itemError))
             return Failure(itemError);
         if (!TryMapBattleRows(request.BattleRows, out IReadOnlyList<NetherStrategyBattleMasterRow>? battleRows, out string battleError))
@@ -164,6 +169,9 @@ internal sealed class NetherRuntimeInteractivePreEntryInputCapture
             CanCloseShop = request.CanCloseShop,
             CurrentCodes = request.CurrentCodes ?? Array.Empty<NetherCodeState>(),
             CodeCapacity = request.CodeCapacity,
+            EventRelationRows = eventRelationRows,
+            RunKind = request.RunKind,
+            MaxErosionPoint = request.MaxErosionPoint,
             ItemRows = itemRows,
             BattleRows = battleRows,
             TypedSemanticProvider = request.TypedSemanticProvider,
@@ -304,6 +312,12 @@ internal sealed class NetherRuntimeInteractivePreEntryInputCapture
                 });
                 continue;
             }
+            TryReadInt32(raw, "condition_type", out int conditionType);
+            TryReadInt32(raw, "condition_parameter", out int conditionParameter);
+            TryReadInt64(raw, "success_event_part_id", out long successEventPartId);
+            TryReadInt64(raw, "failure_event_part_id", out long failureEventPartId);
+            TryReadInt64(raw, "m_nether_floor_event_part_content_id", out long lotteryContentId);
+            TryReadInt32(raw, "m_nether_floor_event_part_amount", out int lotteryAmount);
             mapped.Add(new NetherFloorEventPartMasterRow(
                 id,
                 targetType1,
@@ -315,7 +329,43 @@ internal sealed class NetherRuntimeInteractivePreEntryInputCapture
                 contentType,
                 contentId,
                 amount
-            ));
+            )
+            {
+                ConditionType = conditionType,
+                ConditionParameter = conditionParameter,
+                SuccessEventPartId = successEventPartId,
+                FailureEventPartId = failureEventPartId,
+                LotteryContentId = lotteryContentId,
+                LotteryAmount = lotteryAmount,
+            });
+        }
+        rows = mapped;
+        return true;
+    }
+
+    private static bool TryMapEventRelationRows(
+        IEnumerable? source,
+        out IReadOnlyList<NetherFloorEventRelationMasterRow>? rows,
+        out string error
+    )
+    {
+        rows = null;
+        error = string.Empty;
+        if (source == null)
+            return true;
+
+        var mapped = new List<NetherFloorEventRelationMasterRow>();
+        foreach (object? raw in source)
+        {
+            if (raw == null
+                || !TryReadInt64(raw, "m_nether_map_floor_id", out long mapFloorId)
+                || !TryReadInt32(raw, "m_nether_floor_event_id", out int eventId))
+            {
+                error = "missing-m-nether-floor-event-relation-raw-field";
+                return false;
+            }
+            if (mapFloorId > 0 && eventId > 0)
+                mapped.Add(new NetherFloorEventRelationMasterRow(mapFloorId, eventId));
         }
         rows = mapped;
         return true;
@@ -329,6 +379,8 @@ internal sealed class NetherRuntimeInteractivePreEntryInputCapture
             (int)NetherFloorNodeType.Recovery => NetherFloorNodeType.Recovery,
             (int)NetherFloorNodeType.Shop => NetherFloorNodeType.Shop,
             (int)NetherFloorNodeType.Treasure => NetherFloorNodeType.Treasure,
+            (int)NetherFloorNodeType.Roulette => NetherFloorNodeType.Roulette,
+            (int)NetherFloorNodeType.GreedAltar => NetherFloorNodeType.GreedAltar,
             _ => NetherFloorNodeType.Unknown,
         };
         return kind != NetherFloorNodeType.Unknown;

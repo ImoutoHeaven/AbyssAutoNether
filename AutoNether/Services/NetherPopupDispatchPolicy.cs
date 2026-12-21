@@ -19,6 +19,10 @@ internal enum NetherRuntimePopupKind
     ReturnItems,
     /// <summary>AbyssCodeListPopupType.Change created by a native target_type=7 event.</summary>
     CodeTransform,
+    /// <summary>Standalone AbyssCodeListPopupType.Replace opened at capacity outside CodeOffer.</summary>
+    CodeOverflowReplace,
+    /// <summary>NetherErosionCautionPopup handled strictly via its cancel callback.</summary>
+    ErosionCaution,
 }
 
 /// <summary>
@@ -81,6 +85,12 @@ internal sealed record NetherRuntimePopupContext
     public IReadOnlyDictionary<long, NetherRecoveryBranchSafetyEvidence> RecoveryBranchSafetyByPartId { get; init; } =
         new Dictionary<long, NetherRecoveryBranchSafetyEvidence>();
     public int RawFloorType { get; init; }
+    /// <summary>Exact non-zero incoming code ID for standalone <see cref="NetherRuntimePopupKind.CodeOverflowReplace"/>.</summary>
+    public long OverflowAfterCodeId { get; init; }
+    /// <summary>Exact owned code ID selected to remove for standalone <see cref="NetherRuntimePopupKind.CodeOverflowReplace"/>.</summary>
+    public long OverflowReplaceCodeId { get; init; }
+    /// <summary>Optional native allow-list returned by <c>CanSelectAsReplaceRemoveTarget</c>.</summary>
+    public IReadOnlySet<long>? RemovableReplaceCodeIds { get; init; }
     public IReadOnlyList<NetherEventOption> Options { get; init; } = Array.Empty<NetherEventOption>();
     public IReadOnlyList<NetherShopContent> ShopContents { get; init; } = Array.Empty<NetherShopContent>();
     /// <summary>Optional exact sequential key-then-bag commitment for the current Shop popup.</summary>
@@ -309,7 +319,11 @@ internal static class NetherPopupDispatchPolicy
         {
             NetherRuntimePopupKind.CodeOffer => new NetherPopupDispatchDecision { Kind = NetherPopupDispatchKind.Code },
             NetherRuntimePopupKind.CodeTransform => FromCodeTransform(snapshot, popup),
-            NetherRuntimePopupKind.Event when popup.RawFloorType == (int)NetherFloorNodeType.Event =>
+            NetherRuntimePopupKind.CodeOverflowReplace => FromCodeOverflowReplace(snapshot, popup),
+            NetherRuntimePopupKind.Event when popup.RawFloorType is
+                (int)NetherFloorNodeType.Event
+                or (int)NetherFloorNodeType.Roulette
+                or (int)NetherFloorNodeType.GreedAltar =>
                 FromEventDecision(
                     EventPolicy.DecideEvent(
                         snapshot,
@@ -351,9 +365,42 @@ internal static class NetherPopupDispatchPolicy
                 settings,
                 popup.ShopProcurementCommitment
             )),
-            NetherRuntimePopupKind.Continue or NetherRuntimePopupKind.ReturnItems =>
+            NetherRuntimePopupKind.Continue
+                or NetherRuntimePopupKind.ReturnItems
+                or NetherRuntimePopupKind.ErosionCaution =>
                 new NetherPopupDispatchDecision { Kind = NetherPopupDispatchKind.AwaitNativeFlow },
             _ => Pause(NetherPauseReason.UnsupportedPopup, "unsupported-or-missing-native-popup:" + popup.Kind),
+        };
+    }
+
+    private static NetherPopupDispatchDecision FromCodeOverflowReplace(
+        NetherSnapshot snapshot,
+        NetherRuntimePopupContext popup
+    )
+    {
+        if (popup.OverflowAfterCodeId <= 0
+            || popup.OverflowReplaceCodeId <= 0
+            || popup.OverflowReplaceCodeId == popup.OverflowAfterCodeId
+            || snapshot.Codes.Count(code => code != null
+                && code.IsKnown
+                && code.CodeId == popup.OverflowReplaceCodeId) != 1
+            || (popup.RemovableReplaceCodeIds != null
+                && !popup.RemovableReplaceCodeIds.Contains(popup.OverflowReplaceCodeId)))
+        {
+            return Pause(
+                NetherPauseReason.UnknownMasterData,
+                "code-overflow-replace-target-unavailable"
+            );
+        }
+        return new NetherPopupDispatchDecision
+        {
+            Kind = NetherPopupDispatchKind.NativeAction,
+            Action = new NetherPlannedAction(NetherActionKind.CodeOverflowReplace)
+            {
+                CodeId = popup.OverflowAfterCodeId,
+                ReplaceCodeId = popup.OverflowReplaceCodeId,
+            },
+            Detail = "popup-code-overflow-replace:" + popup.OverflowReplaceCodeId + "->" + popup.OverflowAfterCodeId,
         };
     }
 

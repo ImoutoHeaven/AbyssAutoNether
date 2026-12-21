@@ -53,6 +53,13 @@ internal static class NetherNativeMechanicProductionCapture
             .Where(row => row != null && row.id > 0)
             .GroupBy(row => row.id)
             .ToDictionary(group => group.Key, group => group.First());
+        MNetherCodeLevelEffects[]? levelEffectRows = masterDataStore.GetCache<MNetherCodeLevelEffects>();
+        var levelEffectByKey = levelEffectRows == null
+            ? new Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects>()
+            : levelEffectRows
+                .Where(row => row != null && row.m_nether_code_id > 0 && row.level > 0)
+                .GroupBy(row => (row.m_nether_code_id, row.level))
+                .ToDictionary(group => group.Key, group => group.First());
         Project.NetherCodeAbilityAssetDataStore? netherAbilityStore =
             Engine.Get<Project.NetherCodeAbilityAssetDataStore>();
         Project.AbilityAssetDataStore? commonAbilityStore = Engine.Get<Project.AbilityAssetDataStore>();
@@ -68,22 +75,31 @@ internal static class NetherNativeMechanicProductionCapture
         {
             if (!rowById.TryGetValue(code.CodeId, out MNetherCodes? row))
                 continue;
-            NetherCodeMasterEffectType sourceEffectType = MapStrategySourceEffectType(row.effect_type);
-            Project.IAbilityEffectData? ability = row.effect_type switch
+            int targetLevel = Math.Max(1, code.PossessionAmount);
+            levelEffectByKey.TryGetValue((code.CodeId, targetLevel), out MNetherCodeLevelEffects? levelRow);
+            int rawEffectType = levelRow != null ? levelRow.effect_type : row.effect_type;
+            long effectParam1 = levelRow != null ? levelRow.effect_parameter_1 : row.effect_parameter_1;
+            long effectParam2 = levelRow != null ? levelRow.effect_parameter_2 : row.effect_parameter_2;
+            long effectParam3 = levelRow != null ? levelRow.effect_parameter_3 : row.effect_parameter_3;
+            string sourceTypeIdentity = levelRow != null
+                ? "Project.Master.NoaMessagePack.MNetherCodeLevelEffects"
+                : "Project.Master.NoaMessagePack.MNetherCodes";
+            NetherCodeMasterEffectType sourceEffectType = MapStrategySourceEffectType(rawEffectType);
+            Project.IAbilityEffectData? ability = rawEffectType switch
             {
                 (int)NetherCodeMasterEffectType.NetherAbility =>
-                    netherAbilityStore?.GetAbilityEffectAsset(row.effect_parameter_1),
+                    netherAbilityStore?.GetAbilityEffectAsset(effectParam1),
                 (int)NetherCodeMasterEffectType.CommonAbility =>
-                    commonAbilityStore?.GetAbilityEffectAsset(row.effect_parameter_1),
+                    commonAbilityStore?.GetAbilityEffectAsset(effectParam1),
                 _ => null,
             };
-            bool expectsAbility = row.effect_type is
+            bool expectsAbility = rawEffectType is
                 (int)NetherCodeMasterEffectType.NetherAbility or
                 (int)NetherCodeMasterEffectType.CommonAbility;
             bool known = sourceEffectType != NetherCodeMasterEffectType.Unknown
                 && (!expectsAbility || ability != null);
             string unknown = sourceEffectType == NetherCodeMasterEffectType.Unknown
-                ? "unsupported-nether-code-effect-type:" + row.id + ":" + row.effect_type
+                ? "unsupported-nether-code-effect-type:" + row.id + ":" + rawEffectType
                 : known
                     ? string.Empty
                     : "ability-effect-asset-unavailable:" + row.id;
@@ -97,7 +113,7 @@ internal static class NetherNativeMechanicProductionCapture
                     new NetherStrategyTriggerEvidence(NetherStrategyTriggerKind.NativeRunState)
                     {
                         ParametersKnown = true,
-                        NativeTypeIdentity = "Project.Master.NoaMessagePack.MNetherCodes",
+                        NativeTypeIdentity = sourceTypeIdentity,
                         ControlRelationships = NetherStrategyTriggerControlEvidence.KnownNotApplicable(),
                     },
                 };
@@ -106,7 +122,7 @@ internal static class NetherNativeMechanicProductionCapture
                 : new NetherStrategyTargetEvidence(NetherStrategyTargetKind.NetherRun)
                 {
                     ParametersKnown = true,
-                    NativeTypeIdentity = "Project.Master.NoaMessagePack.MNetherCodes",
+                    NativeTypeIdentity = sourceTypeIdentity,
                 };
             NetherStrategyAbilityScopeEvidence scope = new(
                 NetherStrategyAbilityScopeKind.Unknown
@@ -123,7 +139,7 @@ internal static class NetherNativeMechanicProductionCapture
                     NetherStrategyAbilityEffectKind.NativeCodeEffect
                 )
                 {
-                    NativeTypeIdentity = "Project.Master.NoaMessagePack.MNetherCodes",
+                    NativeTypeIdentity = sourceTypeIdentity,
                 };
             IReadOnlyList<NetherStrategyBuffEvidence> typedBuffStrategies =
                 Array.Empty<NetherStrategyBuffEvidence>();
@@ -168,8 +184,8 @@ internal static class NetherNativeMechanicProductionCapture
                     cap = actionCount.Parameter1;
                     capKnown = true;
                 }
-                object? effect = row.effect_parameter_2 is > 0 and <= int.MaxValue
-                    ? ability.GetAbilityEffect(checked((int)row.effect_parameter_2), 0)
+                object? effect = effectParam2 is > 0 and <= int.MaxValue
+                    ? ability.GetAbilityEffect(checked((int)effectParam2), 0)
                     : null;
                 if (effect == null)
                 {
@@ -229,9 +245,9 @@ internal static class NetherNativeMechanicProductionCapture
                 CapKnown = capKnown,
                 AbilityEffect = abilityEffect,
                 BuffStrategies = typedBuffStrategies,
-                MasterEffectParameter1 = row.effect_parameter_1,
-                MasterEffectParameter2 = row.effect_parameter_2,
-                MasterEffectParameter3 = row.effect_parameter_3,
+                MasterEffectParameter1 = effectParam1,
+                MasterEffectParameter2 = effectParam2,
+                MasterEffectParameter3 = effectParam3,
                 PartyCoverageKnown = code.PartyCoverageKnown,
                 PartyCoverage = code.PartyCoverage,
                 IsKnown = known,
@@ -377,6 +393,7 @@ internal static class NetherNativeMechanicProductionCapture
         (int)NetherCodeMasterEffectType.ErosionAdditionDown => NetherCodeMasterEffectType.ErosionAdditionDown,
         (int)NetherCodeMasterEffectType.ErosionRateUp => NetherCodeMasterEffectType.ErosionRateUp,
         (int)NetherCodeMasterEffectType.ErosionRateDown => NetherCodeMasterEffectType.ErosionRateDown,
+        (int)NetherCodeMasterEffectType.ResearchPointBonus => NetherCodeMasterEffectType.ResearchPointBonus,
         _ => NetherCodeMasterEffectType.Unknown,
     };
 
@@ -951,10 +968,44 @@ internal static class NetherNativeMechanicProductionCapture
             TryCastNative<Project.Ingame.AbilityScope.AbilityScopePlayerSide>(source);
         if (playerSide == null)
         {
-            return UnknownStrategyScope(
-                identity,
-                "unsupported-ability-scope-type:" + identity
-            );
+            Project.Ingame.AbilityScope.AbilityScopeEnemySide? enemySide =
+                TryCastNative<Project.Ingame.AbilityScope.AbilityScopeEnemySide>(source);
+            if (enemySide == null)
+            {
+                return UnknownStrategyScope(
+                    identity,
+                    "unsupported-ability-scope-type:" + identity
+                );
+            }
+
+            identity = NativeTypeIdentifier<Project.Ingame.AbilityScope.AbilityScopeEnemySide>();
+            int enemyElementFlags = (int)enemySide._elementType;
+            int enemyPositionFlags = (int)enemySide._partyPosition;
+            int enemyJobGroupFlags = (int)enemySide._jobGroupFlag;
+            int enemyJobSpeciesFlags = (int)enemySide._jobSpeciesFlag;
+            int enemyWeaponFlags = (int)enemySide._weaponTypeFlag;
+            int enemySizeFlags = (int)enemySide._charaSizeFlag;
+            bool enemyFlagsKnown = HasOnlyScopeFlagBits(enemyElementFlags, 0x7e)
+                && HasOnlyScopeFlagBits(enemyPositionFlags, 0x0e)
+                && HasOnlyScopeFlagBits(enemyJobGroupFlags, 0x00ff_ffff)
+                && HasOnlyScopeFlagBits(enemyJobSpeciesFlags, 0x7e)
+                && HasOnlyScopeFlagBits(enemyWeaponFlags, 0xff)
+                && HasOnlyScopeFlagBits(enemySizeFlags, 0x1e);
+            return new NetherStrategyAbilityScopeEvidence(
+                NetherStrategyAbilityScopeKind.EnemySide
+            )
+            {
+                IgnoreDeadUnit = enemySide._ignoreDeadUnit,
+                ElementTypeFlags = enemyElementFlags,
+                PartyPositionFlags = enemyPositionFlags,
+                JobGroupFlags = enemyJobGroupFlags,
+                JobSpeciesFlags = enemyJobSpeciesFlags,
+                ParametersKnown = enemyFlagsKnown,
+                NativeTypeIdentity = identity,
+                UnknownReason = enemyFlagsKnown
+                    ? string.Empty
+                    : "ability-scope-unknown-native-flag-bits:" + identity,
+            };
         }
 
         identity = NativeTypeIdentifier<Project.Ingame.AbilityScope.AbilityScopePlayerSide>();

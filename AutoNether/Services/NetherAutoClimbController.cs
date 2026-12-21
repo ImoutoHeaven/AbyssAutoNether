@@ -1003,6 +1003,7 @@ internal static class NetherAutoClimbController
         }
 
         NetherSnapshot snapshot = captured.Snapshot!;
+        popup = ResolveCodeOverflowReplacePopup(snapshot, popup, settings);
         NetherCodeTransformHardExclusionEvidence transformHardExclusions =
             CaptureCodeTransformHardExclusions(snapshot, settings, popup.Kind);
         NetherPopupDispatchDecision decision = NetherPopupDispatchPolicy.Decide(
@@ -2338,6 +2339,7 @@ internal static class NetherAutoClimbController
             new NetherDetailedAuditField("popupNodeId", popup.NodeId.ToString())
         );
 
+        popup = ResolveCodeOverflowReplacePopup(snapshot, popup, settings);
         NetherPopupDispatchDecision decision = NetherPopupDispatchPolicy.Decide(
             snapshot,
             popup,
@@ -2879,6 +2881,8 @@ internal static class NetherAutoClimbController
                     or NetherFloorNodeType.Recovery
                     or NetherFloorNodeType.Shop
                     or NetherFloorNodeType.Treasure
+                    or NetherFloorNodeType.Roulette
+                    or NetherFloorNodeType.GreedAltar
                 )
                 // Only Recovery requires a branch proof. Other interactive rows retain their
                 // existing final-capture handoff even when a Battle precedes them.
@@ -3018,10 +3022,14 @@ internal static class NetherAutoClimbController
     private static void BeginBattleWait(NetherSnapshot snapshot)
     {
         NetherBattleProjectionPayload? entryProjection = _pendingBattleProjection;
+        int hardErosionLimit = snapshot.RunKind == NetherRunKind.Nether2
+            ? Math.Clamp(BuildSettings().EffectiveErosionLimit(NetherRunKind.Nether2), 1, 999) + 1
+            : 100;
         if (entryProjection == null
             || entryProjection.MapId != snapshot.MapId
             || entryProjection.FloorId != snapshot.CurrentFloorId
-            || entryProjection.PreBattleErosion is < 0 or >= 100
+            || entryProjection.PreBattleErosion < 0
+            || entryProjection.PreBattleErosion >= hardErosionLimit
             || string.IsNullOrEmpty(entryProjection.CodeHash)
             || string.IsNullOrEmpty(entryProjection.ProjectionIdentity))
         {
@@ -3449,7 +3457,61 @@ internal static class NetherAutoClimbController
         EquipmentRecoveryCodeTransformEnabled =
             Config.NetherAutoClimbEquipmentRecoveryCodeTransformEnabled.Value,
         DetailedLogging = Config.NetherAutoClimbDetailedLogging.Value,
+        Nether2MaxDepth = Config.Nether2MaximumDepth.Value,
+        Nether2DifficultyLevel = Config.Nether2DifficultyLevel.Value,
+        Nether2MaxErosionLimit = Config.Nether2MaxErosionLimit.Value,
+        Nether2TreasureMode = Config.Nether2TreasureMode.Value,
     };
+
+    private static NetherRuntimePopupContext ResolveCodeOverflowReplacePopup(
+        NetherSnapshot snapshot,
+        NetherRuntimePopupContext popup,
+        NetherAutoClimbSettings settings
+    )
+    {
+        if (popup.Kind != NetherRuntimePopupKind.CodeOverflowReplace
+            || popup.OverflowAfterCodeId <= 0
+            || popup.OverflowReplaceCodeId > 0)
+        {
+            return popup;
+        }
+        IReadOnlyList<NetherCodeState> removableCodes = (snapshot.Codes ?? Array.Empty<NetherCodeState>())
+            .Where(code => code != null
+                && code.CodeId > 0
+                && code.CodeId != popup.OverflowAfterCodeId
+                && (popup.RemovableReplaceCodeIds == null
+                    || popup.RemovableReplaceCodeIds.Contains(code.CodeId)))
+            .ToArray();
+        if (removableCodes.Count == 0)
+            return popup;
+        var removablePortfolio = new NetherCodePortfolio
+        {
+            CurrentCodes = removableCodes,
+            Capacity = snapshot.CodeCapacity,
+            ReloadCount = snapshot.CodeReloadCount,
+            IsMasterComplete = true,
+        };
+        NetherRuntimeCodePolicyEvidenceResult policyEvidence =
+            _bridge.TryCaptureCodePolicyEvidence(
+                snapshot,
+                new NetherRuntimeCodeCandidatesResult(Array.Empty<NetherCodeCandidate>(), true, string.Empty),
+                settings
+            );
+        long removeCodeId = policyEvidence.IsSuccess && policyEvidence.Evidence != null
+            ? new NetherCodePolicy().DecideForcedOverflowReplacement(
+                removablePortfolio,
+                popup.OverflowAfterCodeId,
+                settings,
+                policyEvidence.Evidence
+            )
+            : removableCodes
+                .OrderBy(code => code.IsHappening ? 1 : 0)
+                .ThenBy(code => code.Rarity)
+                .ThenBy(code => code.Power)
+                .ThenBy(code => code.CodeId)
+                .First().CodeId;
+        return popup with { OverflowReplaceCodeId = removeCodeId };
+    }
 
     private static NetherCodeTransformHardExclusionEvidence CaptureCodeTransformHardExclusions(
         NetherSnapshot snapshot,
@@ -3500,7 +3562,12 @@ internal static class NetherAutoClimbController
                 settings
             );
         return policyEvidence.IsSuccess
-            ? NetherCodeTransformHardExclusionMapper.Map(snapshot, policyEvidence.Evidence!)
+            ? NetherCodeTransformHardExclusionMapper.Map(
+                snapshot,
+                policyEvidence.Evidence!,
+                snapshot.RunKind,
+                settings.EffectiveErosionLimit(snapshot.RunKind)
+            )
             : NetherCodeTransformHardExclusionEvidence.Unknown(
                 "code-transform-held-policy-evidence:" + policyEvidence.Detail
             );
@@ -3955,7 +4022,12 @@ internal static class NetherAutoClimbController
             }
 
             if (input == null
-                || input.FloorKind is not (NetherFloorNodeType.Event or NetherFloorNodeType.Recovery)
+                || input.FloorKind is not (
+                    NetherFloorNodeType.Event
+                    or NetherFloorNodeType.Recovery
+                    or NetherFloorNodeType.Roulette
+                    or NetherFloorNodeType.GreedAltar
+                )
                 || input.EventRows == null)
             {
                 continue;

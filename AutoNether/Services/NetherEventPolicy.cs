@@ -762,31 +762,14 @@ internal sealed class NetherEventPolicy
             bool isAuthorizedPartialDeath = isExactHpPayment
                 && option.PartialDeathEligibility?.AllowsTreasureHpPayment == true;
             bool allowPartial = isAuthorizedPartialDeath;
-            if (treasureMode == NetherTreasureMode.Avoid
-                && !TryValidateOption(
-                    option,
-                    snapshot,
-                    settings,
-                    modifiers,
-                    allowPartialActiveDeaths: false,
-                    new NetherCodeTransformEligibilityEvidence
-                    {
-                        StrategyMode = settings.StrategyMode,
-                        EquipmentOptInEnabled = settings.EquipmentRecoveryCodeTransformEnabled,
-                        IsRecovery = false,
-                    },
-                    strategyEvidence: null,
-                    out EventCandidate avoidSafeCandidate,
-                    out NetherEventDecision avoidRejection
-                ))
+            if (treasureMode == NetherTreasureMode.Avoid)
             {
-                if (isAuthorizedPartialDeath
-                    && TryValidateOption(
+                if (!TryValidateOption(
                         option,
                         snapshot,
                         settings,
                         modifiers,
-                        allowPartialActiveDeaths: true,
+                        allowPartialActiveDeaths: false,
                         new NetherCodeTransformEligibilityEvidence
                         {
                             StrategyMode = settings.StrategyMode,
@@ -794,36 +777,35 @@ internal sealed class NetherEventPolicy
                             IsRecovery = false,
                         },
                         strategyEvidence: null,
-                        out EventCandidate partialCandidate,
-                        out _
+                        out EventCandidate avoidSafeCandidate,
+                        out NetherEventDecision avoidRejection
                     ))
                 {
-                    hpFallbackCandidates.Add(partialCandidate);
-                    optionAudits.Add(CreateCandidateOptionAudit(partialCandidate, isRecovery: false));
+                    if (isAuthorizedPartialDeath
+                        && TryValidateOption(
+                            option,
+                            snapshot,
+                            settings,
+                            modifiers,
+                            allowPartialActiveDeaths: true,
+                            new NetherCodeTransformEligibilityEvidence
+                            {
+                                StrategyMode = settings.StrategyMode,
+                                EquipmentOptInEnabled = settings.EquipmentRecoveryCodeTransformEnabled,
+                                IsRecovery = false,
+                            },
+                            strategyEvidence: null,
+                            out EventCandidate partialCandidate,
+                            out _
+                        ))
+                    {
+                        hpFallbackCandidates.Add(partialCandidate);
+                        optionAudits.Add(CreateCandidateOptionAudit(partialCandidate, isRecovery: false));
+                        continue;
+                    }
+                    optionAudits.Add(CreateRejectedOptionAudit(option, avoidRejection));
                     continue;
                 }
-                optionAudits.Add(CreateRejectedOptionAudit(option, avoidRejection));
-                continue;
-            }
-            if (treasureMode == NetherTreasureMode.Avoid)
-            {
-                // Re-read validated zero-death candidate for Avoid mode.
-                TryValidateOption(
-                    option,
-                    snapshot,
-                    settings,
-                    modifiers,
-                    allowPartialActiveDeaths: false,
-                    new NetherCodeTransformEligibilityEvidence
-                    {
-                        StrategyMode = settings.StrategyMode,
-                        EquipmentOptInEnabled = settings.EquipmentRecoveryCodeTransformEnabled,
-                        IsRecovery = false,
-                    },
-                    strategyEvidence: null,
-                    out avoidSafeCandidate,
-                    out _
-                );
                 int exactKeyCost = option.Effects.Count(effect => effect.Kind == NetherEffectKind.TreasureKeyUsed && effect.Amount == 1);
                 bool safeKeyOnly = option.Effects.All(effect => effect.Kind is not NetherEffectKind.Damage and not NetherEffectKind.Erosion)
                     && option.Effects.All(effect => effect.Kind != NetherEffectKind.TreasureKeyUsed || effect.Amount == 1);

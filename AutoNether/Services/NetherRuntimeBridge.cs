@@ -208,6 +208,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private const string CodeSelectPopupControllerTypeName = "Project.Nether.AbyssCodeSelectPopup.AbyssCodeSelectPopupController";
     private const string CodeReceivedPopupControllerTypeName =
         "Project.Nether.AbyssCodeReceivedPopup.AbyssCodeReceivedPopupController";
+    private const string CodeLevelUpPopupControllerTypeName =
+        "Project.Nether.AbyssCodeLevelUpPopup.AbyssCodeLevelUpPopupController";
     private const string CodeListPopupControllerTypeName = "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopupController";
     private const string CodeReplacementConfirmPopupControllerTypeName =
         "Project.Nether.AbyssCodeReplacePopup.AbyssCodeReplacePopupController";
@@ -228,6 +230,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         "Project.Nether.NetherContentAcquiredPopup.NetherContentAcquiredPopupController";
     private const string ErosionPointNotificationPopupControllerTypeName =
         "Project.Nether.ErosionPointNotificationPopupController";
+    private const string ErosionCautionPopupControllerTypeName =
+        "Project.Nether.NetherErosionCautionPopupController";
     private const string FloorEventHintPopupControllerTypeName =
         "Project.Nether.NetherFloorEventHintBox.NetherFloorEventHintBoxPopupController";
     private static readonly NetherReturnItemPolicy ReturnItemPolicy = new();
@@ -271,6 +275,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private static Stack<FloorEventSequenceMoveNextFrame>? _floorEventSequenceMoveNextStack;
     private readonly NetherContentAcquiredConfirmLease _contentAcquiredConfirmLease = new();
     private readonly NetherContentAcquiredConfirmLease _erosionPointNotificationConfirmLease = new();
+    private readonly NetherContentAcquiredConfirmLease _erosionCautionConfirmLease = new();
+    private readonly NetherContentAcquiredConfirmLease _standaloneCodeAckConfirmLease = new();
     private readonly NetherContentAcquiredConfirmLease _floorEventHintConfirmLease = new();
     private readonly NetherTreasureConfirmLease _treasureConfirmLease = new();
     private readonly NetherNativeWaitGate _treasureConfirmTapWait = new(maximumMissingPolls: 600);
@@ -336,6 +342,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private PopupRegistration? _boostPopup;
     private PopupRegistration? _returnConfirmPopup;
     private PopupRegistration? _erosionPointNotificationPopup;
+    private PopupRegistration? _erosionCautionPopup;
+    private PopupRegistration? _standaloneCodeAckPopup;
+    private bool _codeReceivedIsLevelUp;
+    private object? _codeReceivedController;
     private PopupRegistration? _floorEventHintPopup;
     private CheckpointControllerRegistration? _returnScrollController;
     private object? _nativeActionTask;
@@ -1199,6 +1209,14 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             NetherContinuationTarget? continuationTarget = status == NetherSessionStatus.Sleep
                 ? TryMapContinuationTarget(masterDataStore, data, currentFloorId)
                 : null;
+            NetherRunKind runKind = ToRunKind(netherType);
+            ResolveDifficultyMetadata(
+                masterDataStore,
+                mapId,
+                data.DifficultyLevel,
+                out IReadOnlyList<int> availableDifficultyLevels,
+                out int difficultyErosionBonus
+            );
 
             NetherSnapshot snapshot = new()
             {
@@ -1225,6 +1243,15 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 ),
                 CodeCapacity = pointData.MaxNetherCode,
                 LockReward = pointData.LockReward,
+                RunKind = runKind,
+                MaxErosionPoint = data.MaxErosionPoint,
+                DifficultyLevel = data.DifficultyLevel,
+                MaxClearedDifficultyLevel = data.MaxClearedDifficultyLevel,
+                FreePlayStack = netherType == NetherType.Nether2 ? pointData.FreeStack : 0,
+                LastCodeLotteRarityType = data.LastCodeLotteRarityType,
+                RouletteSuccessCount = data.RouletteSuccessCount,
+                AvailableDifficultyLevels = availableDifficultyLevels,
+                DifficultyErosionBonus = difficultyErosionBonus,
                 ContinuationTarget = continuationTarget,
                 Characters = characters!,
                 Codes = codes!,
@@ -1484,6 +1511,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         MNetherMapFloors[]? mapRows = masterDataStore?.GetCache<MNetherMapFloors>();
         MNetherFloorEvents[]? eventRows = masterDataStore?.GetCache<MNetherFloorEvents>();
         MNetherFloorEventParts[]? eventPartRows = masterDataStore?.GetCache<MNetherFloorEventParts>();
+        MNetherFloorEventRelations[]? eventRelationRows = masterDataStore?.GetCache<MNetherFloorEventRelations>();
         MItems[]? itemRows = masterDataStore?.GetCache<MItems>();
         MNetherFloorBattles[]? battleRows = masterDataStore?.GetCache<MNetherFloorBattles>();
         IReadOnlyList<int>? activeHp = snapshot.Characters == null
@@ -1525,6 +1553,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     CurrentCodes = snapshot.Codes ?? Array.Empty<NetherCodeState>(),
                     CodeCapacity = snapshot.CodeCapacity,
                     FloorNodeId = runtimeNodeId,
+                    EventRelationRows = eventRelationRows,
+                    RunKind = snapshot.RunKind,
+                    MaxErosionPoint = snapshot.MaxErosionPoint,
                     ItemRows = itemRows,
                     BattleRows = battleRows,
                     CommittedProcurementByOption = committedProcurement,
@@ -1610,6 +1641,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             MNetherCodes[]? masterRows = masterDataStore?.GetCache<MNetherCodes>();
             MNetherCodeCategorySkills[]? categorySkillRows =
                 masterDataStore?.GetCache<MNetherCodeCategorySkills>();
+            MNetherCodeLevelEffects[]? levelEffectRows =
+                masterDataStore?.GetCache<MNetherCodeLevelEffects>();
             if (dataStore == null
                 || !TryResolveNetherType(dataStore, out NetherType netherType))
             {
@@ -1623,7 +1656,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 dataStore.GetPossessionNetherCodeDataEnumerable(netherType),
                 masterRows,
                 categorySkillRows,
-                netherData.MNetherId
+                netherData.MNetherId,
+                levelEffectRows
             );
         }
         catch (Exception ex)
@@ -1827,7 +1861,12 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     }
 
     private static bool IsInteractiveFloorKind(NetherFloorNodeType type) => type is
-        NetherFloorNodeType.Event or NetherFloorNodeType.Recovery or NetherFloorNodeType.Shop or NetherFloorNodeType.Treasure;
+        NetherFloorNodeType.Event
+        or NetherFloorNodeType.Recovery
+        or NetherFloorNodeType.Shop
+        or NetherFloorNodeType.Treasure
+        or NetherFloorNodeType.Roulette
+        or NetherFloorNodeType.GreedAltar;
 
     /// <summary>
     /// Captures the carry-out contract from the same live store that native
@@ -1940,6 +1979,21 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             if (rows == null || rows.Length == 0)
                 return NetherRuntimeCodeCandidatesResult.Failure("missing-m-nether-codes-cache");
             var masterById = rows.Where(row => row != null).ToDictionary(row => row.id);
+            BuildLevelEffectsIndex(
+                masterDataStore.GetCache<MNetherCodeLevelEffects>(),
+                out Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects> levelEffectsByKey,
+                out Dictionary<long, int> maxLevelByCodeId
+            );
+
+            var possessedLevelById = new Dictionary<long, int>();
+            foreach (NetherCodeData code in Enumerate(dataStore.GetPossessionNetherCodeDataEnumerable(netherType))
+                .OfType<NetherCodeData>()
+                .Where(code => code != null && code.MNetherCodeId > 0 && code.Amount > 0))
+            {
+                possessedLevelById[code.MNetherCodeId] = code.NetherCodeLevel > 0
+                    ? code.NetherCodeLevel
+                    : Math.Max(1, code.Amount);
+            }
 
             object? selectableCodeIds = data.SelectableNetherCodeIds;
             if (selectableCodeIds == null)
@@ -1966,15 +2020,24 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     return NetherRuntimeCodeCandidatesResult.Failure("invalid-selectable-nether-code-id");
                 if (!masterById.TryGetValue(codeId, out MNetherCodes? row))
                     return NetherRuntimeCodeCandidatesResult.Failure("missing-m-nether-code:" + codeId);
+                int maxLevel = maxLevelByCodeId.TryGetValue(codeId, out int knownMax) ? knownMax : 1;
+                int targetLevel = possessedLevelById.TryGetValue(codeId, out int ownedLevel) && ownedLevel > 0 && ownedLevel < maxLevel
+                    ? ownedLevel + 1
+                    : ownedLevel > 0
+                        ? ownedLevel
+                        : 1;
+                levelEffectsByKey.TryGetValue((codeId, targetLevel), out MNetherCodeLevelEffects? levelRow);
                 NetherCodeCandidate candidate = NetherCodeRuntimeSemanticMapper.MapCandidate(
                     row.id,
                     row.category,
-                    row.effect_type,
-                    row.effect_parameter_1,
-                    row.effect_parameter_2,
-                    row.effect_parameter_3,
+                    levelRow != null ? levelRow.effect_type : row.effect_type,
+                    levelRow != null ? levelRow.effect_parameter_1 : row.effect_parameter_1,
+                    levelRow != null ? levelRow.effect_parameter_2 : row.effect_parameter_2,
+                    levelRow != null ? levelRow.effect_parameter_3 : row.effect_parameter_3,
                     row.rarity,
-                    row.power
+                    levelRow != null ? levelRow.power : row.power,
+                    isHappening: row.type == 2,
+                    maxLevel: maxLevel
                 );
                 if (NetherCodeRuntimeSemanticMapper.RequiresBoundedSemanticAudit(candidate)
                     && semanticAuditMasters != null)
@@ -1992,16 +2055,21 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                         && code != null
                         && masterById.TryGetValue(code.MNetherCodeId, out MNetherCodes? master))
                     {
+                        int ownedLevel = code.NetherCodeLevel > 0 ? code.NetherCodeLevel : Math.Max(1, code.Amount);
+                        int maxLevel = maxLevelByCodeId.TryGetValue(master.id, out int knownMax) ? knownMax : 1;
+                        levelEffectsByKey.TryGetValue((master.id, ownedLevel), out MNetherCodeLevelEffects? levelRow);
                         NetherCodeState current = NetherCodeRuntimeSemanticMapper.MapState(
                             master.id,
                             master.category,
-                            master.effect_type,
-                            master.effect_parameter_1,
-                            master.effect_parameter_2,
-                            master.effect_parameter_3,
+                            levelRow != null ? levelRow.effect_type : master.effect_type,
+                            levelRow != null ? levelRow.effect_parameter_1 : master.effect_parameter_1,
+                            levelRow != null ? levelRow.effect_parameter_2 : master.effect_parameter_2,
+                            levelRow != null ? levelRow.effect_parameter_3 : master.effect_parameter_3,
                             master.rarity,
-                            master.power,
-                            code.Amount
+                            levelRow != null ? levelRow.power : master.power,
+                            code.Amount,
+                            isHappening: master.type == 2,
+                            maxLevel: maxLevel
                         );
                         if (!current.IsKnown
                             || !current.EffectSemanticsKnown
@@ -2017,20 +2085,15 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             var currentPartyCoverage = new Dictionary<long, int>();
             if (coverageRegistration is PopupRegistration coverageOwner)
             {
-                var possessedLevelById = new Dictionary<long, int>();
-                foreach (NetherCodeData code in Enumerate(dataStore.GetPossessionNetherCodeDataEnumerable(netherType))
-                    .OfType<NetherCodeData>()
-                    .Where(code => code != null && code.MNetherCodeId > 0 && code.Amount > 0))
-                {
-                    possessedLevelById[code.MNetherCodeId] = code.NetherCodeLevel;
-                }
-
                 bool coverageComplete = true;
                 foreach (long codeId in candidates.Select(candidate => candidate.CodeId).Distinct())
                 {
-                    int offerCodeLevel = possessedLevelById.TryGetValue(codeId, out int currentLevel) && currentLevel > 0
+                    int maxLevel = maxLevelByCodeId.TryGetValue(codeId, out int knownMax) ? knownMax : 1;
+                    int offerCodeLevel = possessedLevelById.TryGetValue(codeId, out int currentLevel) && currentLevel > 0 && currentLevel < maxLevel
                         ? currentLevel + 1
-                        : 1;
+                        : currentLevel > 0
+                            ? currentLevel
+                            : 1;
                     if (!TryGetNativeCodeDisplayCoverage(coverageOwner, codeId, offerCodeLevel, out int coverage))
                     {
                         coverageComplete = false;
@@ -2263,6 +2326,40 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
     }
 
+    private static NetherRunKind ResolveLiveRunKind(object? floorSelectionController)
+    {
+        if (floorSelectionController != null
+            && TryReadMember(floorSelectionController, "_netherModel", out object? netherModel)
+            && netherModel != null
+            && TryReadMember(netherModel, "NetherType", out object? rawType)
+            && rawType != null
+            && TryConvertInt32(rawType, out int value))
+        {
+            return value switch
+            {
+                1 => NetherRunKind.Nether1,
+                2 => NetherRunKind.Nether2,
+                _ => NetherRunKind.Unknown,
+            };
+        }
+        return NetherRunKind.Nether1;
+    }
+
+    private static int ResolveLiveEventFloorType(object? floorSelectionController)
+    {
+        if (floorSelectionController != null
+            && TryReadMember(floorSelectionController, "_netherModel", out object? netherModel)
+            && netherModel != null
+            && TryReadMember(netherModel, "CurrentFloorModel", out object? currentFloor)
+            && currentFloor != null
+            && TryReadInt32(currentFloor, "FloorType", out int floorType)
+            && floorType is (int)NetherFloorNodeType.Roulette or (int)NetherFloorNodeType.GreedAltar)
+        {
+            return floorType;
+        }
+        return (int)NetherFloorNodeType.Event;
+    }
+
     private NetherRuntimePopupResult TryMapPopupRegistration(PopupRegistration registration)
     {
         string controllerType = registration.Controller.GetType().FullName ?? string.Empty;
@@ -2329,10 +2426,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 CodeListPopupControllerTypeName => TryMapCodeListPopup(registration),
                 ContinuePopupControllerTypeName => NetherRuntimePopupResult.Success(new NetherRuntimePopupContext { Kind = NetherRuntimePopupKind.Continue }),
                 ReturnPopupControllerTypeName => NetherRuntimePopupResult.Success(new NetherRuntimePopupContext { Kind = NetherRuntimePopupKind.ReturnItems }),
+                ErosionCautionPopupControllerTypeName => NetherRuntimePopupResult.Success(new NetherRuntimePopupContext { Kind = NetherRuntimePopupKind.ErosionCaution }),
                 EventPopupControllerTypeName => TryMapEventPopup(
                     registration,
                     NetherRuntimePopupKind.Event,
-                    (int)NetherFloorNodeType.Event,
+                    ResolveLiveEventFloorType(floorSelectionController),
                     floorSelectionController,
                     nativeEventPopupCaptureFactory,
                     typedSemanticProvider,
@@ -2360,7 +2458,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     registration,
                     typedSemanticProvider,
                     managedShopPopupCaptureFactory,
-                    authoritativeSnapshotFingerprint
+                    authoritativeSnapshotFingerprint,
+                    ResolveLiveRunKind(floorSelectionController)
                 ),
                 _ => NetherRuntimePopupResult.Failure("unsupported-native-popup-controller:" + controllerType),
             };
@@ -2418,7 +2517,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             NetherShopProcurementCommitment? shopProcurementCommitment =
                 NetherEventProductionEvidenceBinding.BindRankFiveShopCommitment(
                     mapped.Popup,
-                    rankFiveKeyProcurement
+                    rankFiveKeyProcurement,
+                    ResolveLiveRunKind(floorSelectionController)
                 ).ShopProcurementCommitment;
             NetherActiveCodeErosionProjection? activeEventCodeErosion = context.Kind is (
                 NetherRuntimePopupKind.Event
@@ -2875,27 +2975,43 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     "code-policy-master-store-unavailable"
                 );
             }
+            Dictionary<long, NetherCodeState> ownedByCodeId = (snapshot.Codes ?? Array.Empty<NetherCodeState>())
+                .Where(code => code != null && code.CodeId > 0)
+                .GroupBy(code => code.CodeId)
+                .ToDictionary(group => group.Key, group => group.First());
             NetherCodeState[] offeredStates = candidates.Candidates
                 .Where(candidate => candidate != null)
                 .GroupBy(candidate => candidate.CodeId)
                 .Select(group => group.First())
-                .Select(candidate => new NetherCodeState(
-                    candidate.CodeId,
-                    candidate.Family,
-                    candidate.AbilityLevel
-                )
+                .Select(candidate =>
                 {
-                    Category = candidate.Category,
-                    Rarity = candidate.Rarity,
-                    Power = candidate.Power,
-                    PossessionAmount = 1,
-                    MasterEffectType = candidate.MasterEffectType,
-                    EffectParameter1 = candidate.EffectParameter1,
-                    EffectParameter2 = candidate.EffectParameter2,
-                    EffectParameter3 = candidate.EffectParameter3,
-                    AbilityAssetId = candidate.AbilityAssetId,
-                    PartyCoverageKnown = candidate.PartyCoverageKnown,
-                    PartyCoverage = candidate.PartyCoverage,
+                    int targetLevel = ownedByCodeId.TryGetValue(candidate.CodeId, out NetherCodeState? owned)
+                        && owned.CurrentLevel > 0
+                        && owned.CurrentLevel < candidate.MaxLevel
+                            ? owned.CurrentLevel + 1
+                            : owned != null
+                                ? owned.CurrentLevel
+                                : 1;
+                    return new NetherCodeState(
+                        candidate.CodeId,
+                        candidate.Family,
+                        candidate.AbilityLevel
+                    )
+                    {
+                        Category = candidate.Category,
+                        Rarity = candidate.Rarity,
+                        Power = candidate.Power,
+                        PossessionAmount = targetLevel,
+                        MasterEffectType = candidate.MasterEffectType,
+                        EffectParameter1 = candidate.EffectParameter1,
+                        EffectParameter2 = candidate.EffectParameter2,
+                        EffectParameter3 = candidate.EffectParameter3,
+                        AbilityAssetId = candidate.AbilityAssetId,
+                        PartyCoverageKnown = candidate.PartyCoverageKnown,
+                        PartyCoverage = candidate.PartyCoverage,
+                        IsHappening = candidate.IsHappening,
+                        MaxLevel = candidate.MaxLevel,
+                    };
                 })
                 .ToArray();
             if (!NetherNativeMechanicProductionCapture.TryCapture(
@@ -2947,7 +3063,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 NetherProductionRouteSafetyPlan routePlan = new NetherRouteSafetyProductionCoordinator()
                     .Plan(
                         snapshot,
-                        settings.MaxDepth,
+                        settings.EffectiveMaxDepth(snapshot.RunKind),
                         settings,
                         TryCaptureRouteSafety(snapshot.Floors),
                         TryCaptureInteractivePreEntryInputs(snapshot, settings)
@@ -3743,6 +3859,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         // The exact cancel task is correlated to an owned SelectFloor parent.  Direct recovered
         // Wait state has no such task/owner evidence and must not start that native mutation.
         NetherActionKind.KeepCode => NetherNativeActionResult.BindingUnavailable("keep-code-requires-owned-floor-parent"),
+        NetherActionKind.CodeOverflowReplace => ExecuteStandaloneCodeOverflowReplace(action),
         NetherActionKind.Continue => Continue(action),
         NetherActionKind.FinishAtCheckpoint => FinishAtCheckpoint(),
         _ => NetherNativeActionResult.Rejected("unsupported-native-action:" + action.Kind),
@@ -3761,7 +3878,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         UserData? userData = Engine.Get<UserData>();
         if (!TryResolveNetherType(userData?.NetherDataStore, out NetherType netherType))
             return NetherNativeActionResult.BindingUnavailable("native-run-start-missing-nether-type");
-        if (netherType != NetherType.Nether1)
+        if (netherType is not (NetherType.Nether1 or NetherType.Nether2))
         {
             return NetherNativeActionResult.Rejected(
                 "unsupported-nether-type-for-start-run:" + netherType
@@ -3786,6 +3903,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         {
             NetherStartRunNativeInvocation invocation =
                 NetherStartRunNativeBinding.ToNativeInvocation(request);
+            int startFloorLevel = netherType == NetherType.Nether2 ? 0 : invocation.StartFloorLevel;
+            int difficultyLevel = netherType == NetherType.Nether2 ? invocation.DifficultyLevel : 0;
             object? task = method!.Invoke(
                 null,
                 new object[]
@@ -3793,8 +3912,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     netherType,
                     invocation.PartyNumber,
                     invocation.UseTicket,
-                    invocation.StartFloorLevel,
-                    invocation.DifficultyLevel,
+                    startFloorLevel,
+                    difficultyLevel,
                     new CancellationToken(),
                 }
             );
@@ -3970,6 +4089,16 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             ConfirmErosionPointNotificationPopupIfNeeded(recovered: false);
         if (erosionNotificationConfirm.Kind != NetherNativeActionResultKind.Completed)
             return erosionNotificationConfirm;
+
+        NetherNativeActionResult erosionCautionCancel =
+            CancelErosionCautionPopupIfNeeded(recovered: false);
+        if (erosionCautionCancel.Kind != NetherNativeActionResultKind.Completed)
+            return erosionCautionCancel;
+
+        NetherNativeActionResult standaloneCodeAck =
+            ConfirmStandaloneCodeAckPopupIfNeeded(recovered: false);
+        if (standaloneCodeAck.Kind != NetherNativeActionResultKind.Completed)
+            return standaloneCodeAck;
 
         // Event/Treasure callbacks can be UniTask.Void.  Do not treat their return as a
         // settlement: wait for the owning floor parent task below.
@@ -4478,6 +4607,148 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             new("detail", invoked.Detail)
         );
         return invoked;
+    }
+
+    private NetherNativeActionResult CancelErosionCautionPopupIfNeeded(bool recovered)
+    {
+        NetherContentAcquiredConfirmClaim claim = recovered
+            ? _erosionCautionConfirmLease.ClaimRecovered(_runtimeGeneration)
+            : _erosionCautionConfirmLease.ClaimOwned(_floorParentGeneration);
+        if (claim.Kind == NetherContentAcquiredConfirmClaimKind.None)
+            return NetherNativeActionResult.Completed("no-erosion-caution-cancel");
+
+        PopupRegistration? registration = _erosionCautionPopup;
+        if (claim.Kind != NetherContentAcquiredConfirmClaimKind.Claimed
+            || claim.Close == null
+            || registration is not PopupRegistration current
+            || current.Sequence != claim.Sequence)
+        {
+            return NetherNativeActionResult.BindingUnavailable("erosion-caution-popup-correlation-mismatch");
+        }
+
+        TryReadMember(current.Controller, "_onClickCancel", out object? onClickCancel);
+        // Cancel-only fail-closed: never invoke confirm callback b__4_1.
+        return TryInvokeVersionedGeneratedCallback(
+            current.Controller,
+            NetherLifecycleInteropBindings.ErosionCautionCancelCallback,
+            new object?[] { null, onClickCancel, claim.Close },
+            "erosion-caution-cancel"
+        );
+    }
+
+    private NetherNativeActionResult ConfirmStandaloneCodeAckPopupIfNeeded(bool recovered)
+    {
+        NetherContentAcquiredConfirmClaim claim = recovered
+            ? _standaloneCodeAckConfirmLease.ClaimRecovered(_runtimeGeneration)
+            : _standaloneCodeAckConfirmLease.ClaimOwned(_floorParentGeneration);
+        if (claim.Kind == NetherContentAcquiredConfirmClaimKind.None)
+            return NetherNativeActionResult.Completed("no-standalone-code-ack-confirm");
+
+        PopupRegistration? registration = _standaloneCodeAckPopup;
+        if (claim.Kind != NetherContentAcquiredConfirmClaimKind.Claimed
+            || claim.Close == null
+            || registration is not PopupRegistration current
+            || current.Sequence != claim.Sequence)
+        {
+            return NetherNativeActionResult.BindingUnavailable("standalone-code-ack-correlation-mismatch");
+        }
+
+        bool isLevelUp = string.Equals(
+            current.Controller.GetType().FullName,
+            CodeLevelUpPopupControllerTypeName,
+            StringComparison.Ordinal
+        );
+        return isLevelUp
+            ? TryInvokeVersionedGeneratedCallback(
+                current.Controller,
+                NetherLifecycleInteropBindings.AbyssCodeLevelUpConfirmCallback,
+                new object?[] { null, claim.Close },
+                "standalone-code-level-up-confirm"
+            )
+            : TryInvokeNoArgumentDelegate(
+                claim.Close,
+                "standalone-code-received-confirm"
+            );
+    }
+
+    private NetherNativeActionResult ExecuteStandaloneCodeOverflowReplace(NetherPlannedAction action)
+    {
+        PopupRegistration? registration;
+        lock (_gate)
+            registration = _codeListPopup;
+        if (registration is not PopupRegistration current
+            || !current.IsLive
+            || !TryReadCodeListPopupType(current.Controller, out int popupType)
+            || popupType != 2)
+        {
+            return NetherNativeActionResult.BindingUnavailable("missing-standalone-code-overflow-replace-popup");
+        }
+        if (action.ReplaceCodeId <= 0 || action.CodeId <= 0 || action.ReplaceCodeId == action.CodeId)
+            return NetherNativeActionResult.Rejected("invalid-code-overflow-replace-ids");
+        if (!TryReadMember(current.Controller, "_afterMNetherCodeId", out object? rawAfter)
+            || rawAfter == null
+            || !TryConvertInt64(rawAfter, out long afterCodeId)
+            || afterCodeId != action.CodeId)
+        {
+            return NetherNativeActionResult.BindingUnavailable("code-overflow-replace-after-id-mismatch");
+        }
+        if (!TryCanSelectAsReplaceRemoveTarget(current.Controller, action.ReplaceCodeId))
+            return NetherNativeActionResult.Rejected("code-overflow-replace-target-not-removable:" + action.ReplaceCodeId);
+        if (!TryFindCodeListSelection(current.Controller, action.ReplaceCodeId, out int tabIndex, out int modelIndex, out string mapError))
+            return NetherNativeActionResult.BindingUnavailable(mapError);
+        if (!TryReadMember(current.Popup, "_tabGroupView", out object? rawTabGroup) || rawTabGroup == null)
+            return NetherNativeActionResult.BindingUnavailable("missing-code-overflow-replace-tab-group");
+
+        NetherNativeActionResult activate = TryInvokeExact(
+            rawTabGroup,
+            NetherNativeBindingCatalog.TabGroupUpdate.Method,
+            new object[] { tabIndex },
+            "activate-code-overflow-replace-tab",
+            registerNativeActionTask: false
+        );
+        if (activate.Kind != NetherNativeActionResultKind.Started)
+            return activate;
+        NetherNativeActionResult thumbnail = TryInvokeExact(
+            current.Controller,
+            NetherNativeBindingCatalog.CodeListThumbnail.Method,
+            new object[] { modelIndex },
+            "select-code-overflow-replace-thumbnail",
+            registerNativeActionTask: false
+        );
+        if (thumbnail.Kind != NetherNativeActionResultKind.Started)
+            return thumbnail;
+        return TryInvokeExact(
+            current.Controller,
+            NetherNativeBindingCatalog.CodeListReplace.Method,
+            Array.Empty<object>(),
+            "confirm-code-overflow-replace",
+            registerNativeActionTask: false
+        );
+    }
+
+    private static bool TryCanSelectAsReplaceRemoveTarget(object controller, long codeId)
+    {
+        if (controller == null || codeId <= 0)
+            return false;
+        if (!TryResolveExactMethod(
+                controller.GetType(),
+                NetherLifecycleInteropBindings.CodeListCanSelectAsReplaceRemoveTarget.Method,
+                InstanceFlags,
+                out _,
+                out MethodInfo? method
+            )
+            || method == null)
+        {
+            return false;
+        }
+        try
+        {
+            return method.Invoke(controller, new object[] { codeId }) is bool allowed && allowed;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     bool INetherOwnedPopupNativeStagePort.IsCurrentOwnedPopup(
@@ -5059,6 +5330,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             _boostPopup = null;
             _returnConfirmPopup = null;
             _erosionPointNotificationPopup = null;
+            _erosionCautionPopup = null;
+            _standaloneCodeAckPopup = null;
+            _codeReceivedIsLevelUp = false;
+            _codeReceivedController = null;
             _floorEventHintPopup = null;
             _returnScrollController = null;
             _nativeActionTask = null;
@@ -5245,6 +5520,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         _boostPopup = null;
         _returnConfirmPopup = null;
         _erosionPointNotificationPopup = null;
+        _erosionCautionPopup = null;
+        _standaloneCodeAckPopup = null;
+        _codeReceivedIsLevelUp = false;
+        _codeReceivedController = null;
         _floorEventHintPopup = null;
         _returnScrollController = null;
         _nativeActionTask = null;
@@ -5375,8 +5654,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         bool isContentAcquiredPopup = typeName == ContentAcquiredPopupControllerTypeName;
         bool isErosionPointNotificationPopup =
             typeName == ErosionPointNotificationPopupControllerTypeName;
+        bool isErosionCautionPopup =
+            typeName == ErosionCautionPopupControllerTypeName;
         bool isFloorEventHintPopup = typeName == FloorEventHintPopupControllerTypeName;
-        bool isCodeReceivedPopup = typeName == CodeReceivedPopupControllerTypeName;
+        bool isCodeReceivedPopup = typeName is CodeReceivedPopupControllerTypeName
+            or CodeLevelUpPopupControllerTypeName;
         bool isBattleResultCodePopup = typeName is (
             CodeSelectPopupControllerTypeName or CodeListPopupControllerTypeName
         );
@@ -5384,6 +5666,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             || isShopConfirmPopup
             || isContentAcquiredPopup
             || isErosionPointNotificationPopup
+            || isErosionCautionPopup
             || isFloorEventHintPopup;
         NetherActionKind ownerAction;
         long ownerGeneration;
@@ -5437,7 +5720,28 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                         NetherCodeSelectionNativeStage.AwaitingReplacementConfirmation
                         or NetherCodeSelectionNativeStage.AwaitingCompletion
                     );
-                if (expectedStage
+                bool standaloneOverflowReplace = _codeSelectionFlow.SelectedCodeId <= 0
+                    && _codeListPopup is PopupRegistration overflowList
+                    && overflowList.IsLive
+                    && overflowList.RuntimeGeneration == _runtimeGeneration
+                    && TryReadCodeListPopupType(overflowList.Controller, out int overflowPopupType)
+                    && overflowPopupType == 2
+                    && !(TryReadMember(overflowList.Controller, "_canCancelReplace", out object? rawCanCancel)
+                        && rawCanCancel is bool cancelAllowed
+                        && cancelAllowed);
+                if (standaloneOverflowReplace && _codeListPopup is PopupRegistration standaloneList)
+                {
+                    ownerAction = standaloneList.OwnerAction;
+                    ownerGeneration = standaloneList.OwnerGeneration;
+                    long childSequence = _popupOwnership.ReserveChildSequence(
+                        ownerAction,
+                        ownerGeneration
+                    );
+                    if (childSequence > 0)
+                        sequence = childSequence;
+                    _popupSequence = Math.Max(_popupSequence, sequence);
+                }
+                else if (expectedStage
                     && _codeListPopup is PopupRegistration replacementList
                     && replacementList.IsLive
                     && replacementList.RuntimeGeneration == _runtimeGeneration
@@ -5608,15 +5912,33 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                         _recoveredCodeObservedSequence = sequence;
                     break;
                 case CodeReceivedPopupControllerTypeName:
-                    // This popup can only be opened from the retained confirmation UniTask.
-                    // Correlate it to that task's immutable selected ID instead of relying on
-                    // a private controller field whose generated interop name is versioned.
-                    codeReceivedConfirmBound = _codeReceivedConfirmLease.RegisterPopup(
-                        popup,
-                        close,
-                        sequence,
-                        _codeSelectionFlow.SelectedCodeId
-                    );
+                case CodeLevelUpPopupControllerTypeName:
+                    // This popup can be opened from the retained confirmation UniTask or as a
+                    // standalone forced/overflow grant. Route through the existing received lease
+                    // when owned; otherwise use the standalone ack lease.
+                    if (_codeReceivedConfirmLease.TryGetOwner(out _, out _))
+                    {
+                        _codeReceivedIsLevelUp = typeName == CodeLevelUpPopupControllerTypeName;
+                        _codeReceivedController = controller;
+                        codeReceivedConfirmBound = _codeReceivedConfirmLease.RegisterPopup(
+                            popup,
+                            close,
+                            sequence,
+                            _codeSelectionFlow.SelectedCodeId
+                        );
+                    }
+                    else
+                    {
+                        _standaloneCodeAckPopup = registration;
+                        codeReceivedConfirmBound = _standaloneCodeAckConfirmLease.Register(
+                            popup,
+                            close,
+                            sequence,
+                            ownerAction,
+                            ownerGeneration,
+                            _runtimeGeneration
+                        );
+                    }
                     break;
                 case CodeListPopupControllerTypeName:
                     _codeListPopup = registration;
@@ -5738,6 +6060,18 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                             _runtimeGeneration
                         );
                     break;
+                case ErosionCautionPopupControllerTypeName:
+                    _erosionCautionPopup = registration;
+                    erosionNotificationConfirmBound =
+                        _erosionCautionConfirmLease.Register(
+                            popup,
+                            close,
+                            sequence,
+                            ownerAction,
+                            ownerGeneration,
+                            _runtimeGeneration
+                        );
+                    break;
                 case FloorEventHintPopupControllerTypeName:
                     _floorEventHintPopup = registration;
                     hintConfirmBound = _floorEventHintConfirmLease.Register(
@@ -5828,6 +6162,13 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         {
             ConfirmErosionPointNotificationPopupIfNeeded(recovered: true);
         }
+        if (isErosionCautionPopup
+            && ownerAction == NetherActionKind.None
+            && erosionNotificationConfirmBound
+            && NetherAutoClimbController.IsEnabled)
+        {
+            CancelErosionCautionPopupIfNeeded(recovered: true);
+        }
     }
 
     private void InvalidatePopupCore(object popup)
@@ -5839,6 +6180,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             _recoveredFloorEventTaskLease.InvalidatePopup(popup);
             _contentAcquiredConfirmLease.InvalidatePopup(popup);
             _erosionPointNotificationConfirmLease.InvalidatePopup(popup);
+            _erosionCautionConfirmLease.InvalidatePopup(popup);
+            _standaloneCodeAckConfirmLease.InvalidatePopup(popup);
             _floorEventHintConfirmLease.InvalidatePopup(popup);
             if (_treasureConfirmLease.InvalidatePopup(popup))
             {
@@ -5871,6 +6214,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             InvalidatePopup(ref _boostPopup, popup);
             InvalidatePopup(ref _returnConfirmPopup, popup);
             InvalidatePopup(ref _erosionPointNotificationPopup, popup);
+            InvalidatePopup(ref _erosionCautionPopup, popup);
+            InvalidatePopup(ref _standaloneCodeAckPopup, popup);
             InvalidatePopup(ref _floorEventHintPopup, popup);
             if (_returnScrollController is CheckpointControllerRegistration scroll
                 && (ReferenceEquals(scroll.Controller, popup)
@@ -7246,6 +7591,24 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return erosionNotificationConfirm;
         }
 
+        NetherNativeActionResult erosionCautionCancel =
+            CancelErosionCautionPopupIfNeeded(recovered: true);
+        if (erosionCautionCancel.Kind != NetherNativeActionResultKind.Completed)
+        {
+            if (erosionCautionCancel.Kind != NetherNativeActionResultKind.Started)
+                ResetRecoveredFloorEventFlow();
+            return erosionCautionCancel;
+        }
+
+        NetherNativeActionResult standaloneCodeAck =
+            ConfirmStandaloneCodeAckPopupIfNeeded(recovered: true);
+        if (standaloneCodeAck.Kind != NetherNativeActionResultKind.Completed)
+        {
+            if (standaloneCodeAck.Kind != NetherNativeActionResultKind.Started)
+                ResetRecoveredFloorEventFlow();
+            return standaloneCodeAck;
+        }
+
         return NetherNativeActionResult.Completed("no-recovered-floor-event-trailing-popups");
     }
 
@@ -7255,6 +7618,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         ClearTreasureConfirmationFlow();
         _contentAcquiredConfirmLease.Reset();
         _erosionPointNotificationConfirmLease.Reset();
+        _erosionCautionConfirmLease.Reset();
+        _standaloneCodeAckConfirmLease.Reset();
         _floorEventHintConfirmLease.Reset();
     }
 
@@ -8051,10 +8416,24 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return NetherNativeActionResult.BindingUnavailable(claim.Detail);
         }
 
-        NetherNativeActionResult invoked = TryInvokeNoArgumentDelegate(
-            claim.Close,
-            "native-code-received-confirm"
-        );
+        bool usesLevelUpCallback;
+        object? levelUpController = null;
+        lock (_gate)
+        {
+            usesLevelUpCallback = _codeReceivedIsLevelUp;
+            levelUpController = usesLevelUpCallback ? _codeReceivedController : null;
+        }
+        NetherNativeActionResult invoked = usesLevelUpCallback && levelUpController != null
+            ? TryInvokeVersionedGeneratedCallback(
+                levelUpController,
+                NetherLifecycleInteropBindings.AbyssCodeLevelUpConfirmCallback,
+                new object?[] { null, claim.Close },
+                "native-code-level-up-confirm"
+            )
+            : TryInvokeNoArgumentDelegate(
+                claim.Close,
+                "native-code-received-confirm"
+            );
         NetherAutoClimbController.LogDiagnostic(
             "runtime-lifecycle",
             new("action", "code-received-confirm-invoked"),
@@ -9670,23 +10049,23 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
     }
 
-    private bool TryResolveNetherType(
-        NetherDataStore? dataStore,
-        out NetherType netherType,
+    private bool TryResolveNetherTypeRaw(
+        out int rawNetherType,
         object? netherModel = null,
         object? popupController = null
     )
     {
-        if (TryReadNetherType(netherModel, "NetherType", out netherType)
-            || TryReadNetherType(popupController, "_netherType", out netherType))
+        if (TryReadRawNetherType(netherModel, "NetherType", out rawNetherType)
+            || TryReadRawNetherType(popupController, "_netherType", out rawNetherType))
         {
             lock (_gate)
-                _lastObservedNetherType = (int)netherType;
+                _lastObservedNetherType = rawNetherType;
             return true;
         }
 
         object? floorSelection;
         object? activeCodeSelectController;
+        object? battleResultViewController;
         int lastObservedRaw;
         lock (_gate)
         {
@@ -9694,22 +10073,56 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             activeCodeSelectController = _codeSelectPopup is PopupRegistration current && current.IsLive
                 ? current.Controller
                 : null;
+            battleResultViewController = _battleResultViewController;
             lastObservedRaw = _lastObservedNetherType;
         }
         if ((floorSelection != null
                 && TryReadMember(floorSelection, "_netherModel", out object? activeModel)
-                && TryReadNetherType(activeModel, "NetherType", out netherType))
-            || TryReadNetherType(activeCodeSelectController, "_netherType", out netherType))
+                && TryReadRawNetherType(activeModel, "NetherType", out rawNetherType))
+            || (battleResultViewController != null
+                && TryReadMember(battleResultViewController, "_model", out object? resultModel)
+                && TryReadRawNetherType(resultModel, "NetherType", out rawNetherType))
+            || TryReadRawNetherType(activeCodeSelectController, "_netherType", out rawNetherType))
         {
             lock (_gate)
-                _lastObservedNetherType = (int)netherType;
+                _lastObservedNetherType = rawNetherType;
             return true;
         }
-        NetherType lastObserved = (NetherType)lastObservedRaw;
-        if (IsValidNetherType(lastObserved))
+        if (lastObservedRaw is 1 or 2)
         {
-            netherType = lastObserved;
+            rawNetherType = lastObservedRaw;
             return true;
+        }
+        rawNetherType = 0;
+        return false;
+    }
+
+    private static bool TryReadRawNetherType(object? target, string memberName, out int rawNetherType)
+    {
+        rawNetherType = 0;
+        if (target == null
+            || !TryReadMember(target, memberName, out object? raw)
+            || raw == null
+            || !TryConvertInt32(raw, out int value)
+            || value is not (1 or 2))
+        {
+            return false;
+        }
+        rawNetherType = value;
+        return true;
+    }
+
+    private bool TryResolveNetherType(
+        NetherDataStore? dataStore,
+        out NetherType netherType,
+        object? netherModel = null,
+        object? popupController = null
+    )
+    {
+        if (TryResolveNetherTypeRaw(out int rawNetherType, netherModel, popupController))
+        {
+            netherType = (NetherType)rawNetherType;
+            return IsValidNetherType(netherType);
         }
         if (dataStore != null)
         {
@@ -11040,10 +11453,74 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             error = "empty-nether-master-cache";
             return false;
         }
+        BuildLevelEffectsIndex(
+            masterDataStore.GetCache<MNetherCodeLevelEffects>(),
+            out Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects> levelEffectsByKey,
+            out Dictionary<long, int> maxLevelByCodeId
+        );
 
-        rows = new MasterRows(runBoundary, codeById, itemById);
+        rows = new MasterRows(runBoundary, codeById, itemById, levelEffectsByKey, maxLevelByCodeId);
         error = string.Empty;
         return true;
+    }
+
+    private static NetherRunKind ToRunKind(NetherType netherType) => netherType switch
+    {
+        NetherType.Nether1 => NetherRunKind.Nether1,
+        NetherType.Nether2 => NetherRunKind.Nether2,
+        _ => NetherRunKind.Unknown,
+    };
+
+    private static void BuildLevelEffectsIndex(
+        MNetherCodeLevelEffects[]? rows,
+        out Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects> byKey,
+        out Dictionary<long, int> maxLevelByCodeId
+    )
+    {
+        byKey = new Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects>();
+        maxLevelByCodeId = new Dictionary<long, int>();
+        if (rows == null)
+            return;
+        foreach (MNetherCodeLevelEffects row in rows)
+        {
+            if (row == null || row.m_nether_code_id <= 0 || row.level <= 0)
+                continue;
+            byKey[(row.m_nether_code_id, row.level)] = row;
+            if (!maxLevelByCodeId.TryGetValue(row.m_nether_code_id, out int existing)
+                || row.level > existing)
+            {
+                maxLevelByCodeId[row.m_nether_code_id] = row.level;
+            }
+        }
+    }
+
+    private static void ResolveDifficultyMetadata(
+        MasterDataStore masterDataStore,
+        long mapId,
+        int activeDifficultyLevel,
+        out IReadOnlyList<int> availableDifficultyLevels,
+        out int difficultyErosionBonus
+    )
+    {
+        availableDifficultyLevels = Array.Empty<int>();
+        difficultyErosionBonus = 0;
+        MNetherMapDifficulties[]? rows = masterDataStore.GetCache<MNetherMapDifficulties>();
+        if (rows == null || mapId <= 0)
+            return;
+
+        var levels = new SortedSet<int>();
+        int erosionBonus = 0;
+        foreach (MNetherMapDifficulties row in rows)
+        {
+            if (row == null || row.m_nether_map_id != mapId || row.difficulty <= 0)
+                continue;
+            levels.Add(row.difficulty);
+            // NetherDifficultyType.ErosionPoint = 5; unknown row types (e.g. 6) are ignored.
+            if (row.difficulty == activeDifficultyLevel && row.type == 5 && row.parameter_1 > 0)
+                erosionBonus += row.parameter_1;
+        }
+        availableDifficultyLevels = levels.ToArray();
+        difficultyErosionBonus = erosionBonus;
     }
 
     /// <summary>
@@ -11131,16 +11608,21 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 error = "missing-m-nether-code:" + code.MNetherCodeId;
                 return false;
             }
+            int currentLevel = code.NetherCodeLevel > 0 ? code.NetherCodeLevel : Math.Max(1, code.Amount);
+            int maxLevel = rows.MaxLevelByCodeId.TryGetValue(master.id, out int knownMax) ? knownMax : 1;
+            rows.LevelEffectsByKey.TryGetValue((master.id, currentLevel), out MNetherCodeLevelEffects? levelRow);
             mapped.Add(NetherCodeRuntimeSemanticMapper.MapState(
                 master.id,
                 master.category,
-                master.effect_type,
-                master.effect_parameter_1,
-                master.effect_parameter_2,
-                master.effect_parameter_3,
+                levelRow != null ? levelRow.effect_type : master.effect_type,
+                levelRow != null ? levelRow.effect_parameter_1 : master.effect_parameter_1,
+                levelRow != null ? levelRow.effect_parameter_2 : master.effect_parameter_2,
+                levelRow != null ? levelRow.effect_parameter_3 : master.effect_parameter_3,
                 master.rarity,
-                master.power,
-                code.Amount
+                levelRow != null ? levelRow.power : master.power,
+                code.Amount,
+                isHappening: master.type == 2,
+                maxLevel: maxLevel
             ));
         }
         codes = mapped;
@@ -12039,7 +12521,48 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             mapped.Add(contentEffect);
         }
 
-        if (mapped.Count is < 1 or > 4)
+        if (part.m_nether_floor_event_part_content_id > 0 && part.m_nether_floor_event_part_amount > 0)
+        {
+            mapped.Add(new NetherEffect(
+                NetherEffectKind.OpaqueLotteryReward,
+                part.m_nether_floor_event_part_amount
+            )
+            {
+                ContentId = part.m_nether_floor_event_part_content_id,
+            });
+        }
+
+        if (mapped.Count == 0)
+        {
+            var partRow = new NetherFloorEventPartMasterRow(
+                part.id,
+                part.target_type_1,
+                part.select_parameter_1,
+                part.target_type_2,
+                part.select_parameter_2,
+                part.target_type_3,
+                part.select_parameter_3,
+                part.content_type,
+                part.content_id,
+                part.amount
+            )
+            {
+                ConditionType = part.condition_type,
+                ConditionParameter = part.condition_parameter,
+                SuccessEventPartId = part.success_event_part_id,
+                FailureEventPartId = part.failure_event_part_id,
+                LotteryContentId = part.m_nether_floor_event_part_content_id,
+                LotteryAmount = part.m_nether_floor_event_part_amount,
+            };
+            if (NetherEventNativeMapping.IsZeroEffectPart(partRow))
+            {
+                effects = [new NetherEffect(NetherEffectKind.NoOp, 0)];
+                return true;
+            }
+            detail = "invalid-event-effect-count:0";
+            return false;
+        }
+        if (mapped.Count > 4)
         {
             detail = "invalid-event-effect-count:" + mapped.Count;
             return false;
@@ -12119,14 +12642,66 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         return popupType switch
         {
             1 => MapCodeTransformPopup(registration),
-            2 => NetherRuntimePopupResult.NativeContinuation(
-                new NetherRuntimePopupContext { Kind = NetherRuntimePopupKind.CodeOffer },
-                "owned-code-list-native-replacement-continuation"
-            ),
+            2 => MapCodeReplacePopup(registration),
             _ => NetherRuntimePopupResult.Failure(
                 "owned-code-list-internal-popup-type:" + popupType
             ),
         };
+    }
+
+    private NetherRuntimePopupResult MapCodeReplacePopup(PopupRegistration registration)
+    {
+        bool hasActiveOfferFlow;
+        lock (_gate)
+            hasActiveOfferFlow = _codeSelectionFlow.SelectedCodeId > 0;
+        if (hasActiveOfferFlow)
+        {
+            return NetherRuntimePopupResult.NativeContinuation(
+                new NetherRuntimePopupContext { Kind = NetherRuntimePopupKind.CodeOffer },
+                "owned-code-list-native-replacement-continuation"
+            );
+        }
+
+        bool canCancelReplace = TryReadMember(registration.Controller, "_canCancelReplace", out object? rawCanCancel)
+            && rawCanCancel is bool cancelAllowed
+            && cancelAllowed;
+        if (canCancelReplace)
+        {
+            return NetherRuntimePopupResult.Failure(
+                "standalone-cancelable-code-replace-popup-unsupported"
+            );
+        }
+        if (!TryReadMember(registration.Controller, "_afterMNetherCodeId", out object? rawAfter)
+            || rawAfter == null
+            || !TryConvertInt64(rawAfter, out long afterCodeId)
+            || afterCodeId <= 0)
+        {
+            return NetherRuntimePopupResult.Failure("missing-standalone-code-overflow-after-id");
+        }
+
+        var removable = new HashSet<long>();
+        UserData? userData = Engine.Get<UserData>();
+        NetherDataStore? dataStore = userData?.NetherDataStore;
+        if (dataStore != null && TryResolveNetherType(dataStore, out NetherType netherType))
+        {
+            foreach (object rawCode in Enumerate(dataStore.GetPossessionNetherCodeDataEnumerable(netherType)))
+            {
+                if (rawCode is NetherCodeData code
+                    && code != null
+                    && code.MNetherCodeId > 0
+                    && code.Amount > 0
+                    && TryCanSelectAsReplaceRemoveTarget(registration.Controller, code.MNetherCodeId))
+                {
+                    removable.Add(code.MNetherCodeId);
+                }
+            }
+        }
+        return NetherRuntimePopupResult.Success(new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+            OverflowAfterCodeId = afterCodeId,
+            RemovableReplaceCodeIds = removable,
+        });
     }
 
     private NetherRuntimePopupResult MapCodeTransformPopup(PopupRegistration registration)
@@ -12173,7 +12748,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         PopupRegistration registration,
         NetherStrategyTypedSemanticProviderEvidence? typedSemanticProvider,
         NetherRuntimeManagedShopPopupCaptureFactory? managedCaptureFactory,
-        NetherSnapshotFingerprint? authoritativeSnapshotFingerprint
+        NetherSnapshotFingerprint? authoritativeSnapshotFingerprint,
+        NetherRunKind runKind = NetherRunKind.Nether1
     )
     {
         if (managedCaptureFactory != null)
@@ -12181,15 +12757,17 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 registration,
                 typedSemanticProvider,
                 managedCaptureFactory,
-                authoritativeSnapshotFingerprint
+                authoritativeSnapshotFingerprint,
+                runKind
             );
 
-        return TryMapNativeShopPopup(registration, typedSemanticProvider);
+        return TryMapNativeShopPopup(registration, typedSemanticProvider, runKind);
     }
 
     private static NetherRuntimePopupResult TryMapNativeShopPopup(
         PopupRegistration registration,
-        NetherStrategyTypedSemanticProviderEvidence? typedSemanticProvider
+        NetherStrategyTypedSemanticProviderEvidence? typedSemanticProvider,
+        NetherRunKind runKind = NetherRunKind.Nether1
     )
     {
         if (!TryReadMember(registration.Controller, "_mNetherFloorShopContentsArray", out object? rawContents) || rawContents == null)
@@ -12260,7 +12838,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         NetherShopContentMapResult mapped = NetherShopContentMapper.Map(
             rows,
             itemById,
-            typedSemanticProvider
+            typedSemanticProvider,
+            runKind
         );
         if (!mapped.IsSuccess)
             return NetherRuntimePopupResult.Failure("native-shop-map:" + mapped.Detail);
@@ -12276,7 +12855,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         PopupRegistration registration,
         NetherStrategyTypedSemanticProviderEvidence? typedSemanticProvider,
         NetherRuntimeManagedShopPopupCaptureFactory captureFactory,
-        NetherSnapshotFingerprint? authoritativeSnapshotFingerprint
+        NetherSnapshotFingerprint? authoritativeSnapshotFingerprint,
+        NetherRunKind runKind = NetherRunKind.Nether1
     )
     {
         NetherRuntimeManagedShopPopupCapture? capture;
@@ -12310,7 +12890,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         NetherShopContentMapResult mapped = NetherShopContentMapper.Map(
             capture.Contents,
             itemById,
-            typedSemanticProvider
+            typedSemanticProvider,
+            runKind
         );
         if (!mapped.IsSuccess)
             return NetherRuntimePopupResult.Failure("managed-shop-map:" + mapped.Detail);
@@ -12974,6 +13555,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private sealed record MasterRows(
         NetherRunBoundaryMasterMapResult RunBoundary,
         IReadOnlyDictionary<long, MNetherCodes> CodeById,
-        IReadOnlyDictionary<long, MItems> ItemById
+        IReadOnlyDictionary<long, MItems> ItemById,
+        IReadOnlyDictionary<(long CodeId, int Level), MNetherCodeLevelEffects> LevelEffectsByKey,
+        IReadOnlyDictionary<long, int> MaxLevelByCodeId
     );
 }
