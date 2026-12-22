@@ -13,7 +13,12 @@ namespace AutoNether.Services;
 /// </summary>
 internal static class NetherFloorActionTransactionComposer
 {
-    private readonly record struct CodeFlowRequirements(bool Transform, bool Offer, bool Invalid);
+    private readonly record struct CodeFlowRequirements(
+        bool Transform,
+        int MandatoryOfferCount,
+        bool AllowsOptionalOffer,
+        bool Invalid
+    );
 
     /// <summary>
     /// Compatibility overload for isolated policy tests and single-stage callers.  Runtime
@@ -98,6 +103,8 @@ internal static class NetherFloorActionTransactionComposer
             CommittedGoldMinimum = stage.CommittedGoldMinimum,
             CommittedKeyMinimum = stage.CommittedKeyMinimum,
             ContentId = stage.ContentId,
+            ItemId = stage.ItemId,
+            IsTreasureKey = stage.IsTreasureKey,
             ContentAmount = stage.ContentAmount,
             GoldCost = stage.GoldCost,
             CodeId = stage.CodeId,
@@ -165,57 +172,65 @@ internal static class NetherFloorActionTransactionComposer
         IReadOnlyList<NetherFloorPopupStage> stages
     )
     {
-        int firstCodeStage = -1;
-        int firstReload = -1;
+        int completedChains = 0;
+        bool inChain = false;
+        NetherFloorPopupStage? previousReload = null;
+
         for (int index = 0; index < stages.Count; index++)
         {
-            if (stages[index].PopupKind != NetherRuntimePopupKind.CodeOffer)
-                continue;
-            if (firstCodeStage < 0)
-                firstCodeStage = index;
-            if (stages[index].ActionKind == NetherActionKind.ReloadCode && firstReload < 0)
+            NetherFloorPopupStage stage = stages[index];
+            if (stage.PopupKind != NetherRuntimePopupKind.CodeOffer)
             {
-                firstReload = index;
+                // Cannot transition to another popup kind while a reload chain lacks a terminal choice.
+                if (inChain)
+                    return false;
+                continue;
             }
-        }
-        if (firstCodeStage < 0)
-            return true;
 
-        // Every CodeOffer chain has exactly one final terminal choice.  A direct Keep at the
-        // reload reserve is valid; a reroll run may use strictly increasing epochs before that
-        // one Select/Keep.  No later stage may reopen an already-terminal offer.
-        int terminalIndex = stages.Count - 1;
-        NetherFloorPopupStage terminal = stages[terminalIndex];
-        if (terminal.PopupKind != NetherRuntimePopupKind.CodeOffer
-            || terminal.ActionKind is not (NetherActionKind.SelectCode or NetherActionKind.KeepCode)
-            || stages.Count(stage => stage.PopupKind == NetherRuntimePopupKind.CodeOffer
-                && stage.ActionKind is NetherActionKind.SelectCode or NetherActionKind.KeepCode) != 1)
-        {
+            if (stage.ActionKind == NetherActionKind.ReloadCode)
+            {
+                if (!inChain)
+                {
+                    if (completedChains >= 2)
+                        return false;
+                    inChain = true;
+                    previousReload = null;
+                }
+                else if (stage.OwnerGeneration != previousReload!.OwnerGeneration
+                    || stage.Sequence != previousReload.Sequence
+                    || stage.DecisionEpoch <= previousReload.DecisionEpoch)
+                {
+                    return false;
+                }
+                previousReload = stage;
+                continue;
+            }
+
+            if (stage.ActionKind is NetherActionKind.SelectCode or NetherActionKind.KeepCode)
+            {
+                if (inChain)
+                {
+                    if (stage.OwnerGeneration != previousReload!.OwnerGeneration
+                        || stage.Sequence != previousReload.Sequence
+                        || stage.DecisionEpoch <= previousReload.DecisionEpoch)
+                    {
+                        return false;
+                    }
+                    inChain = false;
+                    previousReload = null;
+                }
+                else if (completedChains >= 2)
+                {
+                    return false;
+                }
+                completedChains++;
+                continue;
+            }
+
             return false;
         }
 
-        // With no reload, the one direct code terminal is complete as long as it is the final
-        // stage; code-change correctness is checked separately below and requires Select.
-        if (firstReload < 0)
-            return firstCodeStage == terminalIndex;
-
-        NetherFloorPopupStage? previousReload = null;
-        for (int index = firstReload; index < terminalIndex; index++)
-        {
-            NetherFloorPopupStage reload = stages[index];
-            if (reload.PopupKind != NetherRuntimePopupKind.CodeOffer
-                || reload.ActionKind != NetherActionKind.ReloadCode
-                || reload.OwnerGeneration != terminal.OwnerGeneration
-                || reload.Sequence != terminal.Sequence)
-            {
-                return false;
-            }
-            if (previousReload != null && reload.DecisionEpoch <= previousReload.DecisionEpoch)
-                return false;
-            previousReload = reload;
-        }
-
-        return previousReload != null && terminal.DecisionEpoch > previousReload.DecisionEpoch;
+        return !inChain && completedChains <= 2;
     }
 
     private static bool IsValidParent(NetherPlannedAction parent) =>
@@ -232,12 +247,23 @@ internal static class NetherFloorActionTransactionComposer
         && settlement.FloorIndex == owner.FloorIndex
         && settlement.ExpectedBeforeStatus == owner.ExpectedBeforeStatus;
 
+    private static bool IsBattleEffect(NetherEffectKind kind) =>
+        kind is NetherEffectKind.Battle
+            or NetherEffectKind.ToDamageCheckBattle
+            or NetherEffectKind.ToTimeAttackBattle;
+
+    private static bool CanOptionallyTriggerCodeOffer(NetherEffectKind kind) =>
+        kind is NetherEffectKind.ToRoulette
+            or NetherEffectKind.OpaqueLotteryReward
+            or NetherEffectKind.AddHappeningCode
+            or NetherEffectKind.Erosion;
+
     private static NetherSessionStatus GetTerminal(NetherRuntimePopupKind popupKind, NetherPlannedAction child) =>
         popupKind switch
         {
             NetherRuntimePopupKind.Event or NetherRuntimePopupKind.Recovery or NetherRuntimePopupKind.Treasure
                 when child.Kind == NetherActionKind.SelectEventOption && IsExactEventAction(child) =>
-                    child.ExpectedEffects.Any(effect => effect.Kind == NetherEffectKind.Battle)
+                    child.ExpectedEffects.Any(effect => IsBattleEffect(effect.Kind))
                         ? NetherSessionStatus.Battle
                         : NetherSessionStatus.Play,
             NetherRuntimePopupKind.Shop when child.Kind == NetherActionKind.LeaveShop => NetherSessionStatus.Play,
@@ -300,7 +326,7 @@ internal static class NetherFloorActionTransactionComposer
         && terminal == NetherSessionStatus.Battle
         && popup.Kind is NetherRuntimePopupKind.Event or NetherRuntimePopupKind.Recovery or NetherRuntimePopupKind.Treasure
         && child.Kind == NetherActionKind.SelectEventOption
-        && child.ExpectedEffects.Any(effect => effect.Kind == NetherEffectKind.Battle);
+        && child.ExpectedEffects.Any(effect => IsBattleEffect(effect.Kind));
 
     private static bool TryGetStages(NetherPlannedAction settlement, out List<NetherFloorPopupStage> stages)
     {
@@ -339,6 +365,8 @@ internal static class NetherFloorActionTransactionComposer
         )
         {
             HasExpectedErosionDelta = settlement.HasExpectedErosionDelta,
+            ItemId = settlement.ItemId,
+            IsTreasureKey = settlement.IsTreasureKey,
             ExpectedErosionDelta = settlement.ExpectedErosionDelta,
             ProjectedErosion = settlement.ProjectedErosion,
             ProjectedHpDelta = settlement.ProjectedHpDelta,
@@ -394,6 +422,8 @@ internal static class NetherFloorActionTransactionComposer
         )
         {
             HasExpectedErosionDelta = child.HasExpectedErosionDelta,
+            ItemId = child.ItemId,
+            IsTreasureKey = child.IsTreasureKey,
             ExpectedErosionDelta = child.ExpectedErosionDelta,
             ProjectedErosion = child.ProjectedErosion,
             ProjectedHpDelta = child.ProjectedHpDelta,
@@ -432,6 +462,8 @@ internal static class NetherFloorActionTransactionComposer
             CommittedGoldMinimum = stage.CommittedGoldMinimum,
             CommittedKeyMinimum = stage.CommittedKeyMinimum,
             ContentId = stage.ContentId,
+            ItemId = stage.ItemId,
+            IsTreasureKey = stage.IsTreasureKey,
             ContentAmount = stage.ContentAmount,
             GoldCost = stage.GoldCost,
             CodeId = stage.CodeId,
@@ -482,12 +514,13 @@ internal static class NetherFloorActionTransactionComposer
         if (requirements.Invalid)
             return false;
 
-        // An exact code selection is terminal for the current owned chain.  The only legal
-        // same-popup continuation is a Reload run: [Reload e0, Reload e1, ..., Select eN].
-        if (previous.PopupKind == NetherRuntimePopupKind.CodeOffer)
+        // Inside a CodeOffer reload run, the only legal continuation is the same popup
+        // instance advancing its decision epoch until a SelectCode/KeepCode terminal.
+        if (previous.PopupKind == NetherRuntimePopupKind.CodeOffer
+            && previous.ActionKind == NetherActionKind.ReloadCode)
         {
-            if (previous.ActionKind != NetherActionKind.ReloadCode
-                || next.PopupKind != NetherRuntimePopupKind.CodeOffer
+            if (next.PopupKind != NetherRuntimePopupKind.CodeOffer
+                || next.Sequence != previous.Sequence
                 || next.ActionKind is not (NetherActionKind.ReloadCode or NetherActionKind.SelectCode or NetherActionKind.KeepCode))
             {
                 return false;
@@ -495,9 +528,24 @@ internal static class NetherFloorActionTransactionComposer
         }
 
         bool hasEventStage = stages.Any(stage => stage.ActionKind == NetherActionKind.SelectEventOption);
+        NetherFloorPopupStage? lastEventStage = stages.LastOrDefault(stage => stage.ActionKind == NetherActionKind.SelectEventOption);
+        bool hasRouletteEvent = stages.Any(stage =>
+            stage.ActionKind == NetherActionKind.SelectEventOption
+            && stage.ExpectedEffects.Any(effect => effect.Kind == NetherEffectKind.ToRoulette));
         int transformStages = stages.Count(stage => stage.PopupKind == NetherRuntimePopupKind.CodeTransform
             && stage.ActionKind == NetherActionKind.TransformCode);
+        int completedOfferChains = stages.Count(stage => stage.PopupKind == NetherRuntimePopupKind.CodeOffer
+            && stage.ActionKind is NetherActionKind.SelectCode or NetherActionKind.KeepCode);
         bool hasCodeOfferStage = stages.Any(stage => stage.PopupKind == NetherRuntimePopupKind.CodeOffer);
+
+        // Multi-round Roulette (ContinueGambleRound): allow monotonic subsequent Event stages
+        // after a prior ToRoulette Event stage.
+        if (next.ActionKind == NetherActionKind.SelectEventOption)
+        {
+            return hasRouletteEvent
+                && lastEventStage != null
+                && next.Sequence > lastEventStage.Sequence;
+        }
 
         if (next.PopupKind == NetherRuntimePopupKind.CodeTransform)
         {
@@ -519,10 +567,21 @@ internal static class NetherFloorActionTransactionComposer
 
         if (next.PopupKind == NetherRuntimePopupKind.CodeOffer)
         {
-            if (hasEventStage && !requirements.Offer)
+            bool offerAllowedByEvent = requirements.MandatoryOfferCount > 0 || requirements.AllowsOptionalOffer;
+            if (hasEventStage && !offerAllowedByEvent)
                 return false;
             if (requirements.Transform && transformStages != 1)
                 return false;
+            if (completedOfferChains >= 2)
+                return false;
+            // After a terminal SelectCode/KeepCode, a second CodeOffer chain must be a distinct
+            // popup instance (strictly higher Sequence) rather than reopening the finished offer.
+            if (previous.PopupKind == NetherRuntimePopupKind.CodeOffer
+                && previous.ActionKind is NetherActionKind.SelectCode or NetherActionKind.KeepCode
+                && next.Sequence <= previous.Sequence)
+            {
+                return false;
+            }
             return next.ActionKind is NetherActionKind.ReloadCode
                 or NetherActionKind.SelectCode
                 or NetherActionKind.KeepCode;
@@ -557,7 +616,13 @@ internal static class NetherFloorActionTransactionComposer
             .ToArray();
         int transform = effects.Count(effect => effect.Kind == NetherEffectKind.AbyssCodeTransform);
         int offer = effects.Count(effect => effect.Kind == NetherEffectKind.AbyssCodeOffer);
-        return new CodeFlowRequirements(transform == 1, offer == 1, transform > 1 || offer > 1);
+        bool allowsOptionalOffer = effects.Any(effect => CanOptionallyTriggerCodeOffer(effect.Kind));
+        return new CodeFlowRequirements(
+            Transform: transform == 1,
+            MandatoryOfferCount: offer,
+            AllowsOptionalOffer: allowsOptionalOffer,
+            Invalid: transform > 1 || offer > 2
+        );
     }
 
     private static bool HasRequiredCodeFlowStages(IReadOnlyList<NetherFloorPopupStage> stages)
@@ -566,15 +631,16 @@ internal static class NetherFloorActionTransactionComposer
         if (requirements.Invalid || !HasTerminalSelectionAfterEveryReload(stages))
             return false;
 
-        int eventIndex = -1;
+        int firstEventIndex = -1;
         int transformIndex = -1;
-        int offerIndex = -1;
+        int firstOfferIndex = -1;
         int transformCount = 0;
+        int offerChains = 0;
         for (int index = 0; index < stages.Count; index++)
         {
             NetherFloorPopupStage stage = stages[index];
-            if (stage.ActionKind == NetherActionKind.SelectEventOption)
-                eventIndex = index;
+            if (stage.ActionKind == NetherActionKind.SelectEventOption && firstEventIndex < 0)
+                firstEventIndex = index;
             if (stage.PopupKind == NetherRuntimePopupKind.CodeTransform)
             {
                 if (stage.ActionKind != NetherActionKind.TransformCode || stage.ReplaceCodeId <= 0)
@@ -582,18 +648,29 @@ internal static class NetherFloorActionTransactionComposer
                 transformCount++;
                 transformIndex = index;
             }
-            if (stage.PopupKind == NetherRuntimePopupKind.CodeOffer && offerIndex < 0)
-                offerIndex = index;
+            if (stage.PopupKind == NetherRuntimePopupKind.CodeOffer)
+            {
+                if (firstOfferIndex < 0)
+                    firstOfferIndex = index;
+                if (stage.ActionKind is NetherActionKind.SelectCode or NetherActionKind.KeepCode)
+                    offerChains++;
+            }
         }
 
         if (requirements.Transform != (transformCount == 1))
             return false;
-        if (requirements.Offer != (offerIndex >= 0) && eventIndex >= 0)
+        if (requirements.Transform && transformIndex <= firstEventIndex)
             return false;
-        if (requirements.Transform && transformIndex <= eventIndex)
-            return false;
-        if (requirements.Offer
-            && (offerIndex <= eventIndex || requirements.Transform && offerIndex <= transformIndex))
+        if (firstEventIndex >= 0)
+        {
+            if (requirements.MandatoryOfferCount > 0 && offerChains < requirements.MandatoryOfferCount)
+                return false;
+            if (requirements.MandatoryOfferCount == 0 && !requirements.AllowsOptionalOffer && offerChains > 0)
+                return false;
+        }
+        if (offerChains > 0
+            && firstOfferIndex >= 0
+            && (firstOfferIndex <= firstEventIndex || requirements.Transform && firstOfferIndex <= transformIndex))
         {
             return false;
         }

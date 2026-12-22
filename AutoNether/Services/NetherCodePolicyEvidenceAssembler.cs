@@ -176,7 +176,7 @@ internal static class NetherCodePolicyEvidenceAssembler
             ActiveParty = party,
             Research = research,
             ActiveResearchFamily = activeResearch,
-            HardExcludedCodeIds = BuildHardExcludedCodeIds(snapshot, ownedMechanics, party),
+            HardExcludedCodeIds = BuildHardExcludedCodeIds(snapshot, ownedMechanics, party, settings),
             FamilyRetentionByPair = BuildFamilyRetentionEvidence(
                 snapshot,
                 party,
@@ -195,15 +195,18 @@ internal static class NetherCodePolicyEvidenceAssembler
     private static IReadOnlyList<long> BuildHardExcludedCodeIds(
         NetherSnapshot snapshot,
         IReadOnlyList<NetherStrategyNativeMechanic>? ownedMechanics,
-        IReadOnlyList<NetherStrategyPartyMember>? party
+        IReadOnlyList<NetherStrategyPartyMember>? party,
+        NetherAutoClimbSettings settings
     )
     {
         if (ownedMechanics == null)
             return Array.Empty<long>();
 
+        bool allowHighErosionRisk = snapshot.RunKind == NetherRunKind.Nether2
+            && settings.Nether2MaxErosionLimit >= 100;
         var result = new List<long>();
         foreach (NetherCodeState code in snapshot.Codes
-                     .Where(code => code != null && code.CodeId > 0 && code.PossessionAmount > 0)
+                     .Where(code => code != null && code.CodeId > 0 && code.PossessionAmount > 0 && !code.IsHappening)
                      .GroupBy(code => code.CodeId)
                      .Select(group => group.First()))
         {
@@ -221,9 +224,8 @@ internal static class NetherCodePolicyEvidenceAssembler
                 EffectSemanticsKnown = code.EffectSemanticsKnown,
             };
             NetherCodeHardEligibilityEvidence hard = MapHardEligibility(candidate, matches[0], party);
-            if (hard.IsKnown && hard.RiskRule is
-                    NetherCodeRiskRule.MinimumErosionSeventy
-                    or NetherCodeRiskRule.AdverseErosionAdjustment)
+            if (hard.IsKnown && (hard.RiskRule == NetherCodeRiskRule.AdverseErosionAdjustment
+                    || (!allowHighErosionRisk && hard.RiskRule == NetherCodeRiskRule.MinimumErosionSeventy)))
             {
                 result.Add(code.CodeId);
             }
@@ -316,20 +318,41 @@ internal static class NetherCodePolicyEvidenceAssembler
         if (ownedCodes == null || ownedCodes.CategorySkills.Count == 0)
             return candidateValue;
 
-        NetherCodeFamily[] beforeFamilies = snapshot.Codes
+        NetherCodeState[] ownedDistinct = snapshot.Codes
             .Where(code => code != null && code.PossessionAmount > 0)
             .GroupBy(code => code.CodeId)
-            .Select(group => group.First().Family)
+            .Select(group => group.First())
             .ToArray();
-        NetherCodeFamily[] afterFamilies = snapshot.Codes
-            .Where(code => code != null && code.PossessionAmount > 0
-                && code.CodeId != removalCodeId && code.CodeId != candidate.CodeId)
-            .GroupBy(code => code.CodeId)
-            .Select(group => group.First().Family)
-            .Append(candidate.Family)
-            .ToArray();
-        NetherCodeEffectiveLevels before = NetherCodePolicy.CalculateEffectiveLevels(beforeFamilies);
-        NetherCodeEffectiveLevels after = NetherCodePolicy.CalculateEffectiveLevels(afterFamilies);
+        var afterList = new List<NetherCodeState>(ownedDistinct.Length + 1);
+        bool upgradedExisting = false;
+        foreach (NetherCodeState code in ownedDistinct)
+        {
+            if (removalCodeId > 0 && code.CodeId == removalCodeId)
+                continue;
+            if (code.CodeId == candidate.CodeId)
+            {
+                afterList.Add(code with { PossessionAmount = code.PossessionAmount + 1 });
+                upgradedExisting = true;
+            }
+            else
+            {
+                afterList.Add(code);
+            }
+        }
+        if (!upgradedExisting)
+        {
+            afterList.Add(new NetherCodeState(candidate.CodeId, candidate.Family, candidate.AbilityLevel)
+            {
+                PossessionAmount = 1,
+                Category = candidate.Category,
+                Rarity = candidate.Rarity,
+                Power = candidate.Power,
+                IsKnown = candidate.IsKnown,
+                EffectSemanticsKnown = candidate.EffectSemanticsKnown,
+            });
+        }
+        NetherCodeEffectiveLevels before = NetherCodePolicy.CalculateEffectiveLevels(ownedDistinct);
+        NetherCodeEffectiveLevels after = NetherCodePolicy.CalculateEffectiveLevels(afterList);
         NetherStrategyCategorySkill[] changed = ownedCodes.CategorySkills
             .Where(skill => skill != null && skill.Counter > 0)
             .Where(skill =>

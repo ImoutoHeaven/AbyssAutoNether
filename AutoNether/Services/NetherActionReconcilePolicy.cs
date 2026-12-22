@@ -155,6 +155,7 @@ internal static class NetherActionReconcilePolicy
             if (codeStages != NetherActionOutcome.Applied)
                 return codeStages;
 
+            var eventStages = new List<NetherFloorPopupStage>();
             foreach (NetherFloorPopupStage stage in stages)
             {
                 if (stage.PopupKind is NetherRuntimePopupKind.CodeOffer
@@ -163,9 +164,29 @@ internal static class NetherActionReconcilePolicy
                 {
                     continue;
                 }
+                if (stage.PopupKind is NetherRuntimePopupKind.Event
+                    or NetherRuntimePopupKind.Recovery
+                    or NetherRuntimePopupKind.Treasure
+                    && stage.ActionKind == NetherActionKind.SelectEventOption)
+                {
+                    eventStages.Add(stage);
+                    continue;
+                }
                 NetherActionOutcome outcome = EvaluateOwnedFloorStage(stage, before, after);
                 if (outcome != NetherActionOutcome.Applied)
                     return outcome;
+            }
+            if (eventStages.Count == 1)
+            {
+                NetherActionOutcome eventOutcome = EvaluateOwnedFloorStage(eventStages[0], before, after);
+                if (eventOutcome != NetherActionOutcome.Applied)
+                    return eventOutcome;
+            }
+            else if (eventStages.Count > 1)
+            {
+                NetherActionOutcome eventOutcome = EvaluateAggregatedEventStages(eventStages, before, after);
+                if (eventOutcome != NetherActionOutcome.Applied)
+                    return eventOutcome;
             }
             return NetherActionOutcome.Applied;
         }
@@ -219,6 +240,8 @@ internal static class NetherActionReconcilePolicy
             CommittedGoldMinimum = stage.CommittedGoldMinimum,
             CommittedKeyMinimum = stage.CommittedKeyMinimum,
             ContentId = stage.ContentId,
+            ItemId = stage.ItemId,
+            IsTreasureKey = stage.IsTreasureKey,
             ContentAmount = stage.ContentAmount,
             GoldCost = stage.GoldCost,
             CodeId = stage.CodeId,
@@ -267,6 +290,106 @@ internal static class NetherActionReconcilePolicy
     )
     {
         return EvaluateEventEffects(action, before, after);
+    }
+
+    private static NetherActionOutcome EvaluateAggregatedEventStages(
+        IReadOnlyList<NetherFloorPopupStage> eventStages,
+        NetherSnapshot before,
+        NetherSnapshot after
+    )
+    {
+        var aggregatedEffects = new List<NetherEffect>();
+        bool allHaveErosionDelta = true;
+        int totalErosionDelta = 0;
+        bool allowPartialActiveDeaths = false;
+
+        foreach (NetherFloorPopupStage stage in eventStages)
+        {
+            if (stage.OptionNumber <= 0
+                || stage.ExpectedEffects == null
+                || stage.ExpectedEffects.Count == 0
+                || stage.ExpectedEffects.Any(effect => effect == null
+                    || !effect.Known
+                    || !effect.ContentKnown
+                    || effect.Kind == NetherEffectKind.Unknown
+                    || effect.Amount < 0)
+                || stage.TargetCharacterId < 0)
+            {
+                return NetherActionOutcome.Ambiguous;
+            }
+            if ((stage.EventId != 0
+                    || stage.EventPartId != 0
+                    || stage.EventCommitment != null)
+                && (stage.EventId <= 0
+                    || stage.EventPartId <= 0
+                    || stage.EventCommitment is not NetherEventCommitment commitment
+                    || !commitment.IsValid
+                    || !commitment.Matches(new NetherEventOption(
+                        stage.OptionNumber,
+                        stage.ExpectedEffects
+                    )
+                    {
+                        EventId = stage.EventId,
+                        EventPartId = stage.EventPartId,
+                        FloorId = commitment.FloorId,
+                        NodeId = commitment.NodeId,
+                        ProjectedErosion = stage.ProjectedErosion,
+                        ProjectedHpDelta = stage.ProjectedHpDelta,
+                        ProjectedNetherGold = stage.ProjectedNetherGold,
+                        ProjectedTreasureKeys = stage.ProjectedTreasureKeys,
+                        CommittedGoldMinimum = stage.CommittedGoldMinimum,
+                        CommittedKeyMinimum = stage.CommittedKeyMinimum,
+                        BattleEvidence = commitment.Battle,
+                        RewardEvidence = commitment.Reward,
+                        PartialDeathEligibility = commitment.PartialDeathEligibility,
+                        AllowsPartialActiveDeaths = commitment.AllowsPartialActiveDeaths,
+                        RankFiveKeyProcurementCommitment = commitment.RankFiveKeyProcurementCommitment,
+                        RankFiveTreasureObjective = commitment.RankFiveTreasureObjective,
+                    })))
+            {
+                return NetherActionOutcome.Ambiguous;
+            }
+            if (stage.HasExpectedErosionDelta)
+                totalErosionDelta = checked(totalErosionDelta + stage.ExpectedErosionDelta);
+            else
+                allHaveErosionDelta = false;
+            if (stage.EventCommitment?.AllowsPartialActiveDeaths == true
+                && stage.EventCommitment.PartialDeathEligibility is NetherInteractivePartialDeathEligibility partial
+                && (partial.AllowsTreasureHpPayment || partial.AllowsHpPaidEventKey))
+            {
+                allowPartialActiveDeaths = true;
+            }
+            aggregatedEffects.AddRange(stage.ExpectedEffects);
+        }
+
+        return EvaluateEventEffectsCore(
+            aggregatedEffects,
+            hasExpectedErosionDelta: allHaveErosionDelta,
+            expectedErosionDelta: totalErosionDelta,
+            eventCommitment: null,
+            allowSaturatedHealNoOp: true,
+            allowPartialActiveDeathsOverride: allowPartialActiveDeaths,
+            before,
+            after
+        );
+    }
+
+    private static bool MatchesExpectedGold(
+        int actualGold,
+        int expectedGold,
+        bool hasOpaqueOrRoulette,
+        bool hasGoldRatio
+    )
+    {
+        if (hasGoldRatio)
+        {
+            return hasOpaqueOrRoulette
+                ? actualGold >= expectedGold - 1
+                : Math.Abs(actualGold - expectedGold) <= 1;
+        }
+        return hasOpaqueOrRoulette
+            ? actualGold >= expectedGold
+            : actualGold == expectedGold;
     }
 
     private static NetherActionOutcome EvaluateEventEffects(
@@ -325,17 +448,44 @@ internal static class NetherActionReconcilePolicy
         {
             return NetherActionOutcome.Ambiguous;
         }
+        if (action.TargetCharacterId < 0)
+            return NetherActionOutcome.Ambiguous;
 
+        return EvaluateEventEffectsCore(
+            action.ExpectedEffects,
+            action.HasExpectedErosionDelta,
+            action.ExpectedErosionDelta,
+            action.EventCommitment,
+            allowSaturatedHealNoOp,
+            allowPartialActiveDeathsOverride: false,
+            before,
+            after
+        );
+    }
+
+    private static NetherActionOutcome EvaluateEventEffectsCore(
+        IReadOnlyList<NetherEffect> expectedEffects,
+        bool hasExpectedErosionDelta,
+        int expectedErosionDelta,
+        NetherEventCommitment? eventCommitment,
+        bool allowSaturatedHealNoOp,
+        bool allowPartialActiveDeathsOverride,
+        NetherSnapshot before,
+        NetherSnapshot after
+    )
+    {
         try
         {
-            bool hasOpaqueLottery = action.ExpectedEffects.Any(effect =>
+            bool hasOpaqueLottery = expectedEffects.Any(effect =>
                 effect.Kind == NetherEffectKind.OpaqueLotteryReward);
-            if (action.EventCommitment is NetherEventCommitment exactCommitment)
+            bool hasOpaqueOrRoulette = hasOpaqueLottery
+                || expectedEffects.Any(effect => effect.Kind == NetherEffectKind.ToRoulette);
+            bool hasGoldRatio = expectedEffects.Any(effect =>
+                effect.Kind == NetherEffectKind.SubNetherGoldRatio);
+            if (eventCommitment is NetherEventCommitment exactCommitment)
             {
                 bool goldOk = exactCommitment.ProjectedNetherGold is int projectedGold
-                    && (hasOpaqueLottery
-                        ? after.NetherGold >= projectedGold
-                        : after.NetherGold == projectedGold);
+                    && MatchesExpectedGold(after.NetherGold, projectedGold, hasOpaqueOrRoulette, hasGoldRatio);
                 bool keysOk = exactCommitment.ProjectedTreasureKeys is int projectedKeys
                     && (hasOpaqueLottery
                         ? after.TreasureKeyCount >= projectedKeys
@@ -344,15 +494,15 @@ internal static class NetherActionReconcilePolicy
                     return UnchangedOrAmbiguous(before, after);
             }
 
-            int erosionDelta = action.HasExpectedErosionDelta
-                ? action.ExpectedErosionDelta
-                : action.ExpectedEffects.Sum(effect => effect.Kind switch
+            int erosionDelta = hasExpectedErosionDelta
+                ? expectedErosionDelta
+                : expectedEffects.Sum(effect => effect.Kind switch
                 {
                     NetherEffectKind.Erosion => effect.Amount,
                     NetherEffectKind.ErosionHeal => -effect.Amount,
                     _ => 0,
                 });
-            int goldDelta = action.ExpectedEffects.Sum(effect => effect.Kind switch
+            int goldDelta = expectedEffects.Sum(effect => effect.Kind switch
             {
                 NetherEffectKind.NetherGoldUsed => -effect.Amount,
                 NetherEffectKind.SubNetherGoldRatio =>
@@ -360,41 +510,40 @@ internal static class NetherActionReconcilePolicy
                 NetherEffectKind.NetherGoldGain => effect.Amount,
                 _ => 0,
             });
-            int keyDelta = action.ExpectedEffects.Sum(effect => effect.Kind switch
+            int keyDelta = expectedEffects.Sum(effect => effect.Kind switch
             {
                 NetherEffectKind.TreasureKeyUsed => -effect.Amount,
                 NetherEffectKind.TreasureKeyGain => effect.Amount,
                 _ => 0,
             });
-            int hpDelta = action.ExpectedEffects.Sum(effect => effect.Kind switch
+            int hpDelta = expectedEffects.Sum(effect => effect.Kind switch
             {
                 NetherEffectKind.Heal => effect.Amount,
                 NetherEffectKind.Damage => -effect.Amount,
                 _ => 0,
             });
-            if (action.EventCommitment != null
-                && action.EventCommitment.HpDelta != hpDelta)
+            if (eventCommitment != null
+                && eventCommitment.HpDelta != hpDelta)
             {
                 return UnchangedOrAmbiguous(before, after);
             }
             bool hasHpEffect = hpDelta != 0;
-            if (action.TargetCharacterId < 0)
-                return NetherActionOutcome.Ambiguous;
 
             int expectedGold = checked(before.NetherGold + goldDelta);
             int expectedKeys = checked(before.TreasureKeyCount + keyDelta);
             bool resourcesMatch = after.ErosionPoint == checked(before.ErosionPoint + erosionDelta)
-                && (hasOpaqueLottery ? after.NetherGold >= expectedGold : after.NetherGold == expectedGold)
+                && MatchesExpectedGold(after.NetherGold, expectedGold, hasOpaqueOrRoulette, hasGoldRatio)
                 && (hasOpaqueLottery ? after.TreasureKeyCount >= expectedKeys : after.TreasureKeyCount == expectedKeys);
             if (!resourcesMatch)
                 return UnchangedOrAmbiguous(before, after);
 
             NetherInteractivePartialDeathEligibility? partialDeathEligibility =
-                action.EventCommitment?.PartialDeathEligibility;
-            bool allowPartialActiveDeaths = action.EventCommitment?.AllowsPartialActiveDeaths == true
-                && partialDeathEligibility != null
-                && (partialDeathEligibility.AllowsTreasureHpPayment
-                    || partialDeathEligibility.AllowsHpPaidEventKey);
+                eventCommitment?.PartialDeathEligibility;
+            bool allowPartialActiveDeaths = allowPartialActiveDeathsOverride
+                || (eventCommitment?.AllowsPartialActiveDeaths == true
+                    && partialDeathEligibility != null
+                    && (partialDeathEligibility.AllowsTreasureHpPayment
+                        || partialDeathEligibility.AllowsHpPaidEventKey));
             if (hasHpEffect && !HasAuthoritativeEventHpDelta(
                     before,
                     after,
@@ -404,7 +553,7 @@ internal static class NetherActionReconcilePolicy
                 ))
                 return UnchangedOrAmbiguous(before, after);
 
-            foreach (NetherEffect effect in action.ExpectedEffects)
+            foreach (NetherEffect effect in expectedEffects)
             {
                 switch (effect.Kind)
                 {
@@ -429,11 +578,11 @@ internal static class NetherActionReconcilePolicy
                     case NetherEffectKind.LimitHp:
                     case NetherEffectKind.AddRandomCode:
                     case NetherEffectKind.ToRoulette:
-                    case NetherEffectKind.ToDamageCheckBattle:
-                    case NetherEffectKind.ToTimeAttackBattle:
                     case NetherEffectKind.ChangeRoute:
                         break;
                     case NetherEffectKind.Battle:
+                    case NetherEffectKind.ToDamageCheckBattle:
+                    case NetherEffectKind.ToTimeAttackBattle:
                         if (after.Status != NetherSessionStatus.Battle)
                             return UnchangedOrAmbiguous(before, after);
                         break;
@@ -476,7 +625,17 @@ internal static class NetherActionReconcilePolicy
             }
         }
 
-        int itemDelta = GetAcquiredItemAmount(after, action.ContentId) - GetAcquiredItemAmount(before, action.ContentId);
+        if (action.IsTreasureKey)
+        {
+            int keyDelta = after.TreasureKeyCount - before.TreasureKeyCount;
+            return keyDelta == action.ContentAmount
+                && after.NetherGold == before.NetherGold - action.GoldCost
+                    ? NetherActionOutcome.Applied
+                    : UnchangedOrAmbiguous(before, after);
+        }
+
+        long reconcileItemId = action.ItemId > 0 ? action.ItemId : action.ContentId;
+        int itemDelta = GetAcquiredItemAmount(after, reconcileItemId) - GetAcquiredItemAmount(before, reconcileItemId);
         return itemDelta == action.ContentAmount
             && after.NetherGold == before.NetherGold - action.GoldCost
                 ? NetherActionOutcome.Applied
@@ -656,7 +815,7 @@ internal static class NetherActionReconcilePolicy
             or NetherRuntimePopupKind.CodeOverflowReplace);
         if (!hasAnyCodeStage)
             return NetherActionOutcome.Applied;
-        if (transforms.Length > 1 || overflowReplaces.Length > 1 || terminals.Length > 1)
+        if (transforms.Length > 1 || overflowReplaces.Length > 1 || terminals.Length > 2)
             return NetherActionOutcome.Ambiguous;
 
         if (overflowReplaces.Length == 1 && transforms.Length == 0 && terminals.Length == 0)
@@ -673,7 +832,7 @@ internal static class NetherActionReconcilePolicy
             );
         }
 
-        if (transforms.Length == 1)
+        if (transforms.Length == 1 && overflowReplaces.Length == 0 && terminals.Length <= 1)
         {
             NetherPlannedAction transform = new(NetherActionKind.TransformCode)
             {
@@ -692,7 +851,7 @@ internal static class NetherActionReconcilePolicy
             );
         }
 
-        if (terminals.Length == 1)
+        if (transforms.Length == 0 && overflowReplaces.Length == 0 && terminals.Length == 1)
         {
             NetherFloorPopupStage terminal = terminals[0];
             NetherPlannedAction action = new(terminal.ActionKind)
@@ -705,8 +864,140 @@ internal static class NetherActionReconcilePolicy
                 : EvaluateCodeKeepPortfolio(before, after);
         }
 
-        // A reload-only CodeOffer is not a terminal settlement.
-        return NetherActionOutcome.Ambiguous;
+        if (terminals.Length == 0 && transforms.Length == 0 && overflowReplaces.Length == 0)
+        {
+            // A reload-only CodeOffer is not a terminal settlement.
+            return NetherActionOutcome.Ambiguous;
+        }
+
+        return EvaluateSequentialOwnedCodeStages(stages, before, after);
+    }
+
+    private static NetherActionOutcome EvaluateSequentialOwnedCodeStages(
+        IReadOnlyList<NetherFloorPopupStage> stages,
+        NetherSnapshot before,
+        NetherSnapshot after
+    )
+    {
+        Dictionary<long, NetherCodeState>? beforeCodes = TryGetCodeMap(before);
+        Dictionary<long, NetherCodeState>? afterCodes = TryGetCodeMap(after);
+        if (beforeCodes == null || afterCodes == null)
+            return NetherActionOutcome.Ambiguous;
+
+        var working = beforeCodes.ToDictionary(
+            pair => pair.Key,
+            pair => (Level: pair.Value.PossessionAmount, MaxLevel: pair.Value.MaxLevel)
+        );
+        var forbiddenRemovedIds = new HashSet<long>();
+        long transformedOutId = 0;
+        long optionalOverflowCodeId = 0;
+        bool hasOverflowReplace = false;
+        var explicitlySelectedIds = new HashSet<long>();
+
+        foreach (NetherFloorPopupStage stage in stages)
+        {
+            if (stage.PopupKind == NetherRuntimePopupKind.CodeTransform
+                && stage.ActionKind == NetherActionKind.TransformCode)
+            {
+                if (stage.ReplaceCodeId <= 0 || !working.Remove(stage.ReplaceCodeId))
+                    return UnchangedOrAmbiguous(before, after);
+                transformedOutId = stage.ReplaceCodeId;
+                forbiddenRemovedIds.Add(stage.ReplaceCodeId);
+            }
+            else if (stage.PopupKind == NetherRuntimePopupKind.CodeOverflowReplace
+                && stage.ActionKind == NetherActionKind.CodeOverflowReplace)
+            {
+                if (stage.ReplaceCodeId <= 0 || stage.CodeId <= 0 || stage.CodeId == stage.ReplaceCodeId)
+                    return NetherActionOutcome.Ambiguous;
+                if (!working.Remove(stage.ReplaceCodeId))
+                    return UnchangedOrAmbiguous(before, after);
+                forbiddenRemovedIds.Add(stage.ReplaceCodeId);
+                optionalOverflowCodeId = stage.CodeId;
+                hasOverflowReplace = true;
+            }
+            else if (stage.PopupKind == NetherRuntimePopupKind.CodeOffer
+                && stage.ActionKind == NetherActionKind.SelectCode)
+            {
+                if (stage.CodeId <= 0)
+                    return NetherActionOutcome.Ambiguous;
+                explicitlySelectedIds.Add(stage.CodeId);
+                if (working.TryGetValue(stage.CodeId, out (int Level, int MaxLevel) existing))
+                {
+                    bool allowLevelUp = before.RunKind == NetherRunKind.Nether2 || existing.MaxLevel > 1;
+                    if (!allowLevelUp || stage.ReplaceCodeId != 0)
+                        return NetherActionOutcome.Ambiguous;
+                    working[stage.CodeId] = (existing.Level + 1, existing.MaxLevel);
+                }
+                else
+                {
+                    if (stage.ReplaceCodeId == stage.CodeId)
+                        return NetherActionOutcome.Ambiguous;
+                    if (stage.ReplaceCodeId > 0)
+                    {
+                        if (!working.Remove(stage.ReplaceCodeId))
+                            return UnchangedOrAmbiguous(before, after);
+                        forbiddenRemovedIds.Add(stage.ReplaceCodeId);
+                    }
+                    working[stage.CodeId] = (1, 1);
+                }
+            }
+        }
+
+        if (transformedOutId > 0 && afterCodes.ContainsKey(transformedOutId))
+            return UnchangedOrAmbiguous(before, after);
+        if (hasOverflowReplace
+            && optionalOverflowCodeId > 0
+            && !explicitlySelectedIds.Contains(optionalOverflowCodeId)
+            && afterCodes.TryGetValue(optionalOverflowCodeId, out NetherCodeState? overflowAfter)
+            && !working.ContainsKey(optionalOverflowCodeId)
+            && overflowAfter.PossessionAmount == 1)
+        {
+            working[optionalOverflowCodeId] = (1, overflowAfter.MaxLevel);
+        }
+        if (hasOverflowReplace
+            && forbiddenRemovedIds.Any(id => afterCodes.ContainsKey(id) && !working.ContainsKey(id)))
+        {
+            return UnchangedOrAmbiguous(before, after);
+        }
+
+        if (transformedOutId == 0)
+        {
+            if (working.Count != afterCodes.Count)
+                return UnchangedOrAmbiguous(before, after);
+            foreach ((long codeId, (int Level, int _)) in working)
+            {
+                if (!afterCodes.TryGetValue(codeId, out NetherCodeState? codeAfter)
+                    || codeAfter.PossessionAmount != Level)
+                {
+                    return UnchangedOrAmbiguous(before, after);
+                }
+            }
+            return NetherActionOutcome.Applied;
+        }
+
+        // One TransformCode output is server-assigned: either 1 new distinct ID or +1 on 1 existing ID.
+        if (afterCodes.Count == working.Count + 1)
+        {
+            long[] extra = afterCodes.Keys.Where(id => !working.ContainsKey(id)).ToArray();
+            if (extra.Length == 1
+                && working.All(pair => afterCodes.TryGetValue(pair.Key, out NetherCodeState? ca)
+                    && ca.PossessionAmount == pair.Value.Level))
+            {
+                return NetherActionOutcome.Applied;
+            }
+        }
+        if (afterCodes.Count == working.Count)
+        {
+            int leveledUp = working.Count(pair =>
+                afterCodes.TryGetValue(pair.Key, out NetherCodeState? ca)
+                && ca.PossessionAmount == pair.Value.Level + 1);
+            int unchanged = working.Count(pair =>
+                afterCodes.TryGetValue(pair.Key, out NetherCodeState? ca)
+                && ca.PossessionAmount == pair.Value.Level);
+            if (leveledUp == 1 && unchanged == working.Count - 1)
+                return NetherActionOutcome.Applied;
+        }
+        return UnchangedOrAmbiguous(before, after);
     }
 
     private static NetherActionOutcome EvaluateCodeTransform(

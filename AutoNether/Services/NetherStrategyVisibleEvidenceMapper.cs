@@ -360,6 +360,7 @@ internal sealed record NetherStrategyVisibleEvidenceCaptureRequest(
     public bool UsesCurrentNativeTreasureEventAuthority { get; init; }
     public IReadOnlyDictionary<long, long> ExtendIdByNodeId { get; init; } =
         new Dictionary<long, long>();
+    public IReadOnlyList<NetherFloorEventRelationMasterRow>? EventRelationRows { get; init; }
     public IReadOnlyDictionary<long, NetherStrategyShopInventoryCapture> ShopInventoryByNodeId { get; init; } =
         new Dictionary<long, NetherStrategyShopInventoryCapture>();
 }
@@ -597,6 +598,26 @@ internal static class NetherStrategyVisibleEvidenceMapper
             error = "event-master-row-unavailable-for-extend-id:" + extendId;
             return false;
         }
+        if (request.EventRelationRows != null && request.EventRelationRows.Count > 0)
+        {
+            HashSet<long> linkedEventIds = request.EventRelationRows
+                .Where(relation => relation.MapFloorMasterId == floor.FloorId && relation.EventId > 0)
+                .Select(relation => relation.EventId)
+                .ToHashSet();
+            if (linkedEventIds.Count > 0)
+            {
+                NetherFloorEventMasterRow[] linked = eventById.Values
+                    .Where(row => linkedEventIds.Contains(row.EventId))
+                    .OrderBy(row => row.EventId)
+                    .ToArray();
+                if (linked.Length > 0)
+                {
+                    events = linked;
+                    error = string.Empty;
+                    return true;
+                }
+            }
+        }
         events = eventById.Values.Where(row => row.MapFloorMasterId == floor.FloorId).ToArray();
         if (events.Length == 1)
         {
@@ -682,7 +703,11 @@ internal static class NetherStrategyVisibleEvidenceMapper
                         index + 1,
                         part.PartId,
                         MapEventEffects(part, semanticTiers)
-                    ),
+                    )
+                    {
+                        ConditionType = part.ConditionType,
+                        ConditionParameter = part.ConditionParameter,
+                    },
                 ],
             });
             if (part.ContentType is 30 or 31)

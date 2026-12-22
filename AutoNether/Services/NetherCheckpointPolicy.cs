@@ -114,7 +114,7 @@ internal sealed class NetherCheckpointPolicy
                 Detail = "target-reached-outside-sleep"
                     + ":current=" + snapshot.FloorLevel
                     + ":effective=" + target
-                    + ":configured=" + settings.MaxDepth
+                    + ":configured=" + settings.EffectiveMaxDepth(snapshot.RunKind)
                     + ":serverRecord=" + snapshot.MaxFloorLevel
                     + ":master=" + snapshot.MasterMaxFloorLevel,
             };

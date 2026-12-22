@@ -6675,10 +6675,8 @@ public class NetherAutoClimbControllerEndToEndTests
             if (!AutoCompleteBattleResultContinuation
                 && BattleResultReboundSnapshot != null
                 && (!BattleResultReboundSceneEntered
-                    || !NetherBattleResultReboundReadiness.IsModalReady(
-                        BattleResultReboundSnapshot.Status,
-                        BattleResultReboundPopup != null
-                    )))
+                    || (BattleResultReboundSnapshot.Status == NetherSessionStatus.Wait
+                        && BattleResultReboundPopup == null)))
             {
                 HasRegisteredFloorSelection = true;
                 return new(

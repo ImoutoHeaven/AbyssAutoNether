@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 
 namespace AutoNether.Services;
 
@@ -80,6 +81,50 @@ internal static class NetherEventNativeMapping
         && part.TargetType3 == 0 && part.SelectParameter3 == 0
         && part.ContentType == 0 && part.ContentId == 0 && part.Amount == 0
         && part.LotteryContentId == 0 && part.LotteryAmount == 0;
+
+    /// <summary>
+    /// Coalesces duplicate additive scalar target effects (e.g., live parts 20232 two
+    /// ErosionHeal(40) slots and 50063 two Heal(400) slots) while preserving first-seen order
+    /// and leaving non-scalar/reward effects untouched.
+    /// </summary>
+    public static IReadOnlyList<NetherEffect> CoalesceAdditiveScalarEffects(
+        IReadOnlyList<NetherEffect> effects
+    )
+    {
+        if (effects == null || effects.Count <= 1)
+            return effects ?? Array.Empty<NetherEffect>();
+
+        var result = new List<NetherEffect>(effects.Count);
+        var scalarIndexByKind = new Dictionary<NetherEffectKind, int>();
+        foreach (NetherEffect effect in effects)
+        {
+            if (effect != null && IsAdditiveScalarKind(effect.Kind))
+            {
+                if (scalarIndexByKind.TryGetValue(effect.Kind, out int existingIndex))
+                {
+                    NetherEffect existing = result[existingIndex];
+                    result[existingIndex] = existing with
+                    {
+                        Amount = checked(existing.Amount + effect.Amount),
+                        Known = existing.Known && effect.Known,
+                        ContentKnown = existing.ContentKnown && effect.ContentKnown,
+                    };
+                    continue;
+                }
+                scalarIndexByKind[effect.Kind] = result.Count;
+            }
+            result.Add(effect!);
+        }
+        return result;
+    }
+
+    private static bool IsAdditiveScalarKind(NetherEffectKind kind) =>
+        kind is NetherEffectKind.Heal
+            or NetherEffectKind.Damage
+            or NetherEffectKind.Erosion
+            or NetherEffectKind.ErosionHeal
+            or NetherEffectKind.NetherGoldUsed
+            or NetherEffectKind.TreasureKeyUsed;
 
     /// <summary>
     /// Exact port of MNetherFloorEventPartsExtensions.IsChoiceSelectable (RVA 0x4AC3C90).

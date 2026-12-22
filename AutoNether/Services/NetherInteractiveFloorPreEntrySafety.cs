@@ -979,14 +979,26 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
     private static bool IsExactHpPaidEventKey(IReadOnlyList<NetherEffect> effects) =>
         effects != null
         && effects.Count == 2
-        && effects.Count(effect => effect.Kind == NetherEffectKind.Damage && effect.Amount == 80) == 1
+        && effects.Count(effect => effect.Kind == NetherEffectKind.Damage && effect.Amount is 80 or 800) == 1
         && effects.Count(effect => effect.Kind == NetherEffectKind.TreasureKeyGain && effect.Amount == 1) == 1;
 
-    private static bool IsExactTreasureHpPayment(IReadOnlyList<NetherEffect> effects) =>
-        effects != null
-        && effects.Count == 1
-        && effects[0].Kind == NetherEffectKind.Damage
-        && effects[0].Amount is 40 or 80;
+    private static bool IsExactTreasureHpPayment(IReadOnlyList<NetherEffect> effects)
+    {
+        if (effects == null || effects.Count is < 1 or > 2)
+            return false;
+        int damageCount = effects.Count(effect =>
+            effect != null
+            && effect.Kind == NetherEffectKind.Damage
+            && effect.Amount is 40 or 80 or 400 or 800);
+        if (damageCount != 1)
+            return false;
+        return effects.Count == 1
+            || effects.Count(effect =>
+                effect != null
+                && effect.Kind is NetherEffectKind.OpaqueLotteryReward
+                    or NetherEffectKind.Item
+                    or NetherEffectKind.NetherGoldGain) == 1;
+    }
 
     private static NetherEventOption UnknownOption(
         long eventId,
@@ -1128,7 +1140,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             error = "invalid-event-effect-count:" + mapped.Count.ToString(CultureInfo.InvariantCulture);
             return false;
         }
-        effects = mapped;
+        effects = NetherEventNativeMapping.CoalesceAdditiveScalarEffects(mapped);
         error = string.Empty;
         return true;
     }

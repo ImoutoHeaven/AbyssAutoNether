@@ -73,19 +73,32 @@ internal static class NetherRouteHpRuleMapper
         }
     }
 
-    private static bool IsExactTreasureHpPayment(NetherInteractiveOptionProjection option) =>
-        option.AllowsPartialActiveDeaths
-        && option.HpDelta < 0
-        && option.ExpectedEffects.Count == 1
-        && option.ExpectedEffects[0].Kind == NetherEffectKind.Damage
-        && option.ExpectedEffects[0].Amount is 40 or 80;
+    private static bool IsExactTreasureHpPayment(NetherInteractiveOptionProjection option)
+    {
+        if (!option.AllowsPartialActiveDeaths
+            || option.HpDelta >= 0
+            || option.ExpectedEffects == null
+            || option.ExpectedEffects.Count is < 1 or > 2)
+        {
+            return false;
+        }
+        int damageCount = option.ExpectedEffects.Count(effect =>
+            effect.Kind == NetherEffectKind.Damage && effect.Amount is 40 or 80 or 400 or 800);
+        if (damageCount != 1)
+            return false;
+        return option.ExpectedEffects.Count == 1
+            || option.ExpectedEffects.Count(effect =>
+                effect.Kind is NetherEffectKind.OpaqueLotteryReward
+                    or NetherEffectKind.Item
+                    or NetherEffectKind.NetherGoldGain) == 1;
+    }
 
     private static bool IsExactHpPaidKeyEvent(NetherInteractiveOptionProjection option) =>
         option.AllowsPartialActiveDeaths
         && option.HpDelta < 0
         && option.ExpectedEffects.Count == 2
         && option.ExpectedEffects.Count(effect => effect.Kind == NetherEffectKind.Damage
-            && effect.Amount == 80) == 1
+            && effect.Amount is 80 or 800) == 1
         && option.ExpectedEffects.Count(effect => effect.Kind == NetherEffectKind.TreasureKeyGain
             && effect.Amount == 1) == 1;
 }

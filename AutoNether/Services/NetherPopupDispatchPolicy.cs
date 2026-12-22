@@ -543,6 +543,8 @@ internal static class NetherPopupDispatchPolicy
             Action = new NetherPlannedAction(NetherActionKind.BuyShopItem)
             {
                 ContentId = decision.ContentId,
+                ItemId = decision.ItemId,
+                IsTreasureKey = decision.IsTreasureKey,
                 ContentAmount = decision.Amount,
                 GoldCost = decision.GoldCost,
                 ShopProcurementCommitment = decision.ProcurementCommitment,

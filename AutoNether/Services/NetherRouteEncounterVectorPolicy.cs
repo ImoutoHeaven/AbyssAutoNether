@@ -277,6 +277,8 @@ internal static class NetherRouteEncounterVectorPolicy
             case NetherFloorNodeType.Treasure:
                 return ClassifyTreasure(floor.NodeId, rows);
             case NetherFloorNodeType.Event:
+            case NetherFloorNodeType.Roulette:
+            case NetherFloorNodeType.GreedAltar:
                 return ClassifyEvent(snapshot, context, floor, rows);
             default:
                 return RouteEncounterKind.None;
@@ -601,6 +603,8 @@ internal static class NetherRouteEncounterVectorPolicy
             FloorId = floor.FloorId,
             NodeId = floor.NodeId,
             RequiresExactBinding = true,
+            ConditionType = visibleOptions.Length == 1 ? visibleOptions[0].ConditionType : 0,
+            ConditionParameter = visibleOptions.Length == 1 ? visibleOptions[0].ConditionParameter : 0,
             UnknownReason = unknown ?? string.Empty,
             StrategyEvidence = strategyEvidence,
         };

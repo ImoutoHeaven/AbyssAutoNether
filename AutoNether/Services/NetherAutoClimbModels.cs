@@ -743,6 +743,8 @@ internal sealed record NetherFloorPopupStage(
 {
     /// <summary>True when erosion includes active code/category modifiers, not only raw effects.</summary>
     public bool HasExpectedErosionDelta { get; init; }
+    public long ItemId { get; init; }
+    public bool IsTreasureKey { get; init; }
     public int ExpectedErosionDelta { get; init; }
     public int ProjectedErosion { get; init; }
     public int ProjectedHpDelta { get; init; }
@@ -784,6 +786,8 @@ internal readonly record struct NetherPlannedAction(NetherActionKind Kind)
     public int CommittedGoldMinimum { get; init; }
     public int CommittedKeyMinimum { get; init; }
     public long ContentId { get; init; }
+    public long ItemId { get; init; }
+    public bool IsTreasureKey { get; init; }
     public int ContentAmount { get; init; }
     public int GoldCost { get; init; }
     public long CodeId { get; init; }

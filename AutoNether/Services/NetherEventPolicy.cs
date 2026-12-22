@@ -538,6 +538,8 @@ internal sealed record NetherShopDecision
 {
     public NetherShopDecisionKind Kind { get; init; }
     public long ContentId { get; init; }
+    public long ItemId { get; init; }
+    public bool IsTreasureKey { get; init; }
     public int Amount { get; init; }
     /// <summary>Exact server-visible NetherGold debit for a buy transaction.</summary>
     public int GoldCost { get; init; }
@@ -814,12 +816,7 @@ internal sealed class NetherEventPolicy
                     keyCandidates.Add(avoidSafeCandidate);
                     optionAudits.Add(CreateCandidateOptionAudit(avoidSafeCandidate, isRecovery: false));
                 }
-                else if (exactKeyCost == 0 && snapshot.TreasureKeyCount < 1)
-                {
-                    avoidSafeCandidates.Add(avoidSafeCandidate);
-                    optionAudits.Add(CreateCandidateOptionAudit(avoidSafeCandidate, isRecovery: false));
-                }
-                else if (snapshot.TreasureKeyCount >= 1 && exactKeyCost == 0)
+                else if (option.Effects.All(effect => effect.Kind != NetherEffectKind.TreasureKeyUsed))
                 {
                     avoidSafeCandidates.Add(avoidSafeCandidate);
                     optionAudits.Add(CreateCandidateOptionAudit(avoidSafeCandidate, isRecovery: false));
@@ -1005,6 +1002,8 @@ internal sealed class NetherEventPolicy
                     {
                         Kind = NetherShopDecisionKind.Buy,
                         ContentId = key.ContentId,
+                        ItemId = key.ItemId,
+                        IsTreasureKey = key.IsTreasureKey,
                         Amount = key.Amount,
                         GoldCost = key.Price,
                         ProcurementCommitment = commitment,
@@ -1018,10 +1017,11 @@ internal sealed class NetherEventPolicy
             if (commitment.RequiresRankFiveBag)
             {
                 // The native key child is independently actionable at 200 Gold. Only the
-                // optional late rank-five bag is subject to the floor>90/300-Gold boundary.
-                if (snapshot.FloorLevel <= 90 || snapshot.NetherGold < 300)
+                // optional late rank-five bag is subject to the floor>90/300-Gold boundary (Nether2 any floor).
+                bool floorEligible = snapshot.RunKind == NetherRunKind.Nether2 || snapshot.FloorLevel > 90;
+                if (!floorEligible || snapshot.NetherGold < 300)
                     return Finish(new NetherShopDecision { Kind = NetherShopDecisionKind.Leave });
-                NetherShopContent[] exactBags = FindExactLateShopBags(contents, commitment);
+                NetherShopContent[] exactBags = FindExactLateShopBags(contents, commitment, snapshot.RunKind);
                 if (exactBags.Length == 1 && exactBags[0].Price <= snapshot.NetherGold)
                 {
                     NetherShopContent bag = exactBags[0];
@@ -1029,6 +1029,8 @@ internal sealed class NetherEventPolicy
                     {
                         Kind = NetherShopDecisionKind.Buy,
                         ContentId = bag.ContentId,
+                        ItemId = bag.ItemId,
+                        IsTreasureKey = bag.IsTreasureKey,
                         Amount = bag.Amount,
                         GoldCost = bag.Price,
                         ProcurementCommitment = commitment,
@@ -1056,6 +1058,8 @@ internal sealed class NetherEventPolicy
         {
             Kind = NetherShopDecisionKind.Buy,
             ContentId = selected.ContentId,
+            ItemId = selected.ItemId,
+            IsTreasureKey = selected.IsTreasureKey,
             Amount = selected.Amount,
             GoldCost = selected.Price,
         });
@@ -1063,11 +1067,11 @@ internal sealed class NetherEventPolicy
 
     private static NetherShopContent[] FindExactLateShopBags(
         IReadOnlyList<NetherShopContent> contents,
-        NetherShopProcurementCommitment commitment
+        NetherShopProcurementCommitment commitment,
+        NetherRunKind runKind
     ) => contents
         .Where(content =>
-            (NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopContent(content)
-                || NetherCanonicalRewardTierProvider.IsEligibleNether2GoldBagShopContent(content))
+            NetherCanonicalRewardTierProvider.IsEligibleBagShopContent(content, runKind)
             && content.Price == commitment.BagCost
             && (commitment.BagContentId <= 0 || content.ContentId == commitment.BagContentId))
         .ToArray();
@@ -1874,8 +1878,10 @@ internal sealed class NetherEventPolicy
             snapshot.ErosionPoint,
             option.Effects,
             modifiers,
-            settings.SoftErosionLimit,
-            isMandatoryBoss: false
+            settings.EffectiveErosionLimit(snapshot.RunKind),
+            isMandatoryBoss: false,
+            snapshot.RunKind,
+            snapshot.MaxErosionPoint
         );
         // An ineligible or non-neutral deterministic branch is not proof of zero value.
         return hpValue || !projection.IsAllowed
@@ -1910,20 +1916,26 @@ internal sealed class NetherEventPolicy
 
     private static bool IsExactTreasureHpPayment(NetherEventOption option)
     {
-        if (option?.Effects == null)
+        if (option?.Effects == null || option.Effects.Count is < 1 or > 2)
             return false;
-        NetherEffect[] nonLottery = option.Effects
-            .Where(effect => effect != null && effect.Kind != NetherEffectKind.OpaqueLotteryReward)
-            .ToArray();
-        return nonLottery.Length == 1
-            && nonLottery[0].Kind == NetherEffectKind.Damage
-            && nonLottery[0].Amount is 40 or 80 or 400 or 800;
+        int damageCount = option.Effects.Count(effect =>
+            effect != null
+            && effect.Kind == NetherEffectKind.Damage
+            && effect.Amount is 40 or 80 or 400 or 800);
+        if (damageCount != 1)
+            return false;
+        return option.Effects.Count == 1
+            || option.Effects.Count(effect =>
+                effect != null
+                && effect.Kind is NetherEffectKind.OpaqueLotteryReward
+                    or NetherEffectKind.Item
+                    or NetherEffectKind.NetherGoldGain) == 1;
     }
 
     private static bool IsExactHpPaidKeyEvent(NetherEventOption option) =>
         option?.Effects != null
         && option.Effects.Count == 2
-        && option.Effects.Count(effect => effect.Kind == NetherEffectKind.Damage && effect.Amount == 80) == 1
+        && option.Effects.Count(effect => effect.Kind == NetherEffectKind.Damage && effect.Amount is 80 or 800) == 1
         && option.Effects.Count(effect => effect.Kind == NetherEffectKind.TreasureKeyGain && effect.Amount == 1) == 1;
 
     private static NetherEventOptionAudit CreateRejectedOptionAudit(

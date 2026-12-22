@@ -1453,7 +1453,7 @@ public sealed class NetherEventProductionEvidenceBindingTests
                 snapshot with
                 {
                     NetherGold = 100,
-                    AcquiredItems = [new NetherRewardItem(3001, 1)],
+                    TreasureKeyCount = snapshot.TreasureKeyCount + 1,
                 }
             )
         );

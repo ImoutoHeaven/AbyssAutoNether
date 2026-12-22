@@ -1335,7 +1335,11 @@ internal sealed record NetherStrategyVisibleEventOptionEvidence(
     int OptionNumber,
     long EventPartId,
     IReadOnlyList<NetherStrategyVisibleEventEffectEvidence> Effects
-);
+)
+{
+    public int ConditionType { get; init; }
+    public long ConditionParameter { get; init; }
+}
 
 internal sealed record NetherStrategyVisibleContentRow(
     NetherStrategyVisibleContentKind Kind,
