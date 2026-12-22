@@ -114,6 +114,7 @@ public class NetherCodeLifecyclePatchRegistrationTests
 
     [Theory]
     [InlineData("NetherAutoClimbResultPatch", "NetherRuntimeBridge.ObserveResult(__result);")]
+    [InlineData("NetherAutoClimbResultSceneRefreshPatch", "NetherRuntimeBridge.ObserveResult(__result);")]
     [InlineData("NetherAutoClimbStartStatusTaskPatch", "NetherRuntimeBridge.ObserveStartStatusTask(__instance, __result);")]
     [InlineData("NetherAutoClimbBattleResultLifecyclePatch", "NetherRuntimeBridge.ObserveBattleResultView(__instance, __result);")]
     [InlineData("NetherAutoClimbFloorEventSequenceLifecyclePatch", "NetherRuntimeBridge.ObserveFloorEventSequenceTask(__instance, __result);")]
@@ -304,6 +305,7 @@ public class NetherCodeLifecyclePatchRegistrationTests
                     NetherLifecycleInteropBindings.CodeListInitializationTask,
                     NetherNativeBindingCatalog.BattleTerminal,
                     NetherNativeBindingCatalog.ResultTask,
+                    NetherNativeBindingCatalog.ResultSceneRefreshTask,
                     NetherNativeBindingCatalog.BattleResultViewInitialization,
                     NetherNativeBindingCatalog.FloorEventSequence,
                 })

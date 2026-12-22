@@ -14,6 +14,7 @@ public static class PatchManager
         typeof(NetherBattleTerminalPatch),
         typeof(NetherAutoClimbStartStatusTaskPatch),
         typeof(NetherAutoClimbResultPatch),
+        typeof(NetherAutoClimbResultSceneRefreshPatch),
         typeof(NetherAutoClimbBattleResultLifecyclePatch),
         typeof(NetherAutoClimbFloorEventSequenceLifecyclePatch),
         typeof(NetherAutoClimbCodeListInitializationLifecyclePatch),

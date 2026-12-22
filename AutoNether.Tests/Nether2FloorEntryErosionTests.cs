@@ -789,6 +789,340 @@ public sealed class Nether2FloorEntryErosionTests
         Assert.Equal(-25, recoveryResult.WorstCaseProjection!.Value.ErosionDelta);
     }
 
+    [Fact]
+    public void Live_nether2_roulette_leave_noop_binds_against_real_visible_mapper_and_reconciles_entry_erosion()
+    {
+        // Exact Smoke Test #5 regression: Floor 1 Event 638 (Roulette) with option 1 = 80001 (ToRoulette)
+        // and option 2 = 80002 (pure zero-effect NoOp leave) entering from erosion=0 to livePopupErosion=5.
+        const long floorId = 714;
+        const long nodeId = 8589934596;
+        const long eventId = 638;
+        NetherSnapshot before = Nether2Snapshot(NetherSessionStatus.Play, floorId: 710, floorLevel: 0, erosion: 0) with
+        {
+            CurrentNodeId = 4294967299,
+            DifficultyErosionBonus = 5,
+            NetherGold = 100,
+            TreasureKeyCount = 0,
+        };
+        NetherAutoClimbSettings settings = Nether2Settings(maxErosionLimit: 99);
+        NetherFloorNode floorNode = new(floorId, 1, 0, NetherFloorNodeType.Event)
+        {
+            NodeId = nodeId,
+            ApiFloorIndex = 3,
+            IsUnlocked = true,
+        };
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                [floorNode],
+                [],
+                [],
+                [new NetherFloorEventMasterRow(eventId, 9, 1, 80001, 80002, 0, 0)],
+                [
+                    new NetherFloorEventPartMasterRow(80001, 15, 1, 0, 0, 0, 0, 0, 0, 0),
+                    new NetherFloorEventPartMasterRow(80002, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                ],
+                []
+            )
+            {
+                ExtendIdByNodeId = new Dictionary<long, long> { [nodeId] = eventId },
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        var package = new NetherStrategyEvidencePackage
+        {
+            Identity = new NetherStrategyEvidenceIdentity(1, 1, 1, before.Fingerprint),
+            Server = new NetherStrategyServerEvidence
+            {
+                RunKind = before.RunKind,
+                CurrentFloorId = before.CurrentFloorId,
+                CurrentNodeId = before.CurrentNodeId,
+                ErosionPoint = before.ErosionPoint,
+                MaxErosionPoint = before.MaxErosionPoint,
+                DifficultyLevel = before.DifficultyLevel,
+                DifficultyErosionBonus = before.DifficultyErosionBonus,
+                NetherGold = before.NetherGold,
+                TreasureKeyCount = before.TreasureKeyCount,
+            },
+            Research = NetherStrategyEvidenceComponent<NetherStrategyResearchEvidence>.Unknown("not-needed"),
+            VisibleMap = NetherStrategyEvidenceComponent<NetherStrategyVisibleMapEvidence>.Known(visibleCapture.Evidence!),
+        };
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive = BuildInteractivePreEntry(
+            before,
+            NetherFloorNodeType.Event,
+            floorId,
+            nodeId,
+            eventId,
+            eventPartId: 80002,
+            optionNumber: 2,
+            new NetherEffect(NetherEffectKind.NoOp, 0),
+            settings
+        );
+
+        NetherSnapshot popupSnapshot = before with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = floorId,
+            CurrentNodeId = nodeId,
+            FloorLevel = 1,
+            FloorIndex = 3,
+            ErosionPoint = 5,
+            MaxErosionPoint = 100,
+        };
+        var popup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Event,
+            RawFloorType = (int)NetherFloorNodeType.Event,
+            OwnerAction = NetherActionKind.SelectFloor,
+            OwnerGeneration = 31,
+            Sequence = 85,
+            FloorId = floorId,
+            NodeId = nodeId,
+            RouteOwnedNodeId = nodeId,
+            Options =
+            [
+                new NetherEventOption(1, [new NetherEffect(NetherEffectKind.ToRoulette, 1)])
+                {
+                    EventId = eventId,
+                    EventPartId = 80001,
+                    FloorId = floorId,
+                    NodeId = nodeId,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(2, [new NetherEffect(NetherEffectKind.NoOp, 0)])
+                {
+                    EventId = eventId,
+                    EventPartId = 80002,
+                    FloorId = floorId,
+                    NodeId = nodeId,
+                    RequiresExactBinding = true,
+                },
+            ],
+        };
+
+        NetherRuntimePopupContext bound = NetherEventProductionEvidenceBinding.Bind(
+            popup,
+            package,
+            interactive,
+            settings,
+            activeCodeErosion: EmptyCodeErosion(),
+            liveErosionPoint: 5,
+            liveMaxErosionPoint: 100
+        );
+
+        NetherEventOption boundLeave = Assert.Single(bound.Options, o => o.EventPartId == 80002);
+        Assert.NotNull(boundLeave.StrategyEvidence);
+        Assert.True(boundLeave.StrategyEvidence!.IsKnown, boundLeave.UnknownReason);
+        Assert.Equal(string.Empty, boundLeave.UnknownReason);
+
+        NetherEventCommitment commitment = Assert.Single(bound.ExpectedEventCommitments).Value;
+        Assert.Equal(5, commitment.ProjectedErosion);
+
+        NetherPopupDispatchDecision dispatch = NetherPopupDispatchPolicy.Decide(
+            popupSnapshot,
+            bound,
+            settings,
+            EmptyCodeErosion()
+        );
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
+        Assert.Equal(2, dispatch.Action.OptionNumber);
+        Assert.Equal(5, dispatch.Action.PreStageErosionPoint);
+        Assert.Equal(0, dispatch.Action.ExpectedErosionDelta);
+        Assert.Equal(5, dispatch.Action.ProjectedErosion);
+
+        NetherPlannedAction selectFloor = new(NetherActionKind.SelectFloor)
+        {
+            FloorId = floorId,
+            FloorLevel = 1,
+            FloorIndex = 3,
+            ExpectedBeforeStatus = NetherSessionStatus.Play,
+            ExpectedAfterStatus = NetherSessionStatus.Play,
+        };
+        Assert.True(
+            NetherFloorActionTransactionComposer.TryCompose(
+                selectFloor,
+                selectFloor,
+                bound,
+                dispatch.Action,
+                out NetherPlannedAction composed
+            )
+        );
+
+        NetherSnapshot after = popupSnapshot with { Status = NetherSessionStatus.Play };
+        Assert.Equal(
+            NetherActionOutcome.Applied,
+            NetherActionReconcilePolicy.Evaluate(composed, before, after)
+        );
+    }
+
+    [Fact]
+    public void Visible_option_matching_accepts_coalesced_duplicate_additive_scalar_parts_and_rejects_mismatch_or_overflow()
+    {
+        // Live MasterData duplicate-slot parts: 20232 (two ErosionHeal(40) -> 80) and 50063 (two Heal(400) -> 800).
+        const long floorId = 720;
+        const long nodeId = 20001;
+        const long eventId = 650;
+        NetherSnapshot snapshot = Nether2Snapshot(NetherSessionStatus.Play, floorId: 710, floorLevel: 1, erosion: 90) with
+        {
+            CurrentNodeId = 10000,
+            NetherGold = 100,
+        };
+        NetherAutoClimbSettings settings = Nether2Settings(maxErosionLimit: 99);
+        NetherFloorNode floorNode = new(floorId, 2, 0, NetherFloorNodeType.Event)
+        {
+            NodeId = nodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+        };
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                [floorNode],
+                [],
+                [],
+                [new NetherFloorEventMasterRow(eventId, 9, 1, 20232, 50063, 0, 0)],
+                [
+                    new NetherFloorEventPartMasterRow(20232, 4, 40, 4, 40, 0, 0, 0, 0, 0),
+                    new NetherFloorEventPartMasterRow(50063, 1, 400, 1, 400, 0, 0, 0, 0, 0),
+                ],
+                []
+            )
+            {
+                ExtendIdByNodeId = new Dictionary<long, long> { [nodeId] = eventId },
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        var package = new NetherStrategyEvidencePackage
+        {
+            Identity = new NetherStrategyEvidenceIdentity(1, 1, 1, snapshot.Fingerprint),
+            Server = new NetherStrategyServerEvidence
+            {
+                RunKind = snapshot.RunKind,
+                CurrentFloorId = snapshot.CurrentFloorId,
+                CurrentNodeId = snapshot.CurrentNodeId,
+                ErosionPoint = snapshot.ErosionPoint,
+                MaxErosionPoint = snapshot.MaxErosionPoint,
+                NetherGold = snapshot.NetherGold,
+            },
+            Research = NetherStrategyEvidenceComponent<NetherStrategyResearchEvidence>.Unknown("not-needed"),
+            VisibleMap = NetherStrategyEvidenceComponent<NetherStrategyVisibleMapEvidence>.Known(visibleCapture.Evidence!),
+        };
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive20232 = BuildInteractivePreEntry(
+            snapshot,
+            NetherFloorNodeType.Event,
+            floorId,
+            nodeId,
+            eventId,
+            eventPartId: 20232,
+            optionNumber: 1,
+            new NetherEffect(NetherEffectKind.ErosionHeal, 80),
+            settings
+        );
+
+        // Coalesced option matches two raw ErosionHeal(40) visible slots cleanly.
+        NetherRuntimePopupContext boundMatch = NetherEventProductionEvidenceBinding.Bind(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                FloorId = floorId,
+                NodeId = nodeId,
+                RouteOwnedNodeId = nodeId,
+                Options =
+                [
+                    new NetherEventOption(1, [new NetherEffect(NetherEffectKind.ErosionHeal, 80)])
+                    {
+                        EventId = eventId,
+                        EventPartId = 20232,
+                        FloorId = floorId,
+                        NodeId = nodeId,
+                        RequiresExactBinding = true,
+                    },
+                ],
+            },
+            package,
+            interactive20232,
+            settings
+        );
+        Assert.NotNull(boundMatch.Options[0].StrategyEvidence);
+        Assert.True(boundMatch.Options[0].StrategyEvidence!.IsKnown, boundMatch.Options[0].UnknownReason);
+
+        // Wrong coalesced sum fails closed.
+        NetherRuntimePopupContext boundMismatch = NetherEventProductionEvidenceBinding.Bind(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                FloorId = floorId,
+                NodeId = nodeId,
+                RouteOwnedNodeId = nodeId,
+                Options =
+                [
+                    new NetherEventOption(1, [new NetherEffect(NetherEffectKind.ErosionHeal, 40)])
+                    {
+                        EventId = eventId,
+                        EventPartId = 20232,
+                        FloorId = floorId,
+                        NodeId = nodeId,
+                        RequiresExactBinding = true,
+                    },
+                ],
+            },
+            package,
+            interactive20232,
+            settings
+        );
+        Assert.NotNull(boundMismatch.Options[0].StrategyEvidence);
+        Assert.False(boundMismatch.Options[0].StrategyEvidence!.IsKnown);
+
+        // Adversarial overflow in duplicate scalar visible slots fails closed without throwing.
+        NetherStrategyVisibleEvidenceCaptureResult overflowCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                [floorNode],
+                [],
+                [],
+                [new NetherFloorEventMasterRow(eventId, 9, 1, 20232, 0, 0, 0)],
+                [new NetherFloorEventPartMasterRow(20232, 4, int.MaxValue, 4, 1, 0, 0, 0, 0, 0)],
+                []
+            )
+            {
+                ExtendIdByNodeId = new Dictionary<long, long> { [nodeId] = eventId },
+            }
+        );
+        Assert.True(overflowCapture.IsSuccess, overflowCapture.Detail);
+        NetherStrategyEvidencePackage overflowPackage = package with
+        {
+            VisibleMap = NetherStrategyEvidenceComponent<NetherStrategyVisibleMapEvidence>.Known(overflowCapture.Evidence!),
+        };
+        NetherRuntimePopupContext boundOverflow = NetherEventProductionEvidenceBinding.Bind(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                FloorId = floorId,
+                NodeId = nodeId,
+                RouteOwnedNodeId = nodeId,
+                Options =
+                [
+                    new NetherEventOption(1, [new NetherEffect(NetherEffectKind.ErosionHeal, 80)])
+                    {
+                        EventId = eventId,
+                        EventPartId = 20232,
+                        FloorId = floorId,
+                        NodeId = nodeId,
+                        RequiresExactBinding = true,
+                    },
+                ],
+            },
+            overflowPackage,
+            interactive20232,
+            settings
+        );
+        Assert.NotNull(boundOverflow.Options[0].StrategyEvidence);
+        Assert.False(boundOverflow.Options[0].StrategyEvidence!.IsKnown);
+    }
+
     private static NetherAutoClimbSettings Nether2Settings(int maxErosionLimit = 250) => new()
     {
         StrategyMode = NetherStrategyMode.Equipment,

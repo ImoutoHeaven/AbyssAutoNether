@@ -66,6 +66,35 @@ internal static class NetherAutoClimbResultPatch
 }
 
 /// <summary>
+/// IL2CPP inlines <c>Project.NetherTop.Result.SubViewController.CreateNetherResultModelAsync</c>
+/// (and <c>UpdateViewAsync</c>) directly into their state-machine <c>MoveNext</c> callers,
+/// bypassing <see cref="NetherAutoClimbResultPatch"/> on live builds.  The virtual
+/// <c>Project.NetherTop.Result.SubScene.OnRefreshAsync</c> override is never inlined and awaits
+/// <c>UpdateViewAsync</c> through <c>RequestNetherResultAsync</c> and <c>NetherDataStore.Apply</c>.
+/// </summary>
+[HarmonyPatch]
+internal static class NetherAutoClimbResultSceneRefreshPatch
+{
+    private static MethodBase TargetMethod() =>
+        NetherNativeBindingCatalog.ResolveRequiredMethod(NetherNativeBindingCatalog.ResultSceneRefreshTask);
+
+    [HarmonyPostfix]
+    private static void Postfix(ref UniTask __result)
+    {
+        try
+        {
+            // Preserve() memoizes the pooled UniTask so native await does not recycle its token before polling.
+            __result = __result.Preserve();
+            NetherRuntimeBridge.ObserveResult(__result);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("[F12][AutoNether] native result scene refresh observation failed: " + ex);
+        }
+    }
+}
+
+/// <summary>
 /// Restores the battle-scoped Auto/speed lease while BottomRightView still owns its exact
 /// IIngameUserSettings instance. The ordinary lifecycle postfix unbinds it after OnDestroy.
 /// </summary>

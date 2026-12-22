@@ -12601,6 +12601,18 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return false;
         }
 
+        try
+        {
+            mapped = new List<NetherEffect>(
+                NetherEventNativeMapping.CoalesceAdditiveScalarEffects(mapped)
+            );
+        }
+        catch (OverflowException)
+        {
+            detail = "managed-event-effect-overflow";
+            return false;
+        }
+
         if (part.ContentType != 0)
         {
             if (part.Amount < 0)
@@ -12651,7 +12663,29 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             mapped.Add(contentEffect);
         }
 
-        if (mapped.Count is < 1 or > 4)
+        if (mapped.Count == 0)
+        {
+            var partRow = new NetherFloorEventPartMasterRow(
+                part.Id,
+                part.TargetType1,
+                part.SelectParameter1,
+                part.TargetType2,
+                part.SelectParameter2,
+                part.TargetType3,
+                part.SelectParameter3,
+                part.ContentType,
+                part.ContentId,
+                part.Amount
+            );
+            if (NetherEventNativeMapping.IsZeroEffectPart(partRow))
+            {
+                effects = [new NetherEffect(NetherEffectKind.NoOp, 0)];
+                return true;
+            }
+            detail = "invalid-managed-event-effect-count:0";
+            return false;
+        }
+        if (mapped.Count > 4)
         {
             detail = "invalid-managed-event-effect-count:" + mapped.Count;
             return false;
@@ -13047,9 +13081,25 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return false;
         }
 
-        mapped = new List<NetherEffect>(
-            NetherEventNativeMapping.CoalesceAdditiveScalarEffects(mapped)
-        );
+        try
+        {
+            mapped = new List<NetherEffect>(
+                NetherEventNativeMapping.CoalesceAdditiveScalarEffects(mapped)
+            );
+        }
+        catch (OverflowException)
+        {
+            effects =
+            [
+                new NetherEffect(NetherEffectKind.Unknown, 0)
+                {
+                    Known = false,
+                    ContentKnown = false,
+                },
+            ];
+            detail = "event-effect-overflow";
+            return false;
+        }
 
         if (part.content_type != 0)
         {

@@ -109,6 +109,18 @@ internal static class NetherNativeBindingCatalog
         UniTask
     );
 
+    public static NetherInteropPatchBinding ResultSceneRefreshTask { get; } = Instance(
+        "Project.NetherTop.Result.SubScene",
+        "OnRefreshAsync",
+        new[]
+        {
+            "Project.ISubService",
+            "Project.SubSceneParamBase",
+            "Il2CppSystem.Threading.CancellationToken",
+        },
+        UniTask
+    );
+
     public static NetherInteropPatchBinding BattleResultViewInitialization { get; } = Instance(
         NetherBattleResultNextNativeBinding.ControllerTypeName,
         NetherBattleResultNextNativeBinding.InitializeViewDescriptor
@@ -303,6 +315,7 @@ internal static class NetherNativeBindingCatalog
                 BattleStartTask,
                 BattleTerminal,
                 ResultTask,
+                ResultSceneRefreshTask,
                 BattleResultViewInitialization,
                 FloorEventSequence,
                 FloorEventSequenceStateMachineMoveNext,

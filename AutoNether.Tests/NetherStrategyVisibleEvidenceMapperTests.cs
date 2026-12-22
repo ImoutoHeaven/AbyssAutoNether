@@ -625,6 +625,84 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
         Assert.Equal(NetherCanonicalRewardTier.Unknown, item.CanonicalRewardTier);
     }
 
+    [Fact]
+    public void Zero_effect_noop_event_part_maps_as_present_known_noop_for_visible_and_encounter_vector_evidence()
+    {
+        // Live Nether2 Roulette event 638: option 1 = 80001 (ToRoulette), option 2 = 80002 (pure NoOp leave).
+        NetherFloorNode floor = Floor(714, 10003, NetherFloorNodeType.Event);
+        NetherStrategyVisibleEvidenceCaptureResult result = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                [floor],
+                [],
+                [],
+                [new NetherFloorEventMasterRow(638, 9, 1, 80001, 80002, 0, 0)],
+                [
+                    new NetherFloorEventPartMasterRow(80001, 15, 1, 0, 0, 0, 0, 0, 0, 0),
+                    new NetherFloorEventPartMasterRow(80002, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                ],
+                []
+            )
+            {
+                ExtendIdByNodeId = new Dictionary<long, long> { [floor.NodeId] = 638 },
+            }
+        );
+
+        Assert.True(result.IsSuccess, result.Detail);
+        NetherStrategyVisibleContentRow leaveRow = Assert.Single(
+            result.Evidence!.ContentRows,
+            row => row.Kind == NetherStrategyVisibleContentKind.Event && row.EventPartId == 80002
+        );
+        Assert.True(leaveRow.IsKnown);
+        NetherStrategyVisibleEventOptionEvidence leaveOption = Assert.Single(leaveRow.EventOptions);
+        Assert.Equal(2, leaveOption.OptionNumber);
+        NetherStrategyVisibleEventEffectEvidence presentEffect = Assert.Single(
+            leaveOption.Effects,
+            effect => effect.IsPresent
+        );
+        Assert.Equal(NetherEffectKind.NoOp, presentEffect.EffectKind);
+        Assert.True(presentEffect.IsKnown);
+        Assert.Equal(0, presentEffect.Amount);
+        Assert.Equal(0, presentEffect.ContentId);
+
+        // Encounter vector evaluation must also see the present NoOp effect instead of invalid-event-effect-count.
+        var snapshot = new NetherSnapshot
+        {
+            RunKind = NetherRunKind.Nether2,
+            CurrentFloorId = 710,
+            CurrentNodeId = 10000,
+            FloorLevel = 0,
+            ErosionPoint = 0,
+            MaxErosionPoint = 100,
+            NetherGold = 100,
+            Floors = [floor],
+        };
+        var context = new NetherRouteSafetyContext
+        {
+            VisibleMap = result.Evidence,
+        };
+        var horizon = new NetherRouteHorizonSafetyEvaluation
+        {
+            IsEligible = true,
+            HorizonSteps =
+            [
+                new NetherRouteHorizonStep(
+                    floor.NodeId,
+                    floor.NodeType,
+                    0,
+                    null,
+                    Array.Empty<NetherErosionModifier>()
+                ),
+            ],
+        };
+        NetherRouteEncounterVector vector = NetherRouteEncounterVectorPolicy.Build(
+            snapshot,
+            context,
+            floor,
+            horizon
+        );
+        Assert.True(vector.IsKnown, vector.UnknownReason);
+    }
+
     private static NetherFloorNode Floor(long masterId, long nodeId, NetherFloorNodeType type) =>
         new(masterId, 20, 0, type)
         {

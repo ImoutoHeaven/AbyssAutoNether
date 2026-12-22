@@ -664,18 +664,44 @@ internal static class NetherEventProductionEvidenceBinding
         {
             return false;
         }
-        NetherStrategyVisibleEventEffectEvidence[] visibleEffects = visibleOption.Effects
+        NetherStrategyVisibleEventEffectEvidence[] presentVisibleEffects = visibleOption.Effects
             .Where(effect => effect.IsPresent)
             .ToArray();
-        if (visibleEffects.Length != option.Effects.Count)
-            return false;
-        for (int index = 0; index < option.Effects.Count; index++)
+        var canonicalVisible = new List<NetherEffect>(presentVisibleEffects.Length);
+        foreach (NetherStrategyVisibleEventEffectEvidence actual in presentVisibleEffects)
         {
-            NetherEffect expected = option.Effects[index];
-            NetherStrategyVisibleEventEffectEvidence actual = visibleEffects[index];
             if (!actual.IsKnown
-                || expected == null
-                || expected.Kind != actual.EffectKind
+                || actual.EffectKind == NetherEffectKind.Unknown
+                || actual.Amount is < 0 or > int.MaxValue)
+            {
+                return false;
+            }
+            canonicalVisible.Add(new NetherEffect(actual.EffectKind, checked((int)actual.Amount))
+            {
+                ContentId = actual.ContentId,
+            });
+        }
+
+        IReadOnlyList<NetherEffect> visibleEffects;
+        IReadOnlyList<NetherEffect> optionEffects;
+        try
+        {
+            visibleEffects = NetherEventNativeMapping.CoalesceAdditiveScalarEffects(canonicalVisible);
+            optionEffects = NetherEventNativeMapping.CoalesceAdditiveScalarEffects(option.Effects);
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
+
+        if (visibleEffects.Count != optionEffects.Count)
+            return false;
+        for (int index = 0; index < optionEffects.Count; index++)
+        {
+            NetherEffect expected = optionEffects[index];
+            NetherEffect actual = visibleEffects[index];
+            if (expected == null
+                || expected.Kind != actual.Kind
                 || expected.Amount != actual.Amount
                 || expected.ContentId != actual.ContentId)
             {

@@ -581,7 +581,20 @@ internal static class NetherRouteEncounterVectorPolicy
                     continue;
                 effects.Add(MapEventEffect(effect, row, visibleRows));
             }
-            if (effects.Count is < 1 or > 4)
+            if (unknown == null)
+            {
+                try
+                {
+                    effects = new List<NetherEffect>(
+                        NetherEventNativeMapping.CoalesceAdditiveScalarEffects(effects)
+                    );
+                }
+                catch (OverflowException)
+                {
+                    unknown = "event-effect-overflow";
+                }
+            }
+            if (unknown == null && effects.Count is < 1 or > 4)
                 unknown = "invalid-event-effect-count";
         }
         if (unknown != null)

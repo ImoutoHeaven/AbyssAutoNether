@@ -856,7 +856,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                 )
                 {
                     EffectKind = NetherEffectKind.NoOp,
-                    IsPresent = false,
+                    IsPresent = true,
                     IsKnown = true,
                 };
             }

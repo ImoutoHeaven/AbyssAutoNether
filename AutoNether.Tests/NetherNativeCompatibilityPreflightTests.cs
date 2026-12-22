@@ -112,7 +112,7 @@ public sealed class NetherNativeCompatibilityPreflightTests
             NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
 
         Assert.True(report.IsCompatible, string.Join(Environment.NewLine, report.Failures));
-        Assert.Equal(67, report.CheckedMethodCount);
+        Assert.Equal(68, report.CheckedMethodCount);
         Assert.Equal(22, report.CheckedGeneratedMethodCount);
         Assembly project = packaged.Assemblies.Single(assembly => assembly.GetName().Name == "Project");
         Assert.NotNull(project.GetType(NetherNativeBindingCatalog.AbyssCodeLevelUpControllerType)!
