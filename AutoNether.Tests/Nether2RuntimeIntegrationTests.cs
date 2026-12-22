@@ -441,39 +441,6 @@ public sealed class Nether2RuntimeIntegrationTests
     }
 
     [Fact]
-    public void Continue_gamble_round_observation_advances_live_event_popup_sequence()
-    {
-        var bridge = new NetherRuntimeBridge();
-        try
-        {
-            var controller = new object();
-            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
-            object reg = Activator.CreateInstance(
-                regType,
-                [controller, new object(), null, 10L, NetherActionKind.SelectFloor, 1L, 1L, true]
-            )!;
-            FieldInfo eventField = typeof(NetherRuntimeBridge).GetField("_eventPopup", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            FieldInfo seqField = typeof(NetherRuntimeBridge).GetField("_popupSequence", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            seqField.SetValue(bridge, 10L);
-            eventField.SetValue(bridge, reg);
-
-            MethodInfo observe = typeof(NetherRuntimeBridge).GetMethod(
-                "ObserveContinueGambleRoundCore",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )!;
-            observe.Invoke(bridge, [controller]);
-
-            object updated = eventField.GetValue(bridge)!;
-            long updatedSequence = (long)regType.GetProperty("Sequence")!.GetValue(updated)!;
-            Assert.Equal(11L, updatedSequence);
-        }
-        finally
-        {
-            bridge.ClearRegistrations();
-        }
-    }
-
-    [Fact]
     public void Continue_runtime_coordinator_passes_nether2_run_kind_for_free_stack_settlement()
     {
         var state = new NetherAutoClimbStateMachine();
@@ -691,6 +658,450 @@ public sealed class Nether2RuntimeIntegrationTests
         {
             bridge.ClearRegistrations();
         }
+    }
+
+    [Theory]
+    [InlineData("BattleSettlement")]
+    [InlineData("RecoveredCodeOffer")]
+    public void Battle_result_and_recovered_code_coordinator_handles_overflow_replace_with_zero_candidates(
+        string ownerActionName
+    )
+    {
+        NetherActionKind ownerAction = Enum.Parse<NetherActionKind>(ownerActionName);
+        var coordinator = new NetherBattleResultCodeCoordinator(expectedOwnerAction: ownerAction);
+        NetherSnapshot snapshot = CreateNether2Snapshot(erosion: 40) with
+        {
+            CodeCapacity = 2,
+            Codes =
+            [
+                new NetherCodeState(10001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 10, IsKnown = true },
+                new NetherCodeState(10002, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 50, IsKnown = true },
+            ],
+        };
+        var overflowPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+            RuntimeGeneration = 1,
+            OwnerAction = ownerAction,
+            OwnerGeneration = 9,
+            Sequence = 42,
+            OverflowAfterCodeId = 20001,
+            RemovableReplaceCodeIds = new HashSet<long> { 10001, 10002 },
+        };
+        var driver = new FakeBattleResultCodeDriver(snapshot)
+        {
+            Candidates = new NetherRuntimeCodeCandidatesResult(Array.Empty<NetherCodeCandidate>(), true, string.Empty),
+            PopupResult = NetherRuntimePopupResult.Success(overflowPopup),
+            PollStep = NetherBattleResultCodeNativeStep.ReloadReady("code-overflow-replace-completed"),
+        };
+
+        // Tick 1: dispatches forced overflow replace despite 0 candidates.
+        NetherBattleResultCodeStep tick1 = coordinator.Pump(driver, CreateNether2Settings(200), lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherBattleResultCodeStepKind.AwaitingNative, tick1.Kind);
+        Assert.NotNull(driver.InvokedAction);
+        Assert.Equal(NetherActionKind.CodeOverflowReplace, driver.InvokedAction!.Value.Kind);
+        Assert.Equal(20001, driver.InvokedAction.Value.CodeId);
+        Assert.Equal(10001, driver.InvokedAction.Value.ReplaceCodeId);
+
+        // Tick 2: native poll finishes overflow replace -> ReloadReady resets _nativeInFlight.
+        NetherBattleResultCodeStep tick2 = coordinator.Pump(driver, CreateNether2Settings(200), lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherBattleResultCodeStepKind.ReloadReady, tick2.Kind);
+
+        // Tick 3: popup gone and still 0 candidates -> completes cleanly without deadlock.
+        driver.PopupResult = NetherRuntimePopupResult.Pending(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOffer,
+                RuntimeGeneration = 1,
+                OwnerAction = ownerAction,
+                OwnerGeneration = 9,
+                Sequence = 0,
+            },
+            "awaiting-code-select"
+        );
+        NetherBattleResultCodeStep tick3 = coordinator.Pump(driver, CreateNether2Settings(200), lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherBattleResultCodeStepKind.Completed, tick3.Kind);
+        Assert.Equal("battle-result-no-code-offer", tick3.Detail);
+    }
+
+    [Fact]
+    public void Battle_result_code_coordinator_handles_overflow_replace_then_code_offer()
+    {
+        var coordinator = new NetherBattleResultCodeCoordinator(expectedOwnerAction: NetherActionKind.BattleSettlement);
+        NetherSnapshot snapshot = CreateNether2Snapshot(erosion: 40) with
+        {
+            CodeCapacity = 2,
+            Codes =
+            [
+                new NetherCodeState(10001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 10, IsKnown = true },
+                new NetherCodeState(10002, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 50, IsKnown = true },
+            ],
+        };
+        var overflowPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+            RuntimeGeneration = 1,
+            OwnerAction = NetherActionKind.BattleSettlement,
+            OwnerGeneration = 5,
+            Sequence = 10,
+            OverflowAfterCodeId = 20001,
+            RemovableReplaceCodeIds = new HashSet<long> { 10001, 10002 },
+        };
+        var driver = new FakeBattleResultCodeDriver(snapshot)
+        {
+            Candidates = new NetherRuntimeCodeCandidatesResult(
+                [new NetherCodeCandidate(30001, NetherCodeFamily.Rush, 1) { IsKnown = true }],
+                true,
+                string.Empty
+            ),
+            PopupResult = NetherRuntimePopupResult.Success(overflowPopup),
+            PollStep = NetherBattleResultCodeNativeStep.ReloadReady("code-overflow-replace-completed"),
+        };
+
+        NetherBattleResultCodeStep tick1 = coordinator.Pump(driver, CreateNether2Settings(200), lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherBattleResultCodeStepKind.AwaitingNative, tick1.Kind);
+        Assert.Equal(NetherActionKind.CodeOverflowReplace, driver.InvokedAction!.Value.Kind);
+
+        NetherBattleResultCodeStep tick2 = coordinator.Pump(driver, CreateNether2Settings(200), lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherBattleResultCodeStepKind.ReloadReady, tick2.Kind);
+
+        // Next tick sees the pending CodeOffer popup and awaits it cleanly.
+        driver.PopupResult = NetherRuntimePopupResult.Pending(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOffer,
+                RuntimeGeneration = 1,
+                OwnerAction = NetherActionKind.BattleSettlement,
+                OwnerGeneration = 5,
+                Sequence = 11,
+            },
+            "code-offer-pending"
+        );
+        NetherBattleResultCodeStep tick3 = coordinator.Pump(driver, CreateNether2Settings(200), lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherBattleResultCodeStepKind.AwaitingPopup, tick3.Kind);
+    }
+
+    [Fact]
+    public void Try_get_battle_result_and_recovered_code_popup_surfaces_initializing_standalone_overflow_replace()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            void SetField(string name, object? value) =>
+                typeof(NetherRuntimeBridge).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(bridge, value);
+
+            var controller = new FakeOverflowPopupController(popupType: 2, canCancelReplace: false, afterMNetherCodeId: 20001);
+            SetField("_runtimeGeneration", 3L);
+
+            // BattleSettlement owner with only _codeListPopup registered (no _codeSelectPopup):
+            // TryGetBattleResultCodePopup routes _codeListPopup into TryMapPopupRegistration instead
+            // of returning pending/missing CodeOffer.
+            SetField("_battleResultCodeGeneration", 8L);
+            object battleReg = Activator.CreateInstance(
+                regType,
+                [controller, new object(), null, 12L, NetherActionKind.BattleSettlement, 8L, 3L, true]
+            )!;
+            SetField("_codeListPopup", battleReg);
+            NetherRuntimePopupResult battlePopup = bridge.TryGetBattleResultCodePopup();
+            Assert.False(battlePopup.IsSuccess);
+            Assert.StartsWith("unsupported-native-popup-controller:", battlePopup.Detail);
+
+            // MapCodeReplacePopup itself gates on PollCodeListInitializationTask and returns
+            // Pending(CodeOverflowReplace) with the full owner tuple.
+            MethodInfo mapReplace = typeof(NetherRuntimeBridge).GetMethod(
+                "MapCodeReplacePopup",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            NetherRuntimePopupResult mappedBattle = (NetherRuntimePopupResult)mapReplace.Invoke(bridge, [battleReg])!;
+            Assert.True(mappedBattle.IsPending);
+            Assert.Equal(NetherRuntimePopupKind.CodeOverflowReplace, mappedBattle.Popup!.Kind);
+            Assert.Equal(NetherActionKind.BattleSettlement, mappedBattle.Popup.OwnerAction);
+            Assert.Equal(8L, mappedBattle.Popup.OwnerGeneration);
+            Assert.Equal(12L, mappedBattle.Popup.Sequence);
+            Assert.StartsWith("code-list-initializing:", mappedBattle.Detail);
+
+            // RecoveredCodeOffer owner with only _codeListPopup registered.
+            SetField("_startStatusCodeGeneration", 11L);
+            object recoveredReg = Activator.CreateInstance(
+                regType,
+                [controller, new object(), null, 15L, NetherActionKind.RecoveredCodeOffer, 11L, 3L, true]
+            )!;
+            SetField("_codeListPopup", recoveredReg);
+            NetherRuntimePopupResult recoveredPopup = bridge.TryGetRecoveredCodePopup();
+            Assert.False(recoveredPopup.IsSuccess);
+            Assert.StartsWith("unsupported-native-popup-controller:", recoveredPopup.Detail);
+
+            NetherRuntimePopupResult mappedRecovered = (NetherRuntimePopupResult)mapReplace.Invoke(bridge, [recoveredReg])!;
+            Assert.True(mappedRecovered.IsPending);
+            Assert.Equal(NetherRuntimePopupKind.CodeOverflowReplace, mappedRecovered.Popup!.Kind);
+            Assert.Equal(NetherActionKind.RecoveredCodeOffer, mappedRecovered.Popup.OwnerAction);
+            Assert.Equal(11L, mappedRecovered.Popup.OwnerGeneration);
+            Assert.Equal(15L, mappedRecovered.Popup.Sequence);
+            Assert.StartsWith("code-list-initializing:", mappedRecovered.Detail);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Execute_standalone_overflow_replace_gates_on_code_list_initialization_task()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            void SetField(string name, object? value) =>
+                typeof(NetherRuntimeBridge).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(bridge, value);
+
+            var controller = new FakeOverflowPopupController(popupType: 2, canCancelReplace: false, afterMNetherCodeId: 20001);
+            SetField("_codeListPopup", Activator.CreateInstance(
+                regType,
+                [controller, new object(), null, 12L, NetherActionKind.SelectFloor, 4L, 1L, true]
+            )!);
+
+            MethodInfo exec = typeof(NetherRuntimeBridge).GetMethod(
+                "ExecuteStandaloneCodeOverflowReplace",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            var action = new NetherPlannedAction(NetherActionKind.CodeOverflowReplace)
+            {
+                CodeId = 20001,
+                ReplaceCodeId = 10001,
+            };
+            NetherNativeActionResult result = (NetherNativeActionResult)exec.Invoke(bridge, [action])!;
+            Assert.Equal(NetherNativeActionResultKind.Started, result.Kind);
+            Assert.StartsWith("code-list-initializing:", result.Detail);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Standalone_overflow_tab_activation_times_out_boundedly_and_resets()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            FieldInfo stageField = typeof(NetherRuntimeBridge).GetField("_standaloneOverflowStage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            void SetField(string name, object? value) =>
+                typeof(NetherRuntimeBridge).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(bridge, value);
+
+            SetField("_standaloneOverflowStage", Enum.Parse(stageField.FieldType, "AwaitingTabActivation"));
+            SetField("_standaloneOverflowListSequence", 10L);
+            SetField("_standaloneOverflowAfterCodeId", 20001L);
+            SetField("_standaloneOverflowRemoveCodeId", 10001L);
+            SetField("_standaloneOverflowTabIndex", 1);
+            SetField("_standaloneOverflowModelIndex", 2);
+            SetField("_standaloneOverflowTabGroup", new FakeTabGroupView { CurrentIndex = 0 });
+            SetField("_standaloneOverflowController", new FakeOverflowListController());
+
+            NetherNativeActionResult last = default;
+            for (int i = 0; i < 60; i++)
+                last = bridge.PollNativeFlow();
+
+            Assert.Equal(NetherNativeActionResultKind.BindingUnavailable, last.Kind);
+            Assert.Equal("standalone-code-overflow-tab-activation-timeout", last.Detail);
+            Assert.Equal("Idle", stageField.GetValue(bridge)!.ToString());
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Event_native_mapping_coalesces_duplicate_additive_scalar_slots()
+    {
+        IReadOnlyList<NetherEffect> erosionHeals = NetherEventNativeMapping.CoalesceAdditiveScalarEffects(
+            [new NetherEffect(NetherEffectKind.ErosionHeal, 40), new NetherEffect(NetherEffectKind.ErosionHeal, 40)]
+        );
+        NetherEffect coalescedErosion = Assert.Single(erosionHeals);
+        Assert.Equal(NetherEffectKind.ErosionHeal, coalescedErosion.Kind);
+        Assert.Equal(80, coalescedErosion.Amount);
+
+        IReadOnlyList<NetherEffect> hpHeals = NetherEventNativeMapping.CoalesceAdditiveScalarEffects(
+            [new NetherEffect(NetherEffectKind.Heal, 400), new NetherEffect(NetherEffectKind.Heal, 400)]
+        );
+        NetherEffect coalescedHp = Assert.Single(hpHeals);
+        Assert.Equal(NetherEffectKind.Heal, coalescedHp.Kind);
+        Assert.Equal(800, coalescedHp.Amount);
+    }
+
+    [Fact]
+    public void Poll_native_flow_pumps_standalone_erosion_caution_cancel_fail_closed()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            FieldInfo cautionField = typeof(NetherRuntimeBridge).GetField("_erosionCautionPopup", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo leaseField = typeof(NetherRuntimeBridge).GetField("_erosionCautionConfirmLease", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo runtimeGenField = typeof(NetherRuntimeBridge).GetField("_runtimeGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            runtimeGenField.SetValue(bridge, 2L);
+
+            var popup = new object();
+            Action close = () => { };
+            cautionField.SetValue(bridge, Activator.CreateInstance(
+                regType,
+                [new object(), popup, close, 31L, NetherActionKind.None, 0L, 2L, true]
+            )!);
+            object lease = leaseField.GetValue(bridge)!;
+            lease.GetType().GetMethod("Register")!.Invoke(
+                lease,
+                [popup, close, 31L, NetherActionKind.None, 0L, 2L]
+            );
+
+            // In managed test hosts the IL2CPP callback __c type does not exist, so PollNativeFlow
+            // must enter CancelErosionCautionPopupIfNeeded and fail closed instead of ignoring it.
+            NetherNativeActionResult result = bridge.PollNativeFlow();
+            Assert.NotEqual(NetherNativeActionResultKind.Completed, result.Kind);
+            Assert.NotEqual("no-pending-native-flow", result.Detail);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Poll_native_flow_pumps_standalone_code_ack_for_received_and_level_up_popups()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            FieldInfo ackField = typeof(NetherRuntimeBridge).GetField("_standaloneCodeAckPopup", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo leaseField = typeof(NetherRuntimeBridge).GetField("_standaloneCodeAckConfirmLease", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo runtimeGenField = typeof(NetherRuntimeBridge).GetField("_runtimeGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            runtimeGenField.SetValue(bridge, 4L);
+
+            // Received popup invokes the close delegate directly.
+            bool receivedClosed = false;
+            var receivedPopup = new object();
+            Action receivedClose = () => receivedClosed = true;
+            ackField.SetValue(bridge, Activator.CreateInstance(
+                regType,
+                [new object(), receivedPopup, receivedClose, 41L, NetherActionKind.None, 0L, 4L, true]
+            )!);
+            object lease = leaseField.GetValue(bridge)!;
+            lease.GetType().GetMethod("Register")!.Invoke(
+                lease,
+                [receivedPopup, receivedClose, 41L, NetherActionKind.None, 0L, 4L]
+            );
+
+            NetherNativeActionResult received = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.Started, received.Kind);
+            Assert.Equal("standalone-code-received-confirm", received.Detail);
+            Assert.True(receivedClosed);
+
+            // Correlation mismatch between popup sequence and lease fails closed.
+            var mismatchPopup = new object();
+            ackField.SetValue(bridge, Activator.CreateInstance(
+                regType,
+                [new object(), mismatchPopup, (Action)(() => { }), 99L, NetherActionKind.None, 0L, 4L, true]
+            )!);
+            lease.GetType().GetMethod("Register")!.Invoke(
+                lease,
+                [mismatchPopup, (Action)(() => { }), 42L, NetherActionKind.None, 0L, 4L]
+            );
+            NetherNativeActionResult mismatch = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.BindingUnavailable, mismatch.Kind);
+            Assert.Equal("standalone-code-ack-correlation-mismatch", mismatch.Detail);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Theory]
+    [InlineData("ClearBattleResultCodeOwnerCore")]
+    [InlineData("ClearRecoveredCodeOfferCore")]
+    public void Clear_code_owners_reset_standalone_ack_and_overflow_replace_state(string clearMethodName)
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            FieldInfo ackField = typeof(NetherRuntimeBridge).GetField("_standaloneCodeAckPopup", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo stageField = typeof(NetherRuntimeBridge).GetField("_standaloneOverflowStage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo pollsField = typeof(NetherRuntimeBridge).GetField("_standaloneOverflowTabActivationPolls", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo leaseField = typeof(NetherRuntimeBridge).GetField("_standaloneCodeAckConfirmLease", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            var popup = new object();
+            ackField.SetValue(bridge, Activator.CreateInstance(
+                regType,
+                [new object(), popup, (Action)(() => { }), 55L, NetherActionKind.None, 0L, 1L, true]
+            )!);
+            object lease = leaseField.GetValue(bridge)!;
+            lease.GetType().GetMethod("Register")!.Invoke(
+                lease,
+                [popup, (Action)(() => { }), 55L, NetherActionKind.None, 0L, 1L]
+            );
+            stageField.SetValue(bridge, Enum.Parse(stageField.FieldType, "AwaitingTabActivation"));
+            pollsField.SetValue(bridge, 17);
+
+            MethodInfo clearMethod = typeof(NetherRuntimeBridge).GetMethod(
+                clearMethodName,
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            clearMethod.Invoke(bridge, null);
+
+            Assert.Null(ackField.GetValue(bridge));
+            Assert.Equal("Idle", stageField.GetValue(bridge)!.ToString());
+            Assert.Equal(0, (int)pollsField.GetValue(bridge)!);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    private sealed class FakeOverflowPopupController(int popupType, bool canCancelReplace, long afterMNetherCodeId)
+    {
+        public int _popupType = popupType;
+        public bool _canCancelReplace = canCancelReplace;
+        public long _afterMNetherCodeId = afterMNetherCodeId;
+    }
+
+    private sealed class FakeBattleResultCodeDriver(NetherSnapshot snapshot) : INetherBattleResultCodeDriver
+    {
+        public NetherRuntimeCodeCandidatesResult Candidates { get; set; } =
+            new(Array.Empty<NetherCodeCandidate>(), true, string.Empty);
+        public NetherRuntimePopupResult PopupResult { get; set; } =
+            NetherRuntimePopupResult.Failure("unset");
+        public NetherBattleResultCodeNativeStep PollStep { get; set; } =
+            NetherBattleResultCodeNativeStep.Completed("done");
+        public NetherPlannedAction? InvokedAction { get; private set; }
+
+        public NetherRuntimeSnapshotResult TryCaptureBattleResultCodeSnapshot() =>
+            NetherRuntimeSnapshotResult.Success(snapshot);
+
+        public NetherRuntimeCodeCandidatesResult TryGetCodeCandidates() => Candidates;
+
+        public NetherRuntimePopupResult TryGetBattleResultCodePopup() => PopupResult;
+
+        public NetherRuntimeCodePolicyEvidenceResult TryCaptureCodePolicyEvidence(
+            NetherSnapshot currentSnapshot,
+            NetherRuntimeCodeCandidatesResult candidates,
+            NetherAutoClimbSettings settings
+        ) => NetherRuntimeCodePolicyEvidenceResult.Success(new NetherCodePolicyEvidence());
+
+        public NetherNativeActionResult InvokeBattleResultCode(
+            NetherRuntimePopupContext popup,
+            NetherPlannedAction action
+        )
+        {
+            InvokedAction = action;
+            return NetherNativeActionResult.Started("invoked");
+        }
+
+        public NetherBattleResultCodeNativeStep PollBattleResultCodeNative() => PollStep;
     }
 
     private sealed class FakeTabGroupView

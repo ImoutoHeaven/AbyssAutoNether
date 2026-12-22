@@ -16,7 +16,7 @@ Settings live in `BepInEx/config/Abyss.AutoNether.cfg`. Saved changes reload aut
 ## Strategy modes
 
 - **Equipment** (default): climbs to a Boss-aligned target and builds a safe Code portfolio. Eligible new Codes can fill spare capacity; replacing a held Code requires a strict improvement. Native Code power is a fallback when richer combat valuation is unavailable.
-- **Research**: collects Codes from explicitly configured families, preferring the first incomplete target. It tries the other configured family before rerolling once or declining. It starts at the deepest unlocked elevator floor below its ceiling (zero without an elevator) and settles at a Boss when its objectives or Code capacity are reached, with a configurable ceiling (`ResearchMaximumDepth`, default 70).
+- **Research**: collects Codes from explicitly configured families, preferring the first incomplete target. It tries the other configured family before rerolling once or declining. In `Nether1`, it starts at the deepest unlocked elevator floor below its ceiling (zero without an elevator) and settles at a Boss when its objectives or Code capacity are reached (`ResearchMaximumDepth`, default 70). In `Nether2`, it uses `Nether2MaximumDepth`, continues upgrading owned non-happening Codes below `MaxLevel` while at capacity, and finishes at the next Boss once saturated.
 
 Both modes enforce route safety and reject uniform crest grants that conflict with their actual recipients. See the [behavior specification](docs/specs/evidence-backed-strategy-modes.md) for the complete rules.
 
@@ -31,12 +31,12 @@ All keys are in `[AutoNether]`.
 | `StrategyMode` | `Equipment` | Select `Equipment` or `Research` explicitly. |
 | `ResearchPrimaryFamily` | `Unknown` | Required for Research: `Rush`, `Impact`, `Safe`, or `Risk`. |
 | `ResearchSecondaryFamily` | `Unknown` | Optional second family; `Unknown` disables it. Opposing pairs are invalid. |
-| `SoftErosionLimit` | `90` | Projected erosion threshold, from 1 to 99. Mandatory Bosses may exceed the soft limit; 100 is always forbidden. |
+| `SoftErosionLimit` | `90` | `Nether1`-only projected erosion threshold, from 1 to 99. Mandatory Bosses may exceed the soft limit; `100` is always forbidden in `Nether1`. `Nether2` uses `Nether2MaxErosionLimit`. |
 | `MinimumCharacterHpPermille` | `300` | Route HP threshold, from 1 to 1000; 300 means 30%. |
 | `CombatLane` | `Auto` | Equipment preference: `Auto`, `Rush`, or `Impact`. |
 | `CodeReloadReserve` | `1` | Native rerolls to retain in Equipment mode. Research uses at most one fallback reroll per offer. |
 | `EquipmentRecoveryCodeTransformEnabled` | `false` | Opt into Equipment's tightly gated random Recovery transform. |
-| `TreasureMode` | `KeyOnly` | Use one held key first; an HP payment needs explicit survival and route proof. `Off` pauses at Treasure. |
+| `TreasureMode` | `KeyOnly` | Use one held key first; `KeyOnly` without a key allows only HP payment with explicit survival and route proof. `Avoid` skips Treasure routes when possible and allows zero-death safe Erosion/HP fallback when forced without a key. `Off` pauses at Treasure. |
 | `ShopMode` | `Off` | Leave through the native flow, or use `EquipmentBags` for verified affordable purchases. |
 | `DetailedLogging` | `true` | Enable bounded `[F12][AutoNether]` decision and lifecycle diagnostics. |
 | `CheckpointPreserveItemIds` | empty | Decimal item IDs to prioritize for return, separated by commas, semicolons, or spaces. Empty uses the native safe default. |

@@ -40,7 +40,7 @@ For each offer below capacity:
 3. Otherwise reroll once if a native reroll is available and this offer has not rerolled.
 4. Otherwise decline.
 
-`CodeReloadReserve` does not impose an Equipment-style reserve on this single Research reroll. At capacity, decline further offers without replacing held Codes and finish at the next Boss.
+`CodeReloadReserve` does not impose an Equipment-style reserve on this single Research reroll. At capacity, `Nether1` declines further offers without replacing held Codes and finishes at the next Boss. In `Nether2`, Research at capacity still accepts in-place upgrades (`PossessionAmount < MaxLevel`) for matching non-happening Codes, declines only new non-upgrade offers, and finishes at the next Boss once saturated.
 
 ### Equipment
 
@@ -55,7 +55,7 @@ Portfolio valuation includes trigger order, duration, charge caps, probability l
 
 ## Route and erosion safety
 
-Both modes require projected character HP, erosion through the next Boss, battle-entry identity, exact interaction costs, and committed Gold/key budgets to be safe before rewards are compared. A projected erosion value of 100 is always forbidden. Erosion is never raised solely for a Code's payoff.
+Both modes require projected character HP, erosion through the next Boss, battle-entry identity, exact interaction costs, and committed Gold/key budgets to be safe before rewards are compared. In `Nether1`, projected erosion must remain below `100` (`100` ends the run). In `Nether2`, projected erosion must stay at or below `Nether2MaxErosionLimit` (`1..999`); crossing `100%` boundaries triggers a Happening Code instead of GameOver. Erosion is never raised solely for a Code's payoff.
 
 Equipment rejects Risk effects that worsen future erosion, rely on unproven recovery, lack value at projected battle-start erosion, or require erosion of at least 70 without a complete safe horizon. Risk Research retains family-driven acquisition, but routing prefers the 50–70 band and requires authoritative recovery proof for combat above 70.
 
@@ -75,17 +75,17 @@ Recovery chooses a deterministic rest or purification result that makes the comp
 
 ## Treasure, keys, and shops
 
-Use exactly one held key for an entered Treasure. Without a key, HP payment requires proof that the Treasure is a required terminal route or rank-5 objective and at least one living character survives. Only this explicit exception permits individual defeats; full-party defeat is always forbidden. Erosion payment is not a substitute.
+Use exactly one held key for an entered Treasure. Without a key, in `Nether1` and `KeyThenHp` (`KeyOnly`), HP payment requires proof that the Treasure is a required terminal route or rank-5 objective and at least one living character survives; only this explicit exception permits individual defeats, full-party defeat is always forbidden, and erosion payment is not a substitute. In `NetherTreasureMode.Avoid` (default in `Nether2`), Treasure routes are skipped when possible, and when forced into a Treasure without a key, zero-death safe Erosion (`+90%`, part `2002`) or HP (`-80%`, part `2001`) fallback options are allowed if they remain safe for the run.
 
 A reachable rank-5 objective creates a one-key commitment on its own branch. Prefer reachable affordable currency sources; reserve key costs before optional bags. Buy a committed key first, then a 300-Gold bag only if the remaining balance permits it. Hidden or alternative destinations justify no purchases.
 
 An HP-paid event key also requires the same rank-5 destination, no better reachable currency source, and survival of at least one current character. An erosion-paid key additionally requires no combat above 70 and certain recovery before the next battle. Rank-five identity requires a canonical predicate or authoritative typed provider, rather than display rank or raw rarity.
 
-`ShopMode=Off` uses the native close flow. `EquipmentBags` buys only exact, selected, affordable inventory and reconciles each purchase. Late-shop priority requires floor greater than 90 and an affordable selected 300-Gold rank-5 Gold bag; possible inventory is insufficient.
+`ShopMode=Off` uses the native close flow. `EquipmentBags` buys only exact, selected, affordable inventory and reconciles each purchase. Late-shop priority applies in `Nether1` on floors greater than `90` with an affordable selected 300-Gold rank-5 Gold bag, and in `Nether2` on any floor with an affordable selected 300-Gold `Nether2` Gold bag (`210421..210428`); possible inventory is insufficient.
 
 ## Checkpoints and battle lifecycle
 
-Use exact native Continue, Finish, Return, and Boost callbacks, with one mutation per confirmed stage. Equipment continues below its target when a ticket is available. Research continues below its ceiling only while objectives remain incomplete and capacity is available. At a completion boundary, use Boss settlement; at Research capacity, finish instead of spending another ticket.
+Use exact native Continue, Finish, Return, and Boost callbacks, with one mutation per confirmed stage. Equipment continues below its target when a continue resource is available (`FreePlayStack` is consumed before `TicketCount` in `Nether2`; `TicketCount` in `Nether1`). Research continues below its ceiling only while objectives remain incomplete and capacity (or `Nether2` upgrade headroom) is available. At a completion boundary, use Boss settlement; once saturated at Research capacity, finish instead of spending another continue resource.
 
 Checkpoint returns use owned inventory and `CheckpointPreserveItemIds`. Unknown item identity or ambiguous selection pauses before confirmation.
 

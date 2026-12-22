@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace AutoNether.Services;
 
@@ -207,8 +208,32 @@ internal sealed class NetherBattleResultCodeCoordinator
                 "battle-result-code-candidates:" + candidates.Detail
             );
         }
+
+        NetherRuntimePopupResult popupResult = driver.TryGetBattleResultCodePopup();
         if (candidates.Candidates.Count == 0)
         {
+            if (popupResult.IsPending
+                && popupResult.Popup?.Kind == NetherRuntimePopupKind.CodeOverflowReplace)
+            {
+                return AwaitPopupResult(
+                    popupResult,
+                    lockedLane,
+                    allowAwaitingRegistration: false,
+                    NetherRuntimePopupKind.CodeOverflowReplace
+                );
+            }
+            if (popupResult.IsSuccess
+                && popupResult.Popup?.Kind == NetherRuntimePopupKind.CodeOverflowReplace)
+            {
+                return HandleForcedOverflowReplace(
+                    driver,
+                    popupResult.Popup,
+                    candidates,
+                    settings,
+                    lockedLane
+                );
+            }
+
             _completed = true;
             _lockedLane = lockedLane;
             return new(
@@ -218,33 +243,16 @@ internal sealed class NetherBattleResultCodeCoordinator
             );
         }
 
-        NetherRuntimePopupResult popupResult = driver.TryGetBattleResultCodePopup();
         if (popupResult.IsPending)
         {
-            NetherRuntimePopupContext pendingPopup = popupResult.Popup!;
-            if (!IsExpectedPopupOwner(pendingPopup, allowAwaitingRegistration: true))
-            {
-                return Terminate(
-                    NetherBattleResultCodeStepKind.BindingUnavailable,
-                    "battle-result-code-pending-popup-owner-mismatch:"
-                        + pendingPopup.OwnerAction + ":" + pendingPopup.OwnerGeneration + ":"
-                        + pendingPopup.Sequence
-                );
-            }
-            NetherNativeActionResult wait = _popupWait.Await(
-                NetherPopupReadinessIdentity.From(pendingPopup),
-                "battle-result-code-popup"
+            return AwaitPopupResult(
+                popupResult,
+                lockedLane,
+                allowAwaitingRegistration: popupResult.Popup!.Kind != NetherRuntimePopupKind.CodeOverflowReplace,
+                popupResult.Popup!.Kind == NetherRuntimePopupKind.CodeOverflowReplace
+                    ? NetherRuntimePopupKind.CodeOverflowReplace
+                    : NetherRuntimePopupKind.CodeOffer
             );
-            return wait.Kind == NetherNativeActionResultKind.Started
-                ? new(
-                    NetherBattleResultCodeStepKind.AwaitingPopup,
-                    popupResult.Detail + ":" + wait.Detail,
-                    lockedLane
-                )
-                : Terminate(
-                    NetherBattleResultCodeStepKind.BindingUnavailable,
-                    popupResult.Detail + ":" + wait.Detail
-                );
         }
         if (!popupResult.IsSuccess)
         {
@@ -255,6 +263,16 @@ internal sealed class NetherBattleResultCodeCoordinator
         }
 
         NetherRuntimePopupContext popup = popupResult.Popup!;
+        if (popup.Kind == NetherRuntimePopupKind.CodeOverflowReplace)
+        {
+            return HandleForcedOverflowReplace(
+                driver,
+                popup,
+                candidates,
+                settings,
+                lockedLane
+            );
+        }
         if (!IsExpectedPopupOwner(popup, allowAwaitingRegistration: false))
         {
             return Terminate(
@@ -420,11 +438,169 @@ internal sealed class NetherBattleResultCodeCoordinator
         return new(kind, detail ?? string.Empty, _lockedLane);
     }
 
+    private NetherBattleResultCodeStep AwaitPopupResult(
+        NetherRuntimePopupResult popupResult,
+        NetherCombatLane? lockedLane,
+        bool allowAwaitingRegistration,
+        NetherRuntimePopupKind expectedKind
+    )
+    {
+        NetherRuntimePopupContext pendingPopup = popupResult.Popup!;
+        if (!IsExpectedPopupOwner(pendingPopup, allowAwaitingRegistration, expectedKind))
+        {
+            return Terminate(
+                NetherBattleResultCodeStepKind.BindingUnavailable,
+                "battle-result-code-pending-popup-owner-mismatch:"
+                    + pendingPopup.OwnerAction + ":" + pendingPopup.OwnerGeneration + ":"
+                    + pendingPopup.Sequence
+            );
+        }
+        NetherNativeActionResult wait = _popupWait.Await(
+            NetherPopupReadinessIdentity.From(pendingPopup),
+            "battle-result-code-popup"
+        );
+        return wait.Kind == NetherNativeActionResultKind.Started
+            ? new(
+                NetherBattleResultCodeStepKind.AwaitingPopup,
+                popupResult.Detail + ":" + wait.Detail,
+                lockedLane
+            )
+            : Terminate(
+                NetherBattleResultCodeStepKind.BindingUnavailable,
+                popupResult.Detail + ":" + wait.Detail
+            );
+    }
+
+    private NetherBattleResultCodeStep HandleForcedOverflowReplace(
+        INetherBattleResultCodeDriver driver,
+        NetherRuntimePopupContext popup,
+        NetherRuntimeCodeCandidatesResult candidates,
+        NetherAutoClimbSettings settings,
+        NetherCombatLane? lockedLane
+    )
+    {
+        if (!IsExpectedPopupOwner(
+                popup,
+                allowAwaitingRegistration: false,
+                NetherRuntimePopupKind.CodeOverflowReplace
+            ))
+        {
+            return Terminate(
+                NetherBattleResultCodeStepKind.BindingUnavailable,
+                "battle-result-code-popup-owner-mismatch:"
+                    + popup.OwnerAction + ":" + popup.OwnerGeneration + ":" + popup.Sequence
+            );
+        }
+        _popupWait.ObserveReady();
+
+        NetherRuntimeSnapshotResult snapshotResult = driver.TryCaptureBattleResultCodeSnapshot();
+        if (!snapshotResult.IsSuccess)
+        {
+            if (string.Equals(
+                    snapshotResult.Detail,
+                    "missing-cached-floor-selection-snapshot",
+                    StringComparison.Ordinal
+                ))
+            {
+                NetherNativeActionResult wait = _snapshotWait.AwaitRegistration(
+                    "battle-result-code-snapshot"
+                );
+                if (wait.Kind == NetherNativeActionResultKind.Started)
+                {
+                    return new(
+                        NetherBattleResultCodeStepKind.AwaitingSnapshot,
+                        snapshotResult.Detail + ":" + wait.Detail,
+                        _lockedLane
+                    );
+                }
+
+                return Terminate(
+                    NetherBattleResultCodeStepKind.BindingUnavailable,
+                    "battle-result-code-snapshot:" + snapshotResult.Detail + ":" + wait.Detail
+                );
+            }
+
+            return Terminate(
+                NetherBattleResultCodeStepKind.BindingUnavailable,
+                "battle-result-code-snapshot:" + snapshotResult.Detail
+            );
+        }
+        _snapshotWait.ObserveRegistration();
+        NetherSnapshot snapshot = snapshotResult.Snapshot!;
+
+        NetherRuntimeCodePolicyEvidenceResult policyEvidence =
+            driver.TryCaptureCodePolicyEvidence(snapshot, candidates, settings);
+        NetherCodePolicyEvidence evidence = policyEvidence.IsSuccess && policyEvidence.Evidence != null
+            ? policyEvidence.Evidence
+            : new NetherCodePolicyEvidence();
+
+        IReadOnlyList<NetherCodeState> removableCodes = (snapshot.Codes ?? Array.Empty<NetherCodeState>())
+            .Where(code => code != null
+                && code.CodeId > 0
+                && code.CodeId != popup.OverflowAfterCodeId
+                && (popup.RemovableReplaceCodeIds == null
+                    || popup.RemovableReplaceCodeIds.Contains(code.CodeId)))
+            .ToArray();
+        var portfolio = new NetherCodePortfolio
+        {
+            CurrentCodes = removableCodes,
+            Capacity = snapshot.CodeCapacity,
+            ReloadCount = snapshot.CodeReloadCount,
+            IsMasterComplete = true,
+            RunKind = snapshot.RunKind,
+            IsPendingHappeningOffer = snapshot.IsPendingHappeningOffer,
+            LockedLane = lockedLane ?? _lockedLane,
+        };
+        long removeCodeId = _policy.DecideForcedOverflowReplacement(
+            portfolio,
+            popup.OverflowAfterCodeId,
+            settings,
+            evidence
+        );
+        if (removeCodeId <= 0)
+        {
+            return Terminate(
+                NetherBattleResultCodeStepKind.BindingUnavailable,
+                "battle-result-code-overflow-no-removable-code"
+            );
+        }
+
+        var action = new NetherPlannedAction(NetherActionKind.CodeOverflowReplace)
+        {
+            CodeId = popup.OverflowAfterCodeId,
+            ReplaceCodeId = removeCodeId,
+        };
+        NetherNativeActionResult invoked = driver.InvokeBattleResultCode(popup, action);
+        if (invoked.Kind is not (
+                NetherNativeActionResultKind.Started
+                or NetherNativeActionResultKind.Completed
+            ))
+        {
+            return Terminate(
+                invoked.Kind == NetherNativeActionResultKind.BindingUnavailable
+                    ? NetherBattleResultCodeStepKind.BindingUnavailable
+                    : NetherBattleResultCodeStepKind.Faulted,
+                invoked.Detail
+            );
+        }
+
+        _nativeInFlight = true;
+        return new(
+            NetherBattleResultCodeStepKind.AwaitingNative,
+            invoked.Detail,
+            lockedLane ?? _lockedLane,
+            action,
+            snapshot,
+            candidates.Candidates
+        );
+    }
+
     private bool IsExpectedPopupOwner(
         NetherRuntimePopupContext popup,
-        bool allowAwaitingRegistration
+        bool allowAwaitingRegistration,
+        NetherRuntimePopupKind expectedKind = NetherRuntimePopupKind.CodeOffer
     ) =>
-        popup.Kind == NetherRuntimePopupKind.CodeOffer
+        popup.Kind == expectedKind
         && popup.RuntimeGeneration > 0
         && popup.OwnerAction == _expectedOwnerAction
         && popup.OwnerGeneration > 0

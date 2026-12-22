@@ -85,7 +85,7 @@ public static class Config
             "AutoNether",
             "SoftErosionLimit",
             90,
-            "Pause before a projected route reaches this erosion percentage; 100 is always a hard stop."
+            "Nether1-only: pause before a projected route reaches this erosion percentage; 100 is always a hard stop in Nether1. Nether2 uses Nether2MaxErosionLimit."
         );
         NetherAutoClimbMinimumCharacterHpPermille = Bound(
             "AutoNether",
@@ -109,7 +109,7 @@ public static class Config
             "AutoNether",
             "TreasureMode",
             NetherTreasureMode.KeyOnly,
-            "Treasure strategy. KeyOnly prefers a verified one-key option and, without a key, permits only an exact HP option that leaves at least one character alive; Off pauses safely."
+            "Treasure strategy. KeyOnly prefers a verified one-key option and, without a key, permits only an exact HP option that leaves at least one character alive; Avoid skips Treasure routes when possible and falls back to zero-death safe Erosion/HP options when forced without a key; Off pauses safely."
         );
         NetherAutoClimbShopMode = Bound(
             "AutoNether",

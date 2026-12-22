@@ -1254,7 +1254,7 @@ internal static class NetherAutoClimbController
         // than replaying or marking it NotApplied.
         NetherPlannedAction pendingAction = State.PendingAction.Value;
         NetherSnapshot beforeSnapshot = State.PreActionSnapshot
-            ?? BuildSnapshotFromFingerprint(State.PreActionFingerprint.Value);
+            ?? BuildSnapshotFromFingerprint(State.PreActionFingerprint.Value, snapshot);
         NetherActionOutcome outcome = NetherActionReconcilePolicy.Evaluate(
             pendingAction,
             beforeSnapshot,
@@ -2146,12 +2146,13 @@ internal static class NetherAutoClimbController
     )
     {
         NetherCheckpointDecision checkpoint = CheckpointPolicy.Decide(snapshot, settings);
+        int effectiveConfiguredMaxDepth = settings.EffectiveMaxDepth(snapshot.RunKind);
         Audit(
             NetherDetailedAuditKind.Checkpoint,
-            "checkpoint-policy:" + boundary + ":" + snapshot.Fingerprint + ":" + settings.MaxDepth,
+            "checkpoint-policy:" + boundary + ":" + snapshot.Fingerprint + ":" + effectiveConfiguredMaxDepth,
             new NetherDetailedAuditField("status", snapshot.Status.ToString()),
             new NetherDetailedAuditField("currentFloor", snapshot.FloorLevel.ToString()),
-            new NetherDetailedAuditField("configuredMaxDepth", settings.MaxDepth.ToString()),
+            new NetherDetailedAuditField("configuredMaxDepth", effectiveConfiguredMaxDepth.ToString()),
             new NetherDetailedAuditField("serverReachedFloor", snapshot.MaxFloorLevel.ToString()),
             new NetherDetailedAuditField("masterMaxDepth", snapshot.MasterMaxFloorLevel.ToString()),
             new NetherDetailedAuditField("effectiveMaxDepth", checkpoint.EffectiveMaxDepth.ToString()),
@@ -3427,7 +3428,10 @@ internal static class NetherAutoClimbController
         );
     }
 
-    private static NetherSnapshot BuildSnapshotFromFingerprint(NetherSnapshotFingerprint fingerprint) => new()
+    private static NetherSnapshot BuildSnapshotFromFingerprint(
+        NetherSnapshotFingerprint fingerprint,
+        NetherSnapshot? fallback = null
+    ) => new()
     {
         Status = fingerprint.Status,
         NetherId = fingerprint.NetherId,
@@ -3438,10 +3442,12 @@ internal static class NetherAutoClimbController
         FloorIndex = fingerprint.FloorIndex,
         ErosionPoint = fingerprint.ErosionPoint,
         TicketCount = fingerprint.TicketCount,
+        FreePlayStack = fallback?.FreePlayStack ?? 0,
         TreasureKeyCount = fingerprint.TreasureKeyCount,
         NetherGold = fingerprint.NetherGold,
         CodeReloadCount = fingerprint.CodeReloadCount,
         LockReward = fingerprint.LockReward,
+        RunKind = fallback?.RunKind ?? NetherRunKind.Nether1,
         CharacterHpHash = fingerprint.CharacterHpHash,
         CodeHash = fingerprint.CodeHash,
         MapHash = fingerprint.MapHash,
@@ -3498,6 +3504,7 @@ internal static class NetherAutoClimbController
             IsMasterComplete = true,
             RunKind = snapshot.RunKind,
             IsPendingHappeningOffer = snapshot.IsPendingHappeningOffer,
+            LockedLane = _lockedCombatLane,
         };
         NetherRuntimeCodePolicyEvidenceResult policyEvidence =
             _bridge.TryCaptureCodePolicyEvidence(
@@ -3505,7 +3512,7 @@ internal static class NetherAutoClimbController
                 new NetherRuntimeCodeCandidatesResult(Array.Empty<NetherCodeCandidate>(), true, string.Empty),
                 settings
             );
-        long removeCodeId = new NetherCodePolicy().DecideForcedOverflowReplacement(
+        long removeCodeId = CodePolicy.DecideForcedOverflowReplacement(
             removablePortfolio,
             popup.OverflowAfterCodeId,
             settings,
@@ -3548,6 +3555,7 @@ internal static class NetherAutoClimbController
                 AbilityAssetId = code.AbilityAssetId,
                 PartyCoverageKnown = code.PartyCoverageKnown,
                 PartyCoverage = code.PartyCoverage,
+                IsHappening = code.IsHappening,
             })
             .ToArray();
         bool heldMasterComplete = heldCandidates.Length == snapshot.Codes.Count

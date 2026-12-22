@@ -26,7 +26,7 @@ Shared terms for Nether automation. The [behavior specification](docs/specs/evid
 | Code Family | `Rush`, `Impact`, `Safe`, or `Risk`. Rush opposes Impact; Safe opposes Risk. |
 | Code Portfolio | The distinct owned Codes with positive amounts that the run currently retains. |
 | Code Capacity | The current authoritative maximum portfolio size. |
-| Raw Family Count | The number of distinct retained Codes in one family. |
+| Raw Family Count | The sum of `PossessionAmount` (`NetherCodeLevel`) across retained Codes in one family (distinct Code count governs capacity only). |
 | Effective Family Count | Raw count minus the opposing family's raw count, clamped at zero; used for category thresholds. |
 | Actual Combat Value | A Code's contribution under the party's real recipients, triggers, timing, caps, coexistence rules, and encounter horizon. |
 | Native Code Power | Master-data power multiplied by native recipient count; a fallback when richer combat valuation is unavailable. |
@@ -78,6 +78,6 @@ Shared terms for Nether automation. The [behavior specification](docs/specs/evid
 |---|---|
 | Rank-5 Treasure Objective | A proven reachable rank-5 equipment Treasure that justifies reserving or acquiring one key on the same branch. |
 | Key Procurement Commitment | A branch-local obligation to obtain that key before spending the reserved resources elsewhere. |
-| Treasure Payment Priority | Use a held key first; otherwise use only explicitly authorized HP payment that avoids full-party defeat. |
-| Eligible Late Shop | A shop above floor 90 whose selected inventory and current Gold prove an affordable 300-Gold rank-5 Gold bag. |
+| Treasure Payment Priority | Use a held key first; in `KeyOnly`, without a key use only explicitly authorized HP payment that avoids full-party defeat; in `Avoid`, prefer skipping Treasure routes and allow zero-death safe Erosion (`+90%`, part `2002`) / HP (`-80%`, part `2001`) fallback when forced without a key. |
+| Eligible Late Shop | In `Nether1`, a shop above floor 90 whose selected inventory and current Gold prove an affordable 300-Gold rank-5 Gold bag; in `Nether2`, any floor with an affordable selected 300-Gold `Nether2` Gold bag (`210421..210428`). |
 | Committed Procurement Threshold | A Gold requirement for a known purchase on the selected branch. |
