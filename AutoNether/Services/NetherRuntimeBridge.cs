@@ -5072,10 +5072,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 long nextSequence;
                 if (current.OwnerAction != NetherActionKind.None && current.OwnerGeneration > 0)
                 {
-                    NetherPopupOwnership ownership = _popupOwnership.Register(
+                    NetherPopupOwnership ownership = _popupOwnership.RegisterAfter(
                         current.Popup,
                         current.OwnerAction,
-                        current.OwnerGeneration
+                        current.OwnerGeneration,
+                        _popupSequence
                     );
                     nextSequence = ownership.Sequence > 0
                         ? ownership.Sequence
@@ -5884,6 +5885,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         _authoritativeRouteSnapshotFingerprint = null;
         ClearTreasureConfirmationFlow();
         _popupOwnership.Clear();
+        _completedStandaloneOverflowListSequence = 0;
         _eventPopup = null;
         _recoverPopup = null;
         _treasurePopup = null;
@@ -5964,6 +5966,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 continueOwnerTerminated = _continueSceneTransition.FloorOwnerTerminated;
                 ClearFloorParentCore();
                 _popupOwnership.Clear();
+                _completedStandaloneOverflowListSequence = 0;
                 _eventPopup = null;
                 _recoverPopup = null;
                 _treasurePopup = null;
@@ -6166,10 +6169,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 }
                 else
                 {
-                    NetherPopupOwnership ownership = _popupOwnership.Register(
+                    NetherPopupOwnership ownership = _popupOwnership.RegisterAfter(
                         popup,
                         NetherActionKind.SelectFloor,
-                        _floorParentGeneration
+                        _floorParentGeneration,
+                        _popupSequence
                     );
                     if (ownership.Sequence > 0)
                     {
@@ -6185,10 +6189,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 && _battleResultContinuation.HasObservation
                 && !_battleResultContinuation.NextInvoked)
             {
-                NetherPopupOwnership ownership = _popupOwnership.Register(
+                NetherPopupOwnership ownership = _popupOwnership.RegisterAfter(
                     popup,
                     NetherActionKind.BattleSettlement,
-                    _battleResultCodeGeneration
+                    _battleResultCodeGeneration,
+                    _popupSequence
                 );
                 if (ownership.Sequence > 0)
                 {
@@ -6224,10 +6229,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                         ClearCodeSelectionFlow();
                         ClearCodeKeepCancelFlow();
                     }
-                    NetherPopupOwnership ownership = _popupOwnership.Register(
+                    NetherPopupOwnership ownership = _popupOwnership.RegisterAfter(
                         popup,
                         NetherActionKind.RecoveredCodeOffer,
-                        _startStatusCodeGeneration
+                        _startStatusCodeGeneration,
+                        _popupSequence
                     );
                     if (ownership.Sequence > 0)
                     {
@@ -7916,10 +7922,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             ClearCodeKeepCancelFlow();
         }
 
-        NetherPopupOwnership ownership = _popupOwnership.Register(
+        NetherPopupOwnership ownership = _popupOwnership.RegisterAfter(
             existing.Popup,
             NetherActionKind.RecoveredCodeOffer,
-            _startStatusCodeGeneration
+            _startStatusCodeGeneration,
+            _popupSequence
         );
         if (ownership.Sequence <= 0)
             return false;

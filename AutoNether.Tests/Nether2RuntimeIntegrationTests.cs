@@ -991,6 +991,120 @@ public sealed class Nether2RuntimeIntegrationTests
         }
     }
 
+    [Fact]
+    public void Unregister_floor_selection_and_controller_replacement_reset_completed_overflow_sequence()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            FieldInfo completedSeqField = typeof(NetherRuntimeBridge).GetField("_completedStandaloneOverflowListSequence", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            void SetField(string name, object? value) =>
+                typeof(NetherRuntimeBridge).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(bridge, value);
+
+            // (a) Controller replacement resets _completedStandaloneOverflowListSequence.
+            SetField("_completedStandaloneOverflowListSequence", 3L);
+            MethodInfo clearForReplace = typeof(NetherRuntimeBridge).GetMethod(
+                "ClearRuntimePopupRegistrationsForControllerReplacementCore",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            clearForReplace.Invoke(bridge, null);
+            Assert.Equal(0L, (long)completedSeqField.GetValue(bridge)!);
+
+            // (b) UnregisterFloorSelectionCore resets _completedStandaloneOverflowListSequence so
+            // a subsequent BattleSettlement overflow popup with Sequence = 1 is NOT falsely rejected.
+            var floorController = new object();
+            SetField("_floorSelectionController", floorController);
+            SetField("_runtimeGeneration", 3L);
+            SetField("_completedStandaloneOverflowListSequence", 3L);
+            MethodInfo unregister = typeof(NetherRuntimeBridge).GetMethod(
+                "UnregisterFloorSelectionCore",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            unregister.Invoke(bridge, [floorController]);
+            Assert.Equal(0L, (long)completedSeqField.GetValue(bridge)!);
+
+            var overflowController = new FakeOverflowPopupController(popupType: 2, canCancelReplace: false, afterMNetherCodeId: 20001);
+            object battleListReg = Activator.CreateInstance(
+                regType,
+                [overflowController, new object(), null, 1L, NetherActionKind.BattleSettlement, 4L, 3L, true]
+            )!;
+            SetField("_battleResultCodeGeneration", 4L);
+            SetField("_codeListPopup", battleListReg);
+
+            NetherRuntimePopupResult battlePopup = bridge.TryGetBattleResultCodePopup();
+            Assert.StartsWith("unsupported-native-popup-controller:", battlePopup.Detail);
+
+            MethodInfo mapReplace = typeof(NetherRuntimeBridge).GetMethod(
+                "MapCodeReplacePopup",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            NetherRuntimePopupResult mappedBattle = (NetherRuntimePopupResult)mapReplace.Invoke(bridge, [battleListReg])!;
+            Assert.True(mappedBattle.IsPending);
+            Assert.Equal(NetherRuntimePopupKind.CodeOverflowReplace, mappedBattle.Popup!.Kind);
+            Assert.Equal(NetherActionKind.BattleSettlement, mappedBattle.Popup.OwnerAction);
+            Assert.Equal(1L, mappedBattle.Popup.Sequence);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Fact]
+    public void Owned_select_floor_registration_advances_sequence_past_unowned_overflow_popup()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            void SetField(string name, object? value) =>
+                typeof(NetherRuntimeBridge).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(bridge, value);
+
+            NetherPopupOwnershipRegistry registry = (NetherPopupOwnershipRegistry)typeof(NetherRuntimeBridge)
+                .GetField("_popupOwnership", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(bridge)!;
+
+            // Unowned overflow completed at sequence 5 in the same generation.
+            SetField("_runtimeGeneration", 2L);
+            SetField("_popupSequence", 5L);
+            SetField("_completedStandaloneOverflowListSequence", 5L);
+
+            // Start a SelectFloor owner and register a popup via RegisterPopupCore.
+            long generation = registry.BeginOwner(NetherActionKind.SelectFloor);
+            SetField("_floorParentAction", new NetherPlannedAction(NetherActionKind.SelectFloor));
+            SetField("_floorParentGeneration", generation);
+
+            var overflowController = new FakeOverflowPopupController(popupType: 2, canCancelReplace: false, afterMNetherCodeId: 20001);
+            var popup = new object();
+            MethodInfo registerPopup = typeof(NetherRuntimeBridge).GetMethod(
+                "RegisterPopupCore",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            registerPopup.Invoke(bridge, [overflowController, popup, null]);
+
+            Assert.True(registry.TryGetOwned(NetherActionKind.SelectFloor, generation, out NetherPopupOwnership owned));
+            Assert.True(owned.Sequence > 5L);
+
+            object ownedListReg = Activator.CreateInstance(
+                regType,
+                [overflowController, popup, null, owned.Sequence, NetherActionKind.SelectFloor, generation, 2L, true]
+            )!;
+            MethodInfo mapReplace = typeof(NetherRuntimeBridge).GetMethod(
+                "MapCodeReplacePopup",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            NetherRuntimePopupResult mapped = (NetherRuntimePopupResult)mapReplace.Invoke(bridge, [ownedListReg])!;
+            Assert.True(mapped.IsPending);
+            Assert.Equal(NetherRuntimePopupKind.CodeOverflowReplace, mapped.Popup!.Kind);
+            Assert.Equal(owned.Sequence, mapped.Popup.Sequence);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
