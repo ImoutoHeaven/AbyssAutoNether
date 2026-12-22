@@ -40,7 +40,18 @@ internal sealed class NetherBattleProjectionCalibration
         if (!HasMatchingImmutableIdentity(contract, projection))
             return Unknown("battle-projection-identity-mismatch");
         if (!HasMatchingEntrySnapshot(contract, projection, before))
-            return Unknown("battle-projection-entry-snapshot-mismatch");
+        {
+            return Unknown(
+                "battle-projection-entry-snapshot-mismatch:pre="
+                    + projection.PreBattleErosion.ToString(CultureInfo.InvariantCulture)
+                    + ":before="
+                    + before.ErosionPoint.ToString(CultureInfo.InvariantCulture)
+                    + ":min="
+                    + projection.ProjectedMinimumErosion.ToString(CultureInfo.InvariantCulture)
+                    + ":max="
+                    + projection.ProjectedMaximumErosion.ToString(CultureInfo.InvariantCulture)
+            );
+        }
         if (!HasMatchingSettlementSnapshot(contract, after))
             return Unknown("battle-authoritative-settlement-target-mismatch");
         if (postBattleCodes is not { ErosionProjectionKnown: true }
@@ -75,7 +86,8 @@ internal sealed class NetherBattleProjectionCalibration
         // (for example, an active ErosionAdditionDown/Safe code).  Only fail closed when the
         // authoritative value falls below that predicted range; otherwise the exact native
         // settlement is the new baseline just like any other in-range result.
-        if (actualDelta < 0 && after.ErosionPoint < projection.ProjectedMinimumErosion)
+        if ((actualDelta < 0 || after.ErosionPoint < before.ErosionPoint)
+            && after.ErosionPoint < projection.ProjectedMinimumErosion)
         {
             return Drift(
                 "battle-actual-erosion-decreased-below-projection:actual="
@@ -136,7 +148,33 @@ internal sealed class NetherBattleProjectionCalibration
         && before.CurrentFloorId == contract.EntryFloorId
         && projection.MapId == contract.EntryMapId
         && projection.FloorId == contract.EntryFloorId
-        && projection.PreBattleErosion == before.ErosionPoint;
+        && MatchesEntryErosion(projection, before);
+
+    private static bool MatchesEntryErosion(
+        NetherBattleProjectionPayload projection,
+        NetherSnapshot before
+    )
+    {
+        if (before.ErosionPoint == projection.PreBattleErosion)
+            return true;
+        // Live Nether2 battle ingress applies floor-entry erosion (e.g. +5 at difficulty 1)
+        // when /nether/floor/select enters Status=Battle before battle settlement finishes.
+        // Accept an entry snapshot already within the immutable pre-click projection bounds;
+        // Observe still validates the final post-battle snapshot against those same bounds.
+        if (before.RunKind != NetherRunKind.Nether2
+            || before.ErosionPoint < 0
+            || projection.PreBattleErosion < 0)
+            return false;
+        if (projection.FloorMinimumErosion < 0
+            || projection.FloorMaximumErosion < projection.FloorMinimumErosion
+            || projection.ProjectedMinimumErosion > projection.ProjectedMaximumErosion)
+        {
+            return false;
+        }
+        int lowerBound = Math.Min(projection.PreBattleErosion, projection.ProjectedMinimumErosion);
+        int upperBound = Math.Max(projection.PreBattleErosion, projection.ProjectedMaximumErosion);
+        return before.ErosionPoint >= lowerBound && before.ErosionPoint <= upperBound;
+    }
 
     private static bool HasMatchingSettlementSnapshot(
         NetherBattleSettlementContract contract,

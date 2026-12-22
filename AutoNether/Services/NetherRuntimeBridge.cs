@@ -3939,6 +3939,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                             : "unique-coordinate-fallback"
                         : "exact-master-coordinate"),
                 new("resolvedFloorId", result.Snapshot?.CurrentFloorId.ToString() ?? "0"),
+                new("erosion", data.ErosionPoint.ToString()),
+                new("maxErosion", data.MaxErosionPoint.ToString()),
                 new("requireFreshCharacters", requireFreshCharacters.ToString()),
                 new("codeReloadUsed", data.CodeReload.ToString()),
                 new("codeReloadMaximum", pointData.MaxCodeReload.ToString()),

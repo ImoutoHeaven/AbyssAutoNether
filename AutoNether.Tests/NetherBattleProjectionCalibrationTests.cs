@@ -139,6 +139,89 @@ public class NetherBattleProjectionCalibrationTests
         Assert.Contains("identity", identityObservation.Detail);
     }
 
+    [Theory]
+    [InlineData(5, 5)]
+    [InlineData(10, 10)]
+    public void Nether2_battle_ingress_with_floor_entry_erosion_within_projection_settles_cleanly(
+        int settledErosion,
+        int expectedDelta
+    )
+    {
+        var calibration = new NetherBattleProjectionCalibration();
+        NetherBattleSettlementContract contract = Contract(
+            projectedMinimum: 5,
+            projectedMaximum: 10,
+            preBattleErosion: 0
+        );
+
+        NetherBattleProjectionCalibrationObservation observation = calibration.Observe(
+            contract,
+            Snapshot(NetherSessionStatus.Battle, erosion: 5) with { RunKind = NetherRunKind.Nether2 },
+            Snapshot(NetherSessionStatus.Play, erosion: settledErosion) with { RunKind = NetherRunKind.Nether2 },
+            ActiveCodes("code-before")
+        );
+
+        Assert.True(observation.IsAccepted, observation.Detail);
+        Assert.True(observation.RequiresRebaseline);
+        Assert.Equal(expectedDelta, observation.ActualErosionDelta);
+        Assert.Equal(NetherPauseReason.None, observation.PauseReason);
+    }
+
+    [Fact]
+    public void Nether2_battle_ingress_outside_projection_and_nether1_entry_mismatch_still_fail_closed()
+    {
+        var calibration = new NetherBattleProjectionCalibration();
+        NetherBattleSettlementContract contract = Contract(
+            projectedMinimum: 5,
+            projectedMaximum: 10,
+            preBattleErosion: 0
+        );
+
+        // Nether2 ingress above projected maximum fails closed as entry snapshot mismatch.
+        NetherBattleProjectionCalibrationObservation n2TooHigh = calibration.Observe(
+            contract,
+            Snapshot(NetherSessionStatus.Battle, erosion: 15) with { RunKind = NetherRunKind.Nether2 },
+            Snapshot(NetherSessionStatus.Play, erosion: 15) with { RunKind = NetherRunKind.Nether2 },
+            ActiveCodes("code-before")
+        );
+        Assert.False(n2TooHigh.IsAccepted);
+        Assert.Equal(NetherPauseReason.BattleProjectionUnknown, n2TooHigh.PauseReason);
+        Assert.Contains("battle-projection-entry-snapshot-mismatch", n2TooHigh.Detail);
+
+        // Nether2 post-battle drop below both ingress (5) and projected minimum (5) fails closed as drift.
+        NetherBattleProjectionCalibrationObservation n2Dropped = calibration.Observe(
+            contract,
+            Snapshot(NetherSessionStatus.Battle, erosion: 5) with { RunKind = NetherRunKind.Nether2 },
+            Snapshot(NetherSessionStatus.Play, erosion: 3) with { RunKind = NetherRunKind.Nether2 },
+            ActiveCodes("code-before")
+        );
+        Assert.False(n2Dropped.IsAccepted);
+        Assert.Equal(NetherPauseReason.BattleProjectionDrift, n2Dropped.PauseReason);
+        Assert.Contains("decreased-below-projection", n2Dropped.Detail);
+
+        // Nether2 post-battle above projected maximum still fails closed as drift.
+        NetherBattleProjectionCalibrationObservation n2DriftHigh = calibration.Observe(
+            contract,
+            Snapshot(NetherSessionStatus.Battle, erosion: 5) with { RunKind = NetherRunKind.Nether2 },
+            Snapshot(NetherSessionStatus.Play, erosion: 15) with { RunKind = NetherRunKind.Nether2 },
+            ActiveCodes("code-before")
+        );
+        Assert.False(n2DriftHigh.IsAccepted);
+        Assert.Equal(NetherPauseReason.BattleProjectionDrift, n2DriftHigh.PauseReason);
+        Assert.Contains("outside-projection", n2DriftHigh.Detail);
+
+        // Nether1 still requires exact equality between PreBattleErosion and battle ingress erosion.
+        NetherBattleProjectionCalibrationObservation n1Mismatch = calibration.Observe(
+            contract,
+            Snapshot(NetherSessionStatus.Battle, erosion: 5) with { RunKind = NetherRunKind.Nether1 },
+            Snapshot(NetherSessionStatus.Play, erosion: 5) with { RunKind = NetherRunKind.Nether1 },
+            ActiveCodes("code-before")
+        );
+        Assert.False(n1Mismatch.IsAccepted);
+        Assert.Equal(NetherPauseReason.BattleProjectionUnknown, n1Mismatch.PauseReason);
+        Assert.Contains("battle-projection-entry-snapshot-mismatch", n1Mismatch.Detail);
+    }
+
     private static NetherBattleSettlementContract Contract(
         int projectedMinimum,
         int projectedMaximum,
