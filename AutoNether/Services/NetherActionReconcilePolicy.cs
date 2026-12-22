@@ -202,7 +202,8 @@ internal static class NetherActionReconcilePolicy
                         action,
                         before,
                         after,
-                        allowSaturatedHealNoOp: true
+                        allowSaturatedHealNoOp: true,
+                        allowNether2FloorEntryErosion: true
                     ),
             NetherRuntimePopupKind.Shop when action.OwnedPopupActionKind == NetherActionKind.LeaveShop =>
                 NetherActionOutcome.Applied,
@@ -233,6 +234,8 @@ internal static class NetherActionReconcilePolicy
             ExpectedEffects = stage.ExpectedEffects,
             HasExpectedErosionDelta = stage.HasExpectedErosionDelta,
             ExpectedErosionDelta = stage.ExpectedErosionDelta,
+            PreStageErosionPoint = stage.PreStageErosionPoint,
+            ActiveErosionAdditionModifierDelta = stage.ActiveErosionAdditionModifierDelta,
             ProjectedErosion = stage.ProjectedErosion,
             ProjectedHpDelta = stage.ProjectedHpDelta,
             ProjectedNetherGold = stage.ProjectedNetherGold,
@@ -261,7 +264,8 @@ internal static class NetherActionReconcilePolicy
                         child,
                         before,
                         after,
-                        allowSaturatedHealNoOp: true
+                        allowSaturatedHealNoOp: true,
+                        allowNether2FloorEntryErosion: true
                     ),
             NetherRuntimePopupKind.Shop when stage.ActionKind == NetherActionKind.LeaveShop =>
                 NetherActionOutcome.Applied,
@@ -289,7 +293,7 @@ internal static class NetherActionReconcilePolicy
         NetherSnapshot after
     )
     {
-        return EvaluateEventEffects(action, before, after);
+        return EvaluateEventEffects(action, before, after, allowSaturatedHealNoOp: false, allowNether2FloorEntryErosion: false);
     }
 
     private static NetherActionOutcome EvaluateAggregatedEventStages(
@@ -302,9 +306,29 @@ internal static class NetherActionReconcilePolicy
         bool allHaveErosionDelta = true;
         int totalErosionDelta = 0;
         bool allowPartialActiveDeaths = false;
-
-        foreach (NetherFloorPopupStage stage in eventStages)
+        if (!TryResolveStageEntryErosion(
+                before,
+                eventStages[0].PreStageErosionPoint,
+                eventStages[0].ActiveErosionAdditionModifierDelta,
+                allowNether2FloorEntryErosion: true,
+                out int effectiveBeforeErosion
+            ))
         {
+            return NetherActionOutcome.Ambiguous;
+        }
+
+        for (int index = 0; index < eventStages.Count; index++)
+        {
+            NetherFloorPopupStage stage = eventStages[index];
+            if (stage.PreStageErosionPoint < 0)
+                return NetherActionOutcome.Ambiguous;
+            if (index > 0
+                && stage.PreStageErosionPoint is int nextPreErosion
+                && eventStages[index - 1].HasExpectedErosionDelta
+                && nextPreErosion != eventStages[index - 1].ProjectedErosion)
+            {
+                return NetherActionOutcome.Ambiguous;
+            }
             if (stage.OptionNumber <= 0
                 || stage.ExpectedEffects == null
                 || stage.ExpectedEffects.Count == 0
@@ -366,6 +390,7 @@ internal static class NetherActionReconcilePolicy
             aggregatedEffects,
             hasExpectedErosionDelta: allHaveErosionDelta,
             expectedErosionDelta: totalErosionDelta,
+            effectiveBeforeErosion: effectiveBeforeErosion,
             eventCommitment: null,
             allowSaturatedHealNoOp: true,
             allowPartialActiveDeathsOverride: allowPartialActiveDeaths,
@@ -396,7 +421,8 @@ internal static class NetherActionReconcilePolicy
         NetherPlannedAction action,
         NetherSnapshot before,
         NetherSnapshot after,
-        bool allowSaturatedHealNoOp = false
+        bool allowSaturatedHealNoOp = false,
+        bool allowNether2FloorEntryErosion = false
     )
     {
         if (action.OptionNumber <= 0
@@ -450,11 +476,22 @@ internal static class NetherActionReconcilePolicy
         }
         if (action.TargetCharacterId < 0)
             return NetherActionOutcome.Ambiguous;
+        if (!TryResolveStageEntryErosion(
+                before,
+                action.PreStageErosionPoint,
+                action.ActiveErosionAdditionModifierDelta,
+                allowNether2FloorEntryErosion,
+                out int effectiveBeforeErosion
+            ))
+        {
+            return NetherActionOutcome.Ambiguous;
+        }
 
         return EvaluateEventEffectsCore(
             action.ExpectedEffects,
             action.HasExpectedErosionDelta,
             action.ExpectedErosionDelta,
+            effectiveBeforeErosion,
             action.EventCommitment,
             allowSaturatedHealNoOp,
             allowPartialActiveDeathsOverride: false,
@@ -463,10 +500,42 @@ internal static class NetherActionReconcilePolicy
         );
     }
 
+    private static bool TryResolveStageEntryErosion(
+        NetherSnapshot before,
+        int? preStageErosionPoint,
+        int? activeAdditionModifierDelta,
+        bool allowNether2FloorEntryErosion,
+        out int effectiveBeforeErosion
+    )
+    {
+        effectiveBeforeErosion = before.ErosionPoint;
+        if (!preStageErosionPoint.HasValue)
+            return true;
+        if (preStageErosionPoint.Value < 0 || before.ErosionPoint < 0)
+            return false;
+        if (preStageErosionPoint.Value == before.ErosionPoint)
+            return true;
+        if (!allowNether2FloorEntryErosion)
+            return false;
+        if (!Nether2FloorEntryErosionPolicy.IsValidEntryErosion(
+                before.RunKind,
+                before.ErosionPoint,
+                before.DifficultyErosionBonus,
+                activeAdditionModifierDelta,
+                preStageErosionPoint.Value
+            ))
+        {
+            return false;
+        }
+        effectiveBeforeErosion = preStageErosionPoint.Value;
+        return true;
+    }
+
     private static NetherActionOutcome EvaluateEventEffectsCore(
         IReadOnlyList<NetherEffect> expectedEffects,
         bool hasExpectedErosionDelta,
         int expectedErosionDelta,
+        int effectiveBeforeErosion,
         NetherEventCommitment? eventCommitment,
         bool allowSaturatedHealNoOp,
         bool allowPartialActiveDeathsOverride,
@@ -531,7 +600,7 @@ internal static class NetherActionReconcilePolicy
 
             int expectedGold = checked(before.NetherGold + goldDelta);
             int expectedKeys = checked(before.TreasureKeyCount + keyDelta);
-            bool resourcesMatch = after.ErosionPoint == checked(before.ErosionPoint + erosionDelta)
+            bool resourcesMatch = after.ErosionPoint == checked(effectiveBeforeErosion + erosionDelta)
                 && MatchesExpectedGold(after.NetherGold, expectedGold, hasOpaqueOrRoulette, hasGoldRatio)
                 && (hasOpaqueLottery ? after.TreasureKeyCount >= expectedKeys : after.TreasureKeyCount == expectedKeys);
             if (!resourcesMatch)

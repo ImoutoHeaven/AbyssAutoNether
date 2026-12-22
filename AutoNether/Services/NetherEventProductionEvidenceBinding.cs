@@ -26,7 +26,9 @@ internal static class NetherEventProductionEvidenceBinding
         NetherStrategyEvidencePackage? package,
         NetherRuntimeInteractivePreEntryInputsResult? interactive,
         NetherAutoClimbSettings settings,
-        NetherActiveCodeErosionProjection? activeCodeErosion = null
+        NetherActiveCodeErosionProjection? activeCodeErosion = null,
+        int? liveErosionPoint = null,
+        int? liveMaxErosionPoint = null
     )
     {
         if (popup == null)
@@ -99,7 +101,9 @@ internal static class NetherEventProductionEvidenceBinding
                 package,
                 exactInteractive,
                 settings,
-                activeCodeErosion ?? EmptyActiveCodeErosion
+                activeCodeErosion ?? EmptyActiveCodeErosion,
+                liveErosionPoint,
+                liveMaxErosionPoint
             );
 
         return boundPopup with
@@ -829,7 +833,9 @@ internal static class NetherEventProductionEvidenceBinding
         NetherStrategyEvidencePackage? package,
         NetherRuntimeInteractivePreEntryInputsResult? interactive,
         NetherAutoClimbSettings settings,
-        NetherActiveCodeErosionProjection activeCodeErosion
+        NetherActiveCodeErosionProjection activeCodeErosion,
+        int? liveErosionPoint = null,
+        int? liveMaxErosionPoint = null
     )
     {
         var commitments = new Dictionary<NetherEventCommitmentKey, NetherEventCommitment>();
@@ -846,6 +852,34 @@ internal static class NetherEventProductionEvidenceBinding
             ))
         {
             return commitments;
+        }
+
+        int effectiveErosion = package.Server.ErosionPoint;
+        int effectiveMaxErosion = package.Server.MaxErosionPoint;
+        if (liveErosionPoint.HasValue)
+        {
+            // Validates Nether2 /nether/floor/select entry erosion against the pre-click package
+            // snapshot (also covering erosion-preserving multi-round Roulette; an erosion-mutating
+            // mid-floor multi-stage event intentionally fails closed unless refreshed).
+            int? activeAdditionModifierDelta =
+                Nether2FloorEntryErosionPolicy.TrySumAdditionModifierDelta(erosionModifiers, out int additionDelta)
+                    ? additionDelta
+                    : null;
+            if (!Nether2FloorEntryErosionPolicy.IsValidEntryErosion(
+                    package.Server.RunKind,
+                    package.Server.ErosionPoint,
+                    package.Server.DifficultyErosionBonus,
+                    activeAdditionModifierDelta,
+                    liveErosionPoint.Value
+                ))
+            {
+                return commitments;
+            }
+            effectiveErosion = liveErosionPoint.Value;
+            effectiveMaxErosion = Math.Max(
+                package.Server.MaxErosionPoint,
+                Math.Max(liveMaxErosionPoint ?? 0, effectiveErosion)
+            );
         }
 
         foreach (NetherEventOption option in popup.Options.Where(option => option.RequiresExactBinding))
@@ -904,13 +938,13 @@ internal static class NetherEventProductionEvidenceBinding
                 continue;
             }
             NetherErosionProjection projectedErosion = ErosionPolicy.ProjectEffects(
-                package.Server.ErosionPoint,
+                effectiveErosion,
                 option.Effects,
                 erosionModifiers!,
                 settings.EffectiveErosionLimit(package.Server.RunKind),
                 isMandatoryBoss: false,
                 package.Server.RunKind,
-                package.Server.MaxErosionPoint
+                effectiveMaxErosion
             );
             if (!projectedErosion.IsAllowed)
                 continue;

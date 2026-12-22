@@ -315,6 +315,11 @@ internal static class NetherPopupDispatchPolicy
             );
         }
 
+        int? activeAdditionModifierDelta =
+            Nether2FloorEntryErosionPolicy.TrySumAdditionModifierDelta(modifiers, out int additionDelta)
+                ? additionDelta
+                : null;
+
         return popup.Kind switch
         {
             NetherRuntimePopupKind.CodeOffer => new NetherPopupDispatchDecision { Kind = NetherPopupDispatchKind.Code },
@@ -335,7 +340,9 @@ internal static class NetherPopupDispatchPolicy
                     popup.TargetCharacterId,
                     popup.ExpectedEventCommitment,
                     popup.ExpectedEventCommitments,
-                    requireExpectedCommitment: popup.Options.Any(option => option.RequiresExactBinding)
+                    requireExpectedCommitment: popup.Options.Any(option => option.RequiresExactBinding),
+                    preStageErosionPoint: snapshot.ErosionPoint,
+                    activeAdditionModifierDelta: activeAdditionModifierDelta
                 ),
             NetherRuntimePopupKind.Event => Pause(NetherPauseReason.UnknownFloor, "event-popup-raw-type-mismatch:" + popup.RawFloorType),
             NetherRuntimePopupKind.Recovery => FromEventDecision(
@@ -350,14 +357,18 @@ internal static class NetherPopupDispatchPolicy
                 0,
                 popup.ExpectedEventCommitment,
                 popup.ExpectedEventCommitments,
-                requireExpectedCommitment: popup.Options.Any(option => option.RequiresExactBinding)
+                requireExpectedCommitment: popup.Options.Any(option => option.RequiresExactBinding),
+                preStageErosionPoint: snapshot.ErosionPoint,
+                activeAdditionModifierDelta: activeAdditionModifierDelta
             ),
             NetherRuntimePopupKind.Treasure => FromEventDecision(
                 EventPolicy.DecideTreasure(snapshot, popup.Options, settings, modifiers),
                 0,
                 popup.ExpectedEventCommitment,
                 popup.ExpectedEventCommitments,
-                requireExpectedCommitment: popup.Options.Any(option => option.RequiresExactBinding)
+                requireExpectedCommitment: popup.Options.Any(option => option.RequiresExactBinding),
+                preStageErosionPoint: snapshot.ErosionPoint,
+                activeAdditionModifierDelta: activeAdditionModifierDelta
             ),
             NetherRuntimePopupKind.Shop => FromShopDecision(EventPolicy.DecideShop(
                 snapshot,
@@ -437,7 +448,9 @@ internal static class NetherPopupDispatchPolicy
         long presentationCharacterId,
         NetherEventCommitment? expectedCommitment,
         IReadOnlyDictionary<NetherEventCommitmentKey, NetherEventCommitment>? expectedCommitments,
-        bool requireExpectedCommitment
+        bool requireExpectedCommitment,
+        int? preStageErosionPoint,
+        int? activeAdditionModifierDelta
     )
     {
         NetherEventCommitment? selectedExpectedCommitment = null;
@@ -505,6 +518,8 @@ internal static class NetherPopupDispatchPolicy
                 ExpectedEffects = decision.ExpectedEffects,
                 HasExpectedErosionDelta = true,
                 ExpectedErosionDelta = decision.ExpectedErosionDelta,
+                PreStageErosionPoint = preStageErosionPoint,
+                ActiveErosionAdditionModifierDelta = activeAdditionModifierDelta,
                 ProjectedErosion = decision.ProjectedErosion,
                 ProjectedHpDelta = decision.HpDelta,
                 ProjectedNetherGold = decision.ProjectedNetherGold,

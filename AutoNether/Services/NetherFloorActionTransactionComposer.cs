@@ -82,6 +82,9 @@ internal static class NetherFloorActionTransactionComposer
             value.ActionKind == NetherActionKind.SelectEventOption
             && value.HasExpectedErosionDelta
         );
+        NetherFloorPopupStage? firstEventStage = stages.FirstOrDefault(value =>
+            value.ActionKind == NetherActionKind.SelectEventOption
+        );
 
         composed = settlement with
         {
@@ -96,6 +99,9 @@ internal static class NetherFloorActionTransactionComposer
             ExpectedEffects = retainedEffects,
             HasExpectedErosionDelta = erosionStage != null,
             ExpectedErosionDelta = erosionStage?.ExpectedErosionDelta ?? 0,
+            PreStageErosionPoint = firstEventStage?.PreStageErosionPoint ?? stage.PreStageErosionPoint,
+            ActiveErosionAdditionModifierDelta = firstEventStage?.ActiveErosionAdditionModifierDelta
+                ?? stage.ActiveErosionAdditionModifierDelta,
             ProjectedErosion = stage.ProjectedErosion,
             ProjectedHpDelta = stage.ProjectedHpDelta,
             ProjectedNetherGold = stage.ProjectedNetherGold,
@@ -368,6 +374,8 @@ internal static class NetherFloorActionTransactionComposer
             ItemId = settlement.ItemId,
             IsTreasureKey = settlement.IsTreasureKey,
             ExpectedErosionDelta = settlement.ExpectedErosionDelta,
+            PreStageErosionPoint = settlement.PreStageErosionPoint,
+            ActiveErosionAdditionModifierDelta = settlement.ActiveErosionAdditionModifierDelta,
             ProjectedErosion = settlement.ProjectedErosion,
             ProjectedHpDelta = settlement.ProjectedHpDelta,
             ProjectedNetherGold = settlement.ProjectedNetherGold,
@@ -425,6 +433,8 @@ internal static class NetherFloorActionTransactionComposer
             ItemId = child.ItemId,
             IsTreasureKey = child.IsTreasureKey,
             ExpectedErosionDelta = child.ExpectedErosionDelta,
+            PreStageErosionPoint = child.PreStageErosionPoint,
+            ActiveErosionAdditionModifierDelta = child.ActiveErosionAdditionModifierDelta,
             ProjectedErosion = child.ProjectedErosion,
             ProjectedHpDelta = child.ProjectedHpDelta,
             ProjectedNetherGold = child.ProjectedNetherGold,
@@ -443,7 +453,8 @@ internal static class NetherFloorActionTransactionComposer
     {
         if (stage == null || stage.PopupKind == NetherRuntimePopupKind.None
             || stage.ActionKind == NetherActionKind.None
-            || stage.ExpectedAfterStatus == NetherSessionStatus.Unknown)
+            || stage.ExpectedAfterStatus == NetherSessionStatus.Unknown
+            || stage.PreStageErosionPoint < 0)
         {
             return false;
         }
@@ -455,6 +466,8 @@ internal static class NetherFloorActionTransactionComposer
             ExpectedEffects = stage.ExpectedEffects,
             HasExpectedErosionDelta = stage.HasExpectedErosionDelta,
             ExpectedErosionDelta = stage.ExpectedErosionDelta,
+            PreStageErosionPoint = stage.PreStageErosionPoint,
+            ActiveErosionAdditionModifierDelta = stage.ActiveErosionAdditionModifierDelta,
             ProjectedErosion = stage.ProjectedErosion,
             ProjectedHpDelta = stage.ProjectedHpDelta,
             ProjectedNetherGold = stage.ProjectedNetherGold,
@@ -610,13 +623,19 @@ internal static class NetherFloorActionTransactionComposer
         IEnumerable<NetherFloorPopupStage> stages
     )
     {
-        NetherEffect[] effects = stages
+        NetherFloorPopupStage[] stageList = stages.ToArray();
+        NetherEffect[] effects = stageList
             .Where(stage => stage.ActionKind == NetherActionKind.SelectEventOption)
             .SelectMany(stage => stage.ExpectedEffects)
             .ToArray();
         int transform = effects.Count(effect => effect.Kind == NetherEffectKind.AbyssCodeTransform);
         int offer = effects.Count(effect => effect.Kind == NetherEffectKind.AbyssCodeOffer);
-        bool allowsOptionalOffer = effects.Any(effect => CanOptionallyTriggerCodeOffer(effect.Kind));
+        // On Nether2, floor-entry difficulty erosion can cross a 100%-multiple peak before a
+        // non-Erosion Event/Recovery/Treasure popup opens, causing a post-floor Happening CodeOffer.
+        // Nether1 never enters an interactive popup at >= 100 erosion (100 is Lose).
+        bool allowsOptionalOffer = effects.Any(effect => CanOptionallyTriggerCodeOffer(effect.Kind))
+            || stageList.Any(stage => stage.ActionKind == NetherActionKind.SelectEventOption
+                && stage.PreStageErosionPoint >= 100);
         return new CodeFlowRequirements(
             Transform: transform == 1,
             MandatoryOfferCount: offer,

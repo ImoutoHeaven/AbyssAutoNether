@@ -32,6 +32,7 @@ internal sealed record NetherRuntimeInteractivePreEntryCaptureRequest(
     public IEnumerable? EventRelationRows { get; init; }
     public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
     public int MaxErosionPoint { get; init; }
+    public int DifficultyErosionBonus { get; init; }
     public IEnumerable? ItemRows { get; init; }
     public IEnumerable? BattleRows { get; init; }
     /// <summary>
@@ -172,6 +173,7 @@ internal sealed class NetherRuntimeInteractivePreEntryInputCapture
             EventRelationRows = eventRelationRows,
             RunKind = request.RunKind,
             MaxErosionPoint = request.MaxErosionPoint,
+            DifficultyErosionBonus = request.DifficultyErosionBonus,
             ItemRows = itemRows,
             BattleRows = battleRows,
             TypedSemanticProvider = request.TypedSemanticProvider,

@@ -674,6 +674,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 EventRelationRows = eventRelationRows,
                 RunKind = snapshot.RunKind,
                 MaxErosionPoint = snapshot.MaxErosionPoint,
+                DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
                 ItemRows = itemRows,
                 BattleRows = battleRows,
                 TypedSemanticProvider = ResolveTypedSemanticProvider(snapshot),
@@ -1588,6 +1589,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     EventRelationRows = eventRelationRows,
                     RunKind = snapshot.RunKind,
                     MaxErosionPoint = snapshot.MaxErosionPoint,
+                    DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
                     ItemRows = itemRows,
                     BattleRows = battleRows,
                     CommittedProcurementByOption = committedProcurement,
@@ -2384,6 +2386,57 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
     }
 
+    private void TryReadLivePopupErosion(
+        object? floorSelectionController,
+        out int? liveErosionPoint,
+        out int? liveMaxErosionPoint
+    )
+    {
+        liveErosionPoint = null;
+        liveMaxErosionPoint = null;
+        if (floorSelectionController == null
+            || !TryReadMember(floorSelectionController, "_netherModel", out object? model)
+            || model == null)
+        {
+            return;
+        }
+        if (TryReadInt32(model, "ErosionPoint", out int erosionPoint))
+            liveErosionPoint = erosionPoint;
+        if (TryReadInt32(model, "MaxErosionPoint", out int modelMaxErosion))
+        {
+            liveMaxErosionPoint = modelMaxErosion;
+            return;
+        }
+        try
+        {
+            if (TryReadLiveUserDataMaxErosion(model, out int dataMaxErosion))
+                liveMaxErosionPoint = dataMaxErosion;
+        }
+        catch
+        {
+            // Managed reflection tests run without Unity/Project.dll assemblies.
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private bool TryReadLiveUserDataMaxErosion(object model, out int maxErosionPoint)
+    {
+        maxErosionPoint = 0;
+        UserData? userData = Engine.Get<UserData>();
+        NetherDataStore? dataStore = userData?.NetherDataStore;
+        if (dataStore != null
+            && TryResolveNetherType(dataStore, out NetherType netherType, netherModel: model))
+        {
+            NetherData? data = dataStore.GetNetherData(netherType);
+            if (data != null)
+            {
+                maxErosionPoint = data.MaxErosionPoint;
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static NetherRunKind ResolveLiveRunKind(object? floorSelectionController)
     {
         if (floorSelectionController != null
@@ -2595,6 +2648,20 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 recoveryBranchSafetyByPartId,
                 routeOwnedNodeId
             );
+            int? livePopupErosion = null;
+            int? livePopupMaxErosion = null;
+            if (context.Kind is (
+                NetherRuntimePopupKind.Event
+                or NetherRuntimePopupKind.Recovery
+                or NetherRuntimePopupKind.Treasure
+            ))
+            {
+                TryReadLivePopupErosion(
+                    floorSelectionController,
+                    out livePopupErosion,
+                    out livePopupMaxErosion
+                );
+            }
             context = NetherEventProductionEvidenceBinding.Bind(
                 context with
                 {
@@ -2609,7 +2676,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 strategyPackage,
                 interactiveInputs,
                 strategySettings ?? new NetherAutoClimbSettings(),
-                activeEventCodeErosion
+                activeEventCodeErosion,
+                livePopupErosion,
+                livePopupMaxErosion
             );
             IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget> popupCommitments =
                 NetherRouteOwnedEventProcurementProducer.FromCommitments(

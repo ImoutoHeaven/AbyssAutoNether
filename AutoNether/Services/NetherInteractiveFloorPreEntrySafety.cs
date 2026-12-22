@@ -169,6 +169,7 @@ internal sealed record NetherInteractiveFloorPreEntrySafetyInput(
     public IReadOnlyList<NetherFloorEventRelationMasterRow>? EventRelationRows { get; init; }
     public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
     public int MaxErosionPoint { get; init; }
+    public int DifficultyErosionBonus { get; init; }
     /// <summary>
     /// Optional authoritative semantic provider. The native capture currently supplies no
     /// provider because its item/battle rows expose only raw fields; absent or ambiguous evidence
@@ -439,9 +440,26 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         if (input.CurrentErosion.Value < 0
             || input.CurrentNetherGold.Value < 0
             || input.CurrentTreasureKeys.Value < 0
+            || input.DifficultyErosionBonus < 0
             || input.ActiveHpPermille.Count == 0)
         {
             failure = Unknown("invalid-interactive-authoritative-resource");
+            return false;
+        }
+
+        int effectiveErosion;
+        try
+        {
+            // Live Nether2 /nether/floor/select applies DifficultyErosionBonus before the popup
+            // opens; evaluate option eligibility and erosion deltas from the post-entry erosion
+            // so pre-entry selection agrees with live popup dispatch and commitment binding.
+            effectiveErosion = input.RunKind == NetherRunKind.Nether2 && input.DifficultyErosionBonus > 0
+                ? checked(input.CurrentErosion.Value + input.DifficultyErosionBonus)
+                : input.CurrentErosion.Value;
+        }
+        catch (OverflowException)
+        {
+            failure = Unknown("invalid-interactive-entry-erosion-overflow");
             return false;
         }
 
@@ -460,8 +478,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         snapshot = new NetherSnapshot
         {
             RunKind = input.RunKind,
-            MaxErosionPoint = input.MaxErosionPoint,
-            ErosionPoint = input.CurrentErosion.Value,
+            MaxErosionPoint = Math.Max(input.MaxErosionPoint, effectiveErosion),
+            DifficultyErosionBonus = input.DifficultyErosionBonus,
+            ErosionPoint = effectiveErosion,
             NetherGold = input.CurrentNetherGold.Value,
             TreasureKeyCount = input.CurrentTreasureKeys.Value,
             Characters = characters,

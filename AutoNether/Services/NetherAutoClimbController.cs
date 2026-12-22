@@ -1278,6 +1278,19 @@ internal static class NetherAutoClimbController
             new NetherDetailedAuditField("floorId", snapshot.CurrentFloorId.ToString()),
             new NetherDetailedAuditField("beforeHpHash", beforeSnapshot.CharacterHpHash),
             new NetherDetailedAuditField("afterHpHash", snapshot.CharacterHpHash),
+            new NetherDetailedAuditField("beforeErosion", beforeSnapshot.ErosionPoint.ToString()),
+            new NetherDetailedAuditField("afterErosion", snapshot.ErosionPoint.ToString()),
+            new NetherDetailedAuditField(
+                "stageEntryErosion",
+                pendingAction.PreStageErosionPoint?.ToString() ?? "-"
+            ),
+            new NetherDetailedAuditField(
+                "expectedErosionDelta",
+                pendingAction.HasExpectedErosionDelta
+                    ? pendingAction.ExpectedErosionDelta.ToString()
+                    : "-"
+            ),
+            new NetherDetailedAuditField("projectedErosion", pendingAction.ProjectedErosion.ToString()),
             new NetherDetailedAuditField("presentationCharacterId", pendingAction.TargetCharacterId.ToString()),
             new NetherDetailedAuditField(
                 "expectedEffects",

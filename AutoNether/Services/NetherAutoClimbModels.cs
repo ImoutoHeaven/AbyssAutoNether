@@ -746,6 +746,16 @@ internal sealed record NetherFloorPopupStage(
     public long ItemId { get; init; }
     public bool IsTreasureKey { get; init; }
     public int ExpectedErosionDelta { get; init; }
+    /// <summary>
+    /// Authoritative erosion observed when this popup opened (after /nether/floor/select applied
+    /// any Nether2 floor-entry difficulty erosion).  Null for legacy/synthetic stages.
+    /// </summary>
+    public int? PreStageErosionPoint { get; init; }
+    /// <summary>
+    /// Proven active erosion-addition modifier delta observed when this popup opened, used to
+    /// bound Nether2 floor-entry erosion during reconciliation; null if modifiers are non-addition.
+    /// </summary>
+    public int? ActiveErosionAdditionModifierDelta { get; init; }
     public int ProjectedErosion { get; init; }
     public int ProjectedHpDelta { get; init; }
     public int ProjectedNetherGold { get; init; }
@@ -778,6 +788,16 @@ internal readonly record struct NetherPlannedAction(NetherActionKind Kind)
     /// <summary>Exact projected erosion delta after active code/category modifiers.</summary>
     public bool HasExpectedErosionDelta { get; init; }
     public int ExpectedErosionDelta { get; init; }
+    /// <summary>
+    /// Authoritative erosion observed when an event popup opened (after /nether/floor/select
+    /// applied any Nether2 floor-entry difficulty erosion).  Null for legacy/synthetic actions.
+    /// </summary>
+    public int? PreStageErosionPoint { get; init; }
+    /// <summary>
+    /// Proven active erosion-addition modifier delta observed when an event popup opened; null
+    /// if active modifiers include non-addition entries or were not captured.
+    /// </summary>
+    public int? ActiveErosionAdditionModifierDelta { get; init; }
     /// <summary>Exact projected Event state retained for downstream commitment validation.</summary>
     public int ProjectedErosion { get; init; }
     public int ProjectedHpDelta { get; init; }
