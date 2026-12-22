@@ -348,6 +348,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private object? _codeReceivedController;
     private StandaloneOverflowReplaceStage _standaloneOverflowStage;
     private long _standaloneOverflowListSequence;
+    private long _completedStandaloneOverflowListSequence;
     private long _standaloneOverflowAfterCodeId;
     private long _standaloneOverflowRemoveCodeId;
     private int _standaloneOverflowTabIndex;
@@ -3559,6 +3560,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             || ownerGeneration <= 0
             || registration.OwnerAction != ownerAction
             || registration.OwnerGeneration != ownerGeneration
+            || registration.Sequence <= _completedStandaloneOverflowListSequence
             || _codeSelectionFlow.SelectedCodeId > 0)
         {
             return false;
@@ -4850,9 +4852,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             initialization = PollCodeListInitializationTask(current);
         if (initialization.Kind != NetherNativeActionResultKind.Completed)
         {
-            return initialization.Kind == NetherNativeActionResultKind.Started
-                ? NetherNativeActionResult.Started("code-list-initializing:" + initialization.Detail)
-                : initialization;
+            return NetherNativeActionResult.BindingUnavailable(
+                "code-list-not-initialized:" + initialization.Detail
+            );
         }
         if (action.ReplaceCodeId <= 0 || action.CodeId <= 0 || action.ReplaceCodeId == action.CodeId)
             return NetherNativeActionResult.Rejected("invalid-code-overflow-replace-ids");
@@ -5026,6 +5028,15 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 lock (_gate)
                 {
                     _codeReplacementCompletePopup = null;
+                    _completedStandaloneOverflowListSequence = Math.Max(
+                        _completedStandaloneOverflowListSequence,
+                        _standaloneOverflowListSequence
+                    );
+                    if (_codeListPopup.HasValue
+                        && _codeListPopup.Value.Sequence == _standaloneOverflowListSequence)
+                    {
+                        _codeListPopup = null;
+                    }
                     ResetStandaloneOverflowReplaceState();
                 }
                 return NetherNativeActionResult.Completed("standalone-code-overflow-replace-completed");
@@ -5652,6 +5663,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             _routeOwnedEventProcurementProducer.Clear();
             _authoritativeRouteSnapshotFingerprint = null;
             _runtimeGeneration = 0;
+            _completedStandaloneOverflowListSequence = 0;
             _sceneObservedRuntimeGeneration = 0;
             _sceneEnteredRuntimeGeneration = 0;
             _startStatusParentCapture.Clear();
@@ -5760,6 +5772,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 ClearRecoveredCodeOfferCore();
                 ClearRuntimePopupRegistrationsForControllerReplacementCore();
                 _runtimeGeneration = checked(_runtimeGeneration + 1);
+                _completedStandaloneOverflowListSequence = 0;
                 _sceneObservedRuntimeGeneration = 0;
                 _sceneEnteredRuntimeGeneration = 0;
                 _recoveredFloorEventTaskLease.Reset();
@@ -13127,8 +13140,12 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private NetherRuntimePopupResult MapCodeReplacePopup(PopupRegistration registration)
     {
         bool hasActiveOfferFlow;
+        bool isCompletedOverflow;
         lock (_gate)
+        {
             hasActiveOfferFlow = _codeSelectionFlow.SelectedCodeId > 0;
+            isCompletedOverflow = registration.Sequence <= _completedStandaloneOverflowListSequence;
+        }
         if (hasActiveOfferFlow)
         {
             return NetherRuntimePopupResult.NativeContinuation(
@@ -13136,6 +13153,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 "owned-code-list-native-replacement-continuation"
             );
         }
+        if (isCompletedOverflow)
+            return NetherRuntimePopupResult.Failure("standalone-code-overflow-replace-already-completed");
 
         NetherNativeActionResult initialization;
         lock (_gate)

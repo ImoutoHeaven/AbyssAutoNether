@@ -62,12 +62,14 @@ internal abstract class NetherOwnedPopupStageBridgeAdapter
         bool resultCodeOwner = parent.Kind is (
                 NetherActionKind.BattleSettlement or NetherActionKind.RecoveredCodeOffer
             )
-            && popup?.Kind == NetherRuntimePopupKind.CodeOffer
-            && action.Kind is (
-                NetherActionKind.SelectCode
-                or NetherActionKind.ReloadCode
-                or NetherActionKind.KeepCode
-            );
+            && ((popup?.Kind == NetherRuntimePopupKind.CodeOffer
+                    && action.Kind is (
+                        NetherActionKind.SelectCode
+                        or NetherActionKind.ReloadCode
+                        or NetherActionKind.KeepCode
+                    ))
+                || (popup?.Kind == NetherRuntimePopupKind.CodeOverflowReplace
+                    && action.Kind == NetherActionKind.CodeOverflowReplace));
         if ((!floorOwner && !resultCodeOwner) || popup == null)
             return NetherNativeActionResult.BindingUnavailable("invalid-owned-popup-parent");
         if (!HasMatchingOwnedPopup(parent, popup))

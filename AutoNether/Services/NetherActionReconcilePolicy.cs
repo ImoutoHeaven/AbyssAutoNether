@@ -873,6 +873,51 @@ internal static class NetherActionReconcilePolicy
         return EvaluateSequentialOwnedCodeStages(stages, before, after);
     }
 
+    internal static NetherActionOutcome EvaluateRecoveredCodeActions(
+        NetherSnapshot before,
+        NetherSnapshot after,
+        IReadOnlyList<NetherPlannedAction> actions
+    )
+    {
+        if (before == null
+            || after == null
+            || actions == null
+            || actions.Count == 0
+            || before.CodeReloadCount != after.CodeReloadCount)
+        {
+            return NetherActionOutcome.Ambiguous;
+        }
+
+        var stages = new List<NetherFloorPopupStage>(actions.Count);
+        foreach (NetherPlannedAction action in actions)
+        {
+            NetherRuntimePopupKind popupKind = action.Kind switch
+            {
+                NetherActionKind.CodeOverflowReplace => NetherRuntimePopupKind.CodeOverflowReplace,
+                NetherActionKind.SelectCode or NetherActionKind.KeepCode => NetherRuntimePopupKind.CodeOffer,
+                _ => NetherRuntimePopupKind.None,
+            };
+            if (popupKind == NetherRuntimePopupKind.None)
+                return NetherActionOutcome.Ambiguous;
+            stages.Add(new NetherFloorPopupStage(
+                PopupKind: popupKind,
+                ActionKind: action.Kind,
+                OwnerGeneration: 1,
+                Sequence: stages.Count + 1,
+                ExpectedAfterStatus: after.Status,
+                OptionNumber: 0,
+                ExpectedEffects: Array.Empty<NetherEffect>(),
+                ContentId: 0,
+                ContentAmount: 0,
+                GoldCost: 0,
+                CodeId: action.CodeId,
+                ReplaceCodeId: action.ReplaceCodeId
+            ));
+        }
+
+        return EvaluateSequentialOwnedCodeStages(stages, before, after);
+    }
+
     private static NetherActionOutcome EvaluateSequentialOwnedCodeStages(
         IReadOnlyList<NetherFloorPopupStage> stages,
         NetherSnapshot before,
@@ -912,8 +957,15 @@ internal static class NetherActionReconcilePolicy
                 if (!working.Remove(stage.ReplaceCodeId))
                     return UnchangedOrAmbiguous(before, after);
                 forbiddenRemovedIds.Add(stage.ReplaceCodeId);
+                if (!working.ContainsKey(stage.CodeId))
+                    working[stage.CodeId] = (1, 1);
                 optionalOverflowCodeId = stage.CodeId;
                 hasOverflowReplace = true;
+            }
+            else if (stage.PopupKind == NetherRuntimePopupKind.CodeOffer
+                && stage.ActionKind == NetherActionKind.KeepCode)
+            {
+                // KeepCode leaves the portfolio unchanged.
             }
             else if (stage.PopupKind == NetherRuntimePopupKind.CodeOffer
                 && stage.ActionKind == NetherActionKind.SelectCode)

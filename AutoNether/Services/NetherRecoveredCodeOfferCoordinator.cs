@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace AutoNether.Services;
@@ -202,6 +203,7 @@ internal sealed class NetherRecoveredCodeOfferCoordinator
     private NetherAutoClimbSettings? _settings;
     private NetherSnapshot? _beforeMutation;
     private NetherPlannedAction? _terminalAction;
+    private readonly List<NetherPlannedAction> _committedActions = new();
 
     public NetherRecoveredCodeOfferCoordinator(int maximumPopupPolls = 600)
     {
@@ -286,6 +288,7 @@ internal sealed class NetherRecoveredCodeOfferCoordinator
         _settings = null;
         _beforeMutation = null;
         _terminalAction = null;
+        _committedActions.Clear();
         _checkpointWait.Clear();
     }
 
@@ -307,8 +310,15 @@ internal sealed class NetherRecoveredCodeOfferCoordinator
             NetherPlannedAction observedAction = code.Action.Value;
             if (observedAction.Kind == NetherActionKind.ReloadCode)
                 _reloadActions = checked(_reloadActions + 1);
-            else if (observedAction.Kind is NetherActionKind.SelectCode or NetherActionKind.KeepCode)
+            else if (observedAction.Kind is (
+                    NetherActionKind.CodeOverflowReplace
+                    or NetherActionKind.SelectCode
+                    or NetherActionKind.KeepCode
+                ))
+            {
+                _committedActions.Add(observedAction);
                 _terminalAction = observedAction;
+            }
         }
         _lockedLane = code.LockedLane ?? _lockedLane;
 
@@ -441,7 +451,7 @@ internal sealed class NetherRecoveredCodeOfferCoordinator
         if (parent.Kind == NetherNativeActionResultKind.UnknownOutcome
             && _mutationStarted
             && _beforeMutation != null
-            && _terminalAction != null)
+            && _committedActions.Count > 0)
         {
             // A consumed pooled UniTask can expose Faulted after its synchronous continuation
             // has already closed the code popup.  The child mutation is known to be terminal,
@@ -558,7 +568,7 @@ internal sealed class NetherRecoveredCodeOfferCoordinator
     {
         NetherSnapshot? before = _beforeMutation;
         NetherPlannedAction? terminal = _terminalAction;
-        if (before == null || terminal == null || _reloadActions < 0)
+        if (before == null || _committedActions.Count == 0 || _reloadActions < 0)
         {
             diagnostic = CreateReconcileDiagnostic(
                 NetherActionOutcome.Ambiguous,
@@ -608,18 +618,25 @@ internal sealed class NetherRecoveredCodeOfferCoordinator
         {
             CodeReloadCount = expectedReloadCount,
         };
-        NetherActionOutcome outcome = NetherActionReconcilePolicy.Evaluate(
-            terminal.Value,
-            terminalBefore,
-            after
-        );
+        NetherActionOutcome outcome = _committedActions.Count == 1
+            ? NetherActionReconcilePolicy.Evaluate(
+                _committedActions[0],
+                terminalBefore,
+                after
+            )
+            : NetherActionReconcilePolicy.EvaluateRecoveredCodeActions(
+                terminalBefore,
+                after,
+                _committedActions
+            );
+        NetherPlannedAction diagnosticAction = _committedActions[^1];
         diagnostic = CreateReconcileDiagnostic(
             outcome,
             before,
-            terminal,
+            diagnosticAction,
             after,
             expectedReloadCount,
-            DescribeReconcileReason(outcome, terminal.Value, before, after)
+            DescribeReconcileReason(outcome, diagnosticAction, before, after)
         );
         return outcome;
     }

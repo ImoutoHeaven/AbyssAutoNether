@@ -42,14 +42,4 @@ public static class NetherPreserveItemIdParser
 
         return true;
     }
-
-    public static string Format(HashSet<long>? itemIds)
-    {
-        if (itemIds == null || itemIds.Count == 0)
-            return "none";
-
-        var sorted = new List<long>(itemIds);
-        sorted.Sort();
-        return string.Join(",", sorted);
-    }
 }

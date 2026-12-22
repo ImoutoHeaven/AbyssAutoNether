@@ -21,7 +21,6 @@ public sealed class NetherPreserveItemIdParserTests
         Assert.True(parsed);
         Assert.Equal("", error);
         Assert.Equal(new long[] { 200003, 200004, 200006 }, itemIds.Order());
-        Assert.Equal("200003,200004,200006", NetherPreserveItemIdParser.Format(itemIds));
     }
 
     [Theory]

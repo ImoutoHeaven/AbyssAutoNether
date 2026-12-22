@@ -872,13 +872,425 @@ public sealed class Nether2RuntimeIntegrationTests
                 ReplaceCodeId = 10001,
             };
             NetherNativeActionResult result = (NetherNativeActionResult)exec.Invoke(bridge, [action])!;
-            Assert.Equal(NetherNativeActionResultKind.Started, result.Kind);
-            Assert.StartsWith("code-list-initializing:", result.Detail);
+            Assert.Equal(NetherNativeActionResultKind.BindingUnavailable, result.Kind);
+            Assert.StartsWith("code-list-not-initialized:", result.Detail);
         }
         finally
         {
             bridge.ClearRegistrations();
         }
+    }
+
+    [Theory]
+    [InlineData("BattleSettlement")]
+    [InlineData("RecoveredCodeOffer")]
+    public void Owned_popup_stage_bridge_adapter_allows_code_overflow_replace_for_result_and_recovered_owners(
+        string ownerActionName
+    )
+    {
+        NetherActionKind ownerAction = Enum.Parse<NetherActionKind>(ownerActionName);
+        var adapter = new FakeOwnedPopupStageBridgeAdapter();
+        var parent = new NetherPlannedAction(ownerAction);
+        var popup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+            RuntimeGeneration = 1,
+            OwnerAction = ownerAction,
+            OwnerGeneration = 5,
+            Sequence = 10,
+            OverflowAfterCodeId = 20001,
+            OverflowReplaceCodeId = 10001,
+        };
+        var action = new NetherPlannedAction(NetherActionKind.CodeOverflowReplace)
+        {
+            CodeId = 20001,
+            ReplaceCodeId = 10001,
+        };
+
+        NetherNativeActionResult allowed = adapter.InvokeOwnedPopup(parent, popup, action);
+        Assert.Equal(NetherNativeActionResultKind.Started, allowed.Kind);
+        Assert.Equal("overflow-dispatched", allowed.Detail);
+        Assert.Equal(20001, adapter.LastOverflowAction!.Value.CodeId);
+        Assert.Equal(10001, adapter.LastOverflowAction.Value.ReplaceCodeId);
+
+        // Mismatched action kind on CodeOverflowReplace popup remains rejected.
+        NetherNativeActionResult rejected = adapter.InvokeOwnedPopup(
+            parent,
+            popup,
+            new NetherPlannedAction(NetherActionKind.SelectCode) { CodeId = 20001 }
+        );
+        Assert.Equal(NetherNativeActionResultKind.BindingUnavailable, rejected.Kind);
+        Assert.Equal("invalid-owned-popup-parent", rejected.Detail);
+    }
+
+    [Fact]
+    public void Completed_standalone_overflow_replace_is_not_resurfaced_from_closing_code_list_popup()
+    {
+        var bridge = new NetherRuntimeBridge();
+        try
+        {
+            Type regType = typeof(NetherRuntimeBridge).GetNestedType("PopupRegistration", BindingFlags.NonPublic)!;
+            FieldInfo stageField = typeof(NetherRuntimeBridge).GetField("_standaloneOverflowStage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo completedSeqField = typeof(NetherRuntimeBridge).GetField("_completedStandaloneOverflowListSequence", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            void SetField(string name, object? value) =>
+                typeof(NetherRuntimeBridge).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(bridge, value);
+
+            var controller = new FakeOverflowPopupController(popupType: 2, canCancelReplace: false, afterMNetherCodeId: 20001);
+            object listReg = Activator.CreateInstance(
+                regType,
+                [controller, new object(), null, 12L, NetherActionKind.BattleSettlement, 8L, 3L, true]
+            )!;
+            bool closed = false;
+            object completeReg = Activator.CreateInstance(
+                regType,
+                [new FakeReplaceCompleteController(10001, 20001), new object(), (Action)(() => closed = true), 13L, NetherActionKind.BattleSettlement, 8L, 3L, true]
+            )!;
+
+            SetField("_runtimeGeneration", 3L);
+            SetField("_battleResultCodeGeneration", 8L);
+            SetField("_startStatusCodeGeneration", 8L);
+            SetField("_codeListPopup", listReg);
+            SetField("_standaloneOverflowStage", Enum.Parse(stageField.FieldType, "AwaitingReplaceCompletePopup"));
+            SetField("_standaloneOverflowListSequence", 12L);
+            SetField("_standaloneOverflowAfterCodeId", 20001L);
+            SetField("_standaloneOverflowRemoveCodeId", 10001L);
+            SetField("_codeReplacementCompletePopup", completeReg);
+
+            NetherNativeActionResult completed = bridge.PollNativeFlow();
+            Assert.Equal(NetherNativeActionResultKind.Completed, completed.Kind);
+            Assert.True(closed);
+            Assert.Equal(12L, (long)completedSeqField.GetValue(bridge)!);
+            Assert.Null(typeof(NetherRuntimeBridge).GetField("_codeListPopup", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bridge));
+
+            // Even if the closing popup re-appears with the same sequence, it is ignored.
+            SetField("_codeListPopup", listReg);
+            NetherRuntimePopupResult battleAfter = bridge.TryGetBattleResultCodePopup();
+            Assert.NotEqual(NetherRuntimePopupKind.CodeOverflowReplace, battleAfter.Popup?.Kind);
+            Assert.DoesNotContain("unsupported-native-popup-controller:", battleAfter.Detail);
+
+            object recoveredListReg = Activator.CreateInstance(
+                regType,
+                [controller, new object(), null, 12L, NetherActionKind.RecoveredCodeOffer, 8L, 3L, true]
+            )!;
+            SetField("_codeListPopup", recoveredListReg);
+            NetherRuntimePopupResult recoveredAfter = bridge.TryGetRecoveredCodePopup();
+            Assert.NotEqual(NetherRuntimePopupKind.CodeOverflowReplace, recoveredAfter.Popup?.Kind);
+            Assert.DoesNotContain("unsupported-native-popup-controller:", recoveredAfter.Detail);
+
+            MethodInfo mapReplace = typeof(NetherRuntimeBridge).GetMethod(
+                "MapCodeReplacePopup",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!;
+            NetherRuntimePopupResult mappedStale = (NetherRuntimePopupResult)mapReplace.Invoke(bridge, [listReg])!;
+            Assert.False(mappedStale.IsSuccess);
+            Assert.Equal("standalone-code-overflow-replace-already-completed", mappedStale.Detail);
+        }
+        finally
+        {
+            bridge.ClearRegistrations();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Recovered_code_coordinator_reconciles_overflow_replace_alone(bool useCheckpointHandoff)
+    {
+        var coordinator = new NetherRecoveredCodeOfferCoordinator();
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 40) with
+        {
+            CodeCapacity = 2,
+            CodeReloadCount = 1,
+            CodeHash = "before",
+            Codes =
+            [
+                new NetherCodeState(10001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 10, IsKnown = true },
+                new NetherCodeState(10002, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 50, IsKnown = true },
+            ],
+        };
+        NetherSnapshot after = before with
+        {
+            Status = useCheckpointHandoff ? NetherSessionStatus.Sleep : NetherSessionStatus.Play,
+            CodeHash = "after",
+            Codes =
+            [
+                new NetherCodeState(10002, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 50, IsKnown = true },
+            ],
+        };
+        var overflowPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+            RuntimeGeneration = 1,
+            OwnerAction = NetherActionKind.RecoveredCodeOffer,
+            OwnerGeneration = 3,
+            Sequence = 10,
+            OverflowAfterCodeId = 20001,
+            RemovableReplaceCodeIds = new HashSet<long> { 10001, 10002 },
+        };
+        var driver = new FakeRecoveredCodeOfferDriver(before, after)
+        {
+            PopupResult = NetherRuntimePopupResult.Success(overflowPopup),
+            Candidates = new NetherRuntimeCodeCandidatesResult(Array.Empty<NetherCodeCandidate>(), true, string.Empty),
+            PollCodeStep = NetherBattleResultCodeNativeStep.ReloadReady("code-overflow-replace-completed"),
+            ParentStep = useCheckpointHandoff
+                ? NetherNativeActionResult.Started("parent-checkpoint-waiting")
+                : NetherNativeActionResult.UnknownOutcome("pooled-unitask-faulted"),
+            CheckpointObservation = useCheckpointHandoff
+                ? NetherRecoveredCheckpointObservation.Ready(after, "sleep-ready")
+                : NetherRecoveredCheckpointObservation.NotObserved("unused"),
+        };
+
+        NetherAutoClimbSettings settings = CreateNether2Settings(200);
+        // Tick 1: dispatches CodeOverflowReplace.
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.AwaitingNative, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+        // Tick 2: ReloadReady resets child in-flight.
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.ReloadReady, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+        // Tick 3: popup gone + 0 candidates -> advances to Parent.
+        driver.PopupResult = NetherRuntimePopupResult.Pending(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOffer,
+                RuntimeGeneration = 1,
+                OwnerAction = NetherActionKind.RecoveredCodeOffer,
+                OwnerGeneration = 3,
+                Sequence = 0,
+            },
+            "none"
+        );
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.AwaitingParent, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+
+        if (useCheckpointHandoff)
+        {
+            NetherRecoveredCodeOfferStep handoff = coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true);
+            Assert.Equal(NetherRecoveredCodeOfferStepKind.CheckpointReady, handoff.Kind);
+            Assert.True(driver.HandoffPrepared);
+        }
+        else
+        {
+            Assert.Equal(NetherRecoveredCodeOfferStepKind.AwaitingRefresh, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+            NetherRecoveredCodeOfferStep completed = coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true);
+            Assert.Equal(NetherRecoveredCodeOfferStepKind.Completed, completed.Kind);
+            Assert.Equal(NetherActionOutcome.Applied, completed.ReconcileDiagnostic!.Value.Outcome);
+        }
+    }
+
+    [Fact]
+    public void Recovered_code_coordinator_reconciles_overflow_replace_then_select_code_unknown_outcome()
+    {
+        var coordinator = new NetherRecoveredCodeOfferCoordinator();
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 40) with
+        {
+            CodeCapacity = 2,
+            CodeReloadCount = 1,
+            CodeHash = "before",
+            Codes =
+            [
+                new NetherCodeState(10001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 10, IsKnown = true },
+                new NetherCodeState(10002, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 50, IsKnown = true },
+            ],
+        };
+        NetherSnapshot after = before with
+        {
+            CodeHash = "after",
+            Codes =
+            [
+                new NetherCodeState(10002, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 50, IsKnown = true },
+                new NetherCodeState(20001, NetherCodeFamily.Rush, 2) { PossessionAmount = 2, MaxLevel = 3, Power = 40, IsKnown = true },
+            ],
+        };
+        var overflowPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOverflowReplace,
+            RuntimeGeneration = 1,
+            OwnerAction = NetherActionKind.RecoveredCodeOffer,
+            OwnerGeneration = 3,
+            Sequence = 10,
+            OverflowAfterCodeId = 20001,
+            RemovableReplaceCodeIds = new HashSet<long> { 10001, 10002 },
+        };
+        var offerPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.CodeOffer,
+            RuntimeGeneration = 1,
+            OwnerAction = NetherActionKind.RecoveredCodeOffer,
+            OwnerGeneration = 3,
+            Sequence = 11,
+        };
+        var driver = new FakeRecoveredCodeOfferDriver(before, after)
+        {
+            PopupResult = NetherRuntimePopupResult.Success(overflowPopup),
+            Candidates = new NetherRuntimeCodeCandidatesResult(
+                [new NetherCodeCandidate(20001, NetherCodeFamily.Rush, 2) { IsKnown = true, EffectSemanticsKnown = true, Power = 40 }],
+                true,
+                string.Empty
+            ),
+            PolicyEvidence = new NetherCodePolicyEvidence
+            {
+                MechanicsByCodeId = new Dictionary<long, NetherCodeHardEligibilityEvidence>
+                {
+                    [20001] = new() { IsKnown = true },
+                },
+                ErosionHorizonKnown = true,
+                ProjectedMinimumErosion = 40,
+            },
+            PollCodeStep = NetherBattleResultCodeNativeStep.ReloadReady("code-overflow-replace-completed"),
+            ParentStep = NetherNativeActionResult.UnknownOutcome("pooled-unitask-faulted"),
+        };
+
+        NetherAutoClimbSettings settings = CreateNether2Settings(200);
+        // Step 1: CodeOverflowReplace(20001, replace: 10001).
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.AwaitingNative, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.ReloadReady, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+
+        // Step 2: after overflow completes on the server, live snapshot holds [10002, 20001 (Lv.1)]
+        // with spare capacity so Equipment selects the in-place upgrade SelectCode(20001) Lv.1 -> Lv.2.
+        driver.BeforeSnapshot = before with
+        {
+            CodeCapacity = 3,
+            Codes =
+            [
+                new NetherCodeState(10002, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 50, IsKnown = true },
+                new NetherCodeState(20001, NetherCodeFamily.Rush, 1) { PossessionAmount = 1, MaxLevel = 3, Power = 40, IsKnown = true },
+            ],
+        };
+        driver.PopupResult = NetherRuntimePopupResult.Success(offerPopup);
+        driver.PollCodeStep = NetherBattleResultCodeNativeStep.Completed("select-completed");
+        NetherRecoveredCodeOfferStep selectInvoke = coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.AwaitingNative, selectInvoke.Kind);
+        Assert.Equal(NetherActionKind.SelectCode, selectInvoke.Action!.Value.Kind);
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.AwaitingParent, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+
+        // Step 3: UnknownOutcome parent triggers GET refresh -> Applied!
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.AwaitingRefresh, coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true).Kind);
+        NetherRecoveredCodeOfferStep done = coordinator.Pump(driver, settings, lockedLane: null, allowInvoke: true);
+        Assert.Equal(NetherRecoveredCodeOfferStepKind.Completed, done.Kind);
+        Assert.Equal(NetherActionOutcome.Applied, done.ReconcileDiagnostic!.Value.Outcome);
+    }
+
+    [Fact]
+    public void Reconcile_recovered_code_actions_handles_overflow_replace_then_same_code_level_up()
+    {
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 40) with
+        {
+            CodeCapacity = 2,
+            CodeHash = "before",
+            Codes =
+            [
+                new NetherCodeState(10001, NetherCodeFamily.Safe, 1) { PossessionAmount = 1, MaxLevel = 3 },
+                new NetherCodeState(10002, NetherCodeFamily.Safe, 1) { PossessionAmount = 1, MaxLevel = 3 },
+            ],
+        };
+        NetherSnapshot after = before with
+        {
+            CodeHash = "after",
+            Codes =
+            [
+                new NetherCodeState(10002, NetherCodeFamily.Safe, 1) { PossessionAmount = 1, MaxLevel = 3 },
+                new NetherCodeState(20001, NetherCodeFamily.Safe, 2) { PossessionAmount = 2, MaxLevel = 3 },
+            ],
+        };
+        NetherActionOutcome outcome = NetherActionReconcilePolicy.EvaluateRecoveredCodeActions(
+            before,
+            after,
+            [
+                new NetherPlannedAction(NetherActionKind.CodeOverflowReplace) { CodeId = 20001, ReplaceCodeId = 10001 },
+                new NetherPlannedAction(NetherActionKind.SelectCode) { CodeId = 20001 },
+            ]
+        );
+        Assert.Equal(NetherActionOutcome.Applied, outcome);
+    }
+
+    private sealed class FakeOwnedPopupStageBridgeAdapter
+        : NetherOwnedPopupStageBridgeAdapter, INetherOwnedPopupNativeStagePort
+    {
+        public NetherPlannedAction? LastOverflowAction { get; private set; }
+
+        public bool IsCurrentOwnedPopup(NetherRuntimePopupKind kind, NetherOwnedPopupStageOwner owner) => true;
+        public NetherNativeActionResult InvokeShopPurchase(NetherOwnedPopupStageOwner owner, NetherPlannedAction action) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult PollShopPurchaseTask(NetherShopPurchaseCloseOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult InvokeExactShopClose(NetherShopPurchaseCloseOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherOwnedPopupCodeReloadStart CaptureCodeReloadStart(NetherOwnedPopupStageOwner owner) => NetherOwnedPopupCodeReloadStart.Failure("unused");
+        public NetherNativeActionResult InvokeCodeReload(NetherCodeReloadEpochOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult PollCodeReloadTask(NetherCodeReloadEpochOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherCodeReloadEpochRefresh CaptureFreshCodeReloadOffer(NetherCodeReloadEpochOwner owner) =>
+            new(owner, 0, NetherRuntimeCodeCandidatesResult.Failure("unused"));
+        public NetherNativeActionResult InvokeCodeKeepCancel(NetherCodeKeepCancelOwner owner) => NetherNativeActionResult.Completed("ok");
+        public NetherNativeActionResult PollCodeKeepCancelTask(NetherCodeKeepCancelOwner owner) => NetherNativeActionResult.Completed("ok");
+
+        protected override bool HasMatchingOwnedPopup(NetherPlannedAction parent, NetherRuntimePopupContext popup) => true;
+
+        protected override NetherNativeActionResult InvokeOwnedEventOption(NetherPlannedAction action) =>
+            NetherNativeActionResult.Rejected("unexpected-event");
+
+        protected override NetherNativeActionResult InvokeOwnedLeaveShop() =>
+            NetherNativeActionResult.Rejected("unexpected-shop");
+
+        protected override NetherNativeActionResult InvokeOwnedSelectCode(NetherPlannedAction action) =>
+            NetherNativeActionResult.Rejected("unexpected-code");
+
+        protected override NetherNativeActionResult InvokeOwnedCodeOverflowReplace(NetherPlannedAction action)
+        {
+            LastOverflowAction = action;
+            return NetherNativeActionResult.Started("overflow-dispatched");
+        }
+    }
+
+    private sealed class FakeRecoveredCodeOfferDriver(NetherSnapshot before, NetherSnapshot after)
+        : INetherRecoveredCodeOfferDriver
+    {
+        public bool HasRecoveredCodeOffer => true;
+        public bool HandoffPrepared { get; private set; }
+        public NetherSnapshot BeforeSnapshot { get; set; } = before;
+        public NetherCodePolicyEvidence PolicyEvidence { get; set; } = new();
+        public NetherRuntimeCodeCandidatesResult Candidates { get; set; } =
+            new(Array.Empty<NetherCodeCandidate>(), true, string.Empty);
+        public NetherRuntimePopupResult PopupResult { get; set; } =
+            NetherRuntimePopupResult.Failure("unset");
+        public NetherBattleResultCodeNativeStep PollCodeStep { get; set; } =
+            NetherBattleResultCodeNativeStep.Completed("done");
+        public NetherNativeActionResult ParentStep { get; set; } =
+            NetherNativeActionResult.Completed("parent-done");
+        public NetherRecoveredCheckpointObservation CheckpointObservation { get; set; } =
+            NetherRecoveredCheckpointObservation.NotObserved("none");
+
+        public NetherRuntimeSnapshotResult TryCaptureRecoveredCodeSnapshot() =>
+            NetherRuntimeSnapshotResult.Success(BeforeSnapshot);
+
+        public NetherRuntimeCodeCandidatesResult TryGetRecoveredCodeCandidates() => Candidates;
+
+        public NetherRuntimePopupResult TryGetRecoveredCodePopup() => PopupResult;
+
+        public NetherRuntimeCodePolicyEvidenceResult TryCaptureRecoveredCodePolicyEvidence(
+            NetherSnapshot snapshot,
+            NetherRuntimeCodeCandidatesResult candidates,
+            NetherAutoClimbSettings settings
+        ) => NetherRuntimeCodePolicyEvidenceResult.Success(PolicyEvidence);
+
+        public NetherNativeActionResult InvokeRecoveredCode(
+            NetherRuntimePopupContext popup,
+            NetherPlannedAction action
+        ) => NetherNativeActionResult.Started("invoked");
+
+        public NetherBattleResultCodeNativeStep PollRecoveredCodeNative() => PollCodeStep;
+
+        public NetherNativeActionResult PollRecoveredCodeParent() => ParentStep;
+
+        public NetherRecoveredCheckpointObservation ObserveRecoveredCheckpoint() => CheckpointObservation;
+
+        public NetherNativeActionResult PrepareRecoveredCheckpointHandoff()
+        {
+            HandoffPrepared = true;
+            return NetherNativeActionResult.Completed("handoff-ok");
+        }
+
+        public NetherNativeActionResult BeginRecoveredCodeRefresh() =>
+            NetherNativeActionResult.Started("refreshing");
+
+        public NetherNativeActionResult PollRecoveredCodeRefresh() =>
+            NetherNativeActionResult.Completed("refreshed");
+
+        public NetherRuntimeSnapshotResult TryCaptureRecoveredCodeAppliedSnapshot() =>
+            NetherRuntimeSnapshotResult.Success(after);
     }
 
     [Fact]
