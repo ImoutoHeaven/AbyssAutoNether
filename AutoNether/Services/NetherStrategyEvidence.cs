@@ -1522,7 +1522,8 @@ internal static class NetherStrategyEvidenceMapper
                 request.ResearchSecondaryFamily,
                 party,
                 research,
-                nativeMechanics
+                nativeMechanics,
+                snapshot.RunKind
             ),
             Server = CopyServer(snapshot),
             Party = party,

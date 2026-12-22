@@ -672,6 +672,66 @@ public class NetherAutoClimbControllerEndToEndTests
     }
 
     [Fact]
+    public void F12_hotkey_on_nether2_logs_effective_nether2_settings()
+    {
+        var bridge = new ScriptedRuntimeBridge();
+        bridge.CurrentSnapshot = bridge.PlayBeforeInteractive with
+        {
+            RunKind = NetherRunKind.Nether2,
+            NetherId = 2,
+            MapId = 2,
+            MasterMaxFloorLevel = 30,
+        };
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(
+            new RecordingLeaseDriver(),
+            retryIntervalUpdates: 1
+        );
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+        int prevMaxDepth = Config.NetherAutoClimbMaxDepth.Value;
+        int prevSoftErosion = Config.NetherAutoClimbSoftErosionLimit.Value;
+        NetherTreasureMode prevTreasure = Config.NetherAutoClimbTreasureMode.Value;
+        int prevN2MaxDepth = Config.Nether2MaximumDepth.Value;
+        int prevN2MaxErosion = Config.Nether2MaxErosionLimit.Value;
+        NetherTreasureMode prevN2Treasure = Config.Nether2TreasureMode.Value;
+        bool prevDetailed = Config.NetherAutoClimbDetailedLogging.Value;
+        Config.NetherAutoClimbMaxDepth.Value = 150;
+        Config.NetherAutoClimbSoftErosionLimit.Value = 90;
+        Config.NetherAutoClimbTreasureMode.Value = NetherTreasureMode.KeyOnly;
+        Config.Nether2MaximumDepth.Value = 30;
+        Config.Nether2MaxErosionLimit.Value = 99;
+        Config.Nether2TreasureMode.Value = NetherTreasureMode.Avoid;
+        Config.NetherAutoClimbDetailedLogging.Value = true;
+        Logger.Reset();
+
+        try
+        {
+            NetherAutoClimbController.ObserveHotkeyInput(accepted: true);
+            NetherAutoClimbController.ToggleFromHotkey();
+
+            Assert.True(NetherAutoClimbController.IsEnabled);
+            Assert.Contains(Logger.Messages, message =>
+                message.Contains("event=toggle-result")
+                && message.Contains("outcome=enabled")
+                && message.Contains("runKind=Nether2")
+                && message.Contains("maxDepth=30")
+                && message.Contains("softErosion=99")
+                && message.Contains("treasureMode=Avoid"));
+        }
+        finally
+        {
+            Config.NetherAutoClimbMaxDepth.Value = prevMaxDepth;
+            Config.NetherAutoClimbSoftErosionLimit.Value = prevSoftErosion;
+            Config.NetherAutoClimbTreasureMode.Value = prevTreasure;
+            Config.Nether2MaximumDepth.Value = prevN2MaxDepth;
+            Config.Nether2MaxErosionLimit.Value = prevN2MaxErosion;
+            Config.Nether2TreasureMode.Value = prevN2Treasure;
+            Config.NetherAutoClimbDetailedLogging.Value = prevDetailed;
+            NetherAutoClimbController.OnPluginUnload();
+            Logger.Reset();
+        }
+    }
+
+    [Fact]
     public void F12_hotkey_arms_without_mutation_while_floor_runtime_is_registering()
     {
         var bridge = new ScriptedRuntimeBridge

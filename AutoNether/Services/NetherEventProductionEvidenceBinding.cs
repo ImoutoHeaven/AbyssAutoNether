@@ -405,7 +405,8 @@ internal static class NetherEventProductionEvidenceBinding
     {
         incomplete = false;
         error = string.Empty;
-        if (!package.Research.IsKnown || package.Research.Value == null)
+        NetherRunKind runKind = package.Server?.RunKind ?? NetherRunKind.Nether1;
+        if (runKind != NetherRunKind.Nether2 && (!package.Research.IsKnown || package.Research.Value == null))
         {
             error = string.IsNullOrWhiteSpace(package.Research.UnknownReason)
                 ? "event-research-evidence-unavailable"
@@ -416,7 +417,8 @@ internal static class NetherEventProductionEvidenceBinding
         NetherResearchObjectiveResolution objective = NetherResearchObjectivePolicy.Resolve(
             settings.ResearchPrimaryFamily,
             settings.ResearchSecondaryFamily,
-            package.Research.Value.Families
+            package.Research.Value?.Families,
+            runKind
         );
         if (!objective.IsValid)
         {

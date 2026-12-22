@@ -1509,6 +1509,173 @@ public sealed class Nether2CoreDomainTests
         Assert.Equal(NetherActionOutcome.Ambiguous, NetherActionReconcilePolicy.Evaluate(ratioAction, bF, bF with { NetherGold = 5 }));
     }
 
+    [Fact]
+    public void Nether2_research_mode_stays_active_across_audit_assembler_policy_and_event_binding_when_nether1_wallets_are_capped()
+    {
+        NetherAutoClimbSettings settings = new()
+        {
+            StrategyMode = NetherStrategyMode.Research,
+            ResearchPrimaryFamily = NetherCodeFamily.Impact,
+            ResearchSecondaryFamily = NetherCodeFamily.Safe,
+            Nether2MaxDepth = 30,
+            Nether2MaxErosionLimit = 99,
+            Nether2TreasureMode = NetherTreasureMode.Avoid,
+            CodeReloadReserve = 0,
+        };
+        NetherStrategyResearchFamilyState[] cappedNether1Wallets =
+        [
+            new(NetherCodeFamily.Rush, 25_000, 0, 0),
+            new(NetherCodeFamily.Impact, 25_000, 0, 0),
+            new(NetherCodeFamily.Safe, 25_000, 0, 0),
+            new(NetherCodeFamily.Risk, 25_000, 0, 0),
+        ];
+        NetherSnapshot n2Snap = Nether2Snapshot(NetherSessionStatus.Play, floor: 5) with
+        {
+            CurrentFloorId = 714,
+            CurrentNodeId = 2,
+            ErosionPoint = 0,
+            NetherGold = 95,
+            Characters = [new NetherCharacterState(1, 1000, true)],
+            CodeCapacity = 3,
+            CodeReloadCount = 0,
+            Codes = [new NetherCodeState(120001, NetherCodeFamily.Impact, 1) { PossessionAmount = 1, MaxLevel = 3 }],
+        };
+        var identity = new NetherStrategyEvidenceIdentity(1, 1, 1, n2Snap.Fingerprint);
+        var researchComponent = NetherStrategyEvidenceComponent<NetherStrategyResearchEvidence>.Known(
+            new NetherStrategyResearchEvidence(cappedNether1Wallets)
+        );
+        var partyComponent = NetherStrategyEvidenceComponent<NetherStrategyPartyProfile>.Unknown("not-needed");
+        var mechanicsComponent = NetherStrategyEvidenceComponent<NetherStrategyNativeMechanicsEvidence>.Known(
+            new NetherStrategyNativeMechanicsEvidence(Array.Empty<NetherStrategyNativeMechanic>())
+        );
+
+        // 1. NetherStrategyEvidenceAudit.Create keeps Nether2 Research Active despite >= 20,000 Nether1 wallets.
+        NetherStrategyEvidenceAudit n2Audit = NetherStrategyEvidenceAudit.Create(
+            identity,
+            evidenceVersion: 1,
+            settings.StrategyMode,
+            settings.ResearchPrimaryFamily,
+            settings.ResearchSecondaryFamily,
+            partyComponent,
+            researchComponent,
+            mechanicsComponent,
+            NetherRunKind.Nether2
+        );
+        Assert.Equal(NetherResearchTargetState.Active, n2Audit.ResearchTargetState);
+        Assert.Equal(NetherCodeFamily.Impact, n2Audit.ActiveResearchFamily);
+        Assert.Equal("nether2-mileage-research", n2Audit.UnknownReason);
+        Assert.True(NetherResearchObjectivePolicy.ToRouteIncomplete(n2Audit));
+
+        // 1b. Nether1 with the same capped wallets still resolves Complete.
+        NetherStrategyEvidenceAudit n1Audit = NetherStrategyEvidenceAudit.Create(
+            identity,
+            evidenceVersion: 1,
+            settings.StrategyMode,
+            settings.ResearchPrimaryFamily,
+            settings.ResearchSecondaryFamily,
+            partyComponent,
+            researchComponent,
+            mechanicsComponent,
+            NetherRunKind.Nether1
+        );
+        Assert.Equal(NetherResearchTargetState.Complete, n1Audit.ResearchTargetState);
+        Assert.False(NetherResearchObjectivePolicy.ToRouteIncomplete(n1Audit));
+
+        // 1c. Nether2 Research stays Active even when Nether1 research evidence is unavailable.
+        NetherStrategyEvidenceAudit n2MissingResearchAudit = NetherStrategyEvidenceAudit.Create(
+            identity,
+            evidenceVersion: 1,
+            settings.StrategyMode,
+            settings.ResearchPrimaryFamily,
+            settings.ResearchSecondaryFamily,
+            partyComponent,
+            NetherStrategyEvidenceComponent<NetherStrategyResearchEvidence>.Unknown("missing-wallet"),
+            mechanicsComponent,
+            NetherRunKind.Nether2
+        );
+        Assert.Equal(NetherResearchTargetState.Active, n2MissingResearchAudit.ResearchTargetState);
+        Assert.Equal(NetherCodeFamily.Impact, n2MissingResearchAudit.ActiveResearchFamily);
+
+        // 2. NetherCodePolicyEvidenceAssembler.Assemble resolves ActiveResearchFamily = Impact on Nether2.
+        var package = new NetherStrategyEvidencePackage
+        {
+            Identity = identity,
+            EvidenceAudit = n2Audit,
+            Server = new NetherStrategyServerEvidence { RunKind = NetherRunKind.Nether2, NetherId = 2, MapId = 2 },
+            Research = researchComponent,
+            NativeMechanics = mechanicsComponent,
+        };
+        NetherRuntimeCodePolicyEvidenceResult assembled = NetherCodePolicyEvidenceAssembler.Assemble(
+            package,
+            n2Snap,
+            [],
+            [],
+            settings,
+            routeEvidence: null
+        );
+        Assert.True(assembled.IsSuccess, assembled.Detail);
+        Assert.Equal(NetherCodeFamily.Impact, assembled.Evidence!.ActiveResearchFamily);
+
+        // 3. NetherCodePolicy.Decide keeps Research preference (Impact upgradeable owned candidate over Safe/Rush)
+        // instead of falling into Equipment mode when Nether1 wallets are >= 20,000.
+        var policy = new NetherCodePolicy();
+        NetherCodeCandidate impactUpgrade = new(120001, NetherCodeFamily.Impact, 1) { Category = NetherCodeCategory.Impact, Power = 100 };
+        NetherCodeCandidate rushHighPower = new(110001, NetherCodeFamily.Rush, 1) { Category = NetherCodeCategory.Rush, Power = 900 };
+        var codeEvidence = new NetherCodePolicyEvidence
+        {
+            RunKind = NetherRunKind.Nether2,
+            ActiveResearchFamily = NetherCodeFamily.Impact,
+            Research = cappedNether1Wallets,
+            ErosionHorizonKnown = true,
+            ProjectedMinimumErosion = 0,
+            MechanicsByCodeId = new Dictionary<long, NetherCodeHardEligibilityEvidence>
+            {
+                [120001] = new NetherCodeHardEligibilityEvidence { IsKnown = true },
+                [110001] = new NetherCodeHardEligibilityEvidence { IsKnown = true },
+            },
+            MechanismValuesByCodeId = new Dictionary<long, NetherMechanismValue>
+            {
+                [120001] = NetherMechanismValue.Quantified(NetherMechanismQuantityKind.None, 10m, "impact-upgrade"),
+                [110001] = NetherMechanismValue.Quantified(NetherMechanismQuantityKind.None, 90m, "rush-high"),
+            },
+        };
+        NetherCodeDecision decision = policy.Decide(
+            new NetherCodePortfolio
+            {
+                CurrentCodes = n2Snap.Codes,
+                Capacity = 3,
+                ReloadCount = 0,
+                IsMasterComplete = true,
+                RunKind = NetherRunKind.Nether2,
+            },
+            [rushHighPower, impactUpgrade],
+            settings,
+            codeEvidence
+        );
+        Assert.True(decision.Kind == NetherCodeDecisionKind.Select, decision.PauseReason + ":" + decision.Detail);
+        Assert.Equal(120001, decision.SelectedCodeId);
+
+        // 4. NetherEventProductionEvidenceBinding preserves ResearchIncomplete = true on Nether2 despite capped wallets.
+        NetherEventOption codeOfferOption = new(1, [new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1)])
+        {
+            EventId = 542,
+            EventPartId = 10001,
+        };
+        var popup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Event,
+            Options = [codeOfferOption],
+            RawFloorType = (int)NetherFloorNodeType.Event,
+        };
+        NetherRuntimePopupContext bound = NetherEventProductionEvidenceBinding.Bind(
+            popup,
+            package,
+            interactive: null,
+            settings
+        );
+        Assert.True(bound.Options[0].StrategyEvidence?.ResearchIncomplete);
+    }
+
     private static NetherSnapshot Nether2Snapshot(NetherSessionStatus status, int floor) => new()
     {
         RunKind = NetherRunKind.Nether2,

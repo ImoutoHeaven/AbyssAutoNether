@@ -1542,7 +1542,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         MNetherMapFloors[]? mapRows = masterDataStore?.GetCache<MNetherMapFloors>();
         MNetherFloorEvents[]? eventRows = masterDataStore?.GetCache<MNetherFloorEvents>();
         MNetherFloorEventParts[]? eventPartRows = masterDataStore?.GetCache<MNetherFloorEventParts>();
-        MNetherFloorEventRelations[]? eventRelationRows = masterDataStore?.GetCache<MNetherFloorEventRelations>();
+        MNetherFloorEventRelations[]? eventRelationRows =
+            TryGetOptionalMasterCache<MNetherFloorEventRelations>(masterDataStore);
         MItems[]? itemRows = masterDataStore?.GetCache<MItems>();
         MNetherFloorBattles[]? battleRows = masterDataStore?.GetCache<MNetherFloorBattles>();
         IReadOnlyList<int>? activeHp = snapshot.Characters == null
@@ -11699,7 +11700,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         MNetherFloorBattles[]? nativeBattles = masterDataStore.GetCache<MNetherFloorBattles>();
         MNetherFloorEvents[]? nativeEvents = masterDataStore.GetCache<MNetherFloorEvents>();
         MNetherFloorEventParts[]? nativeParts = masterDataStore.GetCache<MNetherFloorEventParts>();
-        MNetherFloorEventRelations[]? nativeEventRelations = masterDataStore.GetCache<MNetherFloorEventRelations>();
+        MNetherFloorEventRelations[]? nativeEventRelations =
+            TryGetOptionalMasterCache<MNetherFloorEventRelations>(masterDataStore);
         MItems[]? nativeItems = masterDataStore.GetCache<MItems>();
         if (nativeBattles == null
             || nativeEvents == null
@@ -11835,6 +11837,28 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         characters = mapped;
         error = string.Empty;
         return true;
+    }
+
+    private static T[]? TryGetOptionalMasterCache<T>(MasterDataStore? masterDataStore)
+        where T : Il2CppObjectBase
+    {
+        if (masterDataStore == null)
+            return null;
+        try
+        {
+            var caches = masterDataStore._caches;
+            if (caches == null || !caches.ContainsKey(Il2CppInterop.Runtime.Il2CppType.Of<T>()))
+                return null;
+            return masterDataStore.GetCache<T>();
+        }
+        catch (Il2CppInterop.Runtime.Il2CppException)
+        {
+            return null;
+        }
+        catch (KeyNotFoundException)
+        {
+            return null;
+        }
     }
 
     private static bool TryLoadMasterRows(

@@ -51,7 +51,11 @@ internal static class NetherCodePolicyEvidenceAssembler
         NetherStrategyOwnedCodeEvidence? ownedCodes = package.OwnedCodes.IsKnown
             ? package.OwnedCodes.Value
             : null;
-        NetherCodeFamily activeResearch = ResolveActiveResearchFamily(settings, research);
+        NetherCodeFamily activeResearch = ResolveActiveResearchFamily(
+            settings,
+            research,
+            snapshot.RunKind
+        );
 
         var mechanicById = candidateMechanics
             .Where(row => row != null && row.MechanicId > 0)
@@ -3313,7 +3317,8 @@ internal static class NetherCodePolicyEvidenceAssembler
 
     private static NetherCodeFamily ResolveActiveResearchFamily(
         NetherAutoClimbSettings settings,
-        IReadOnlyList<NetherStrategyResearchFamilyState>? research
+        IReadOnlyList<NetherStrategyResearchFamilyState>? research,
+        NetherRunKind runKind = NetherRunKind.Nether1
     )
     {
         if (settings.StrategyMode != NetherStrategyMode.Research)
@@ -3321,7 +3326,8 @@ internal static class NetherCodePolicyEvidenceAssembler
         NetherResearchObjectiveResolution objective = NetherResearchObjectivePolicy.Resolve(
             settings.ResearchPrimaryFamily,
             settings.ResearchSecondaryFamily,
-            research
+            research,
+            runKind
         );
         return objective.IsValid && objective.HasIncompleteTargets
             ? objective.ActiveFamily

@@ -1285,7 +1285,8 @@ internal sealed class NetherCodePolicy
 
     private static bool AreConfiguredResearchTargetsComplete(
         NetherAutoClimbSettings settings,
-        NetherCodePolicyEvidence evidence
+        NetherCodePolicyEvidence evidence,
+        NetherRunKind runKind
     )
     {
         if (settings.StrategyMode != NetherStrategyMode.Research)
@@ -1293,7 +1294,8 @@ internal sealed class NetherCodePolicy
         NetherResearchObjectiveResolution objective = NetherResearchObjectivePolicy.Resolve(
             settings.ResearchPrimaryFamily,
             settings.ResearchSecondaryFamily,
-            evidence.Research
+            evidence.Research,
+            runKind
         );
         return objective.IsValid && !objective.HasIncompleteTargets;
     }
@@ -1305,8 +1307,11 @@ internal sealed class NetherCodePolicy
         NetherCodePolicyEvidence evidence
     )
     {
+        NetherRunKind runKind = portfolio.RunKind != NetherRunKind.Nether1
+            ? portfolio.RunKind
+            : evidence.RunKind;
         if (settings.StrategyMode != NetherStrategyMode.Research
-            || AreConfiguredResearchTargetsComplete(settings, evidence))
+            || AreConfiguredResearchTargetsComplete(settings, evidence, runKind))
         {
             return NetherCodeFamily.Unknown;
         }
@@ -1314,10 +1319,13 @@ internal sealed class NetherCodePolicy
         if (activeFamily == NetherCodeFamily.Unknown)
             return NetherCodeFamily.Unknown;
 
-        var ownedIds = new HashSet<long>(portfolio.CurrentCodes.Select(code => code.CodeId));
+        var ownedById = new Dictionary<long, NetherCodeState>();
+        foreach (NetherCodeState code in portfolio.CurrentCodes)
+            ownedById[code.CodeId] = code;
         bool hasEligibleActiveCandidate = candidates
             .Where(candidate => candidate.Family == activeFamily)
-            .Where(candidate => !ownedIds.Contains(candidate.CodeId))
+            .Where(candidate => !ownedById.TryGetValue(candidate.CodeId, out NetherCodeState? owned)
+                || (runKind == NetherRunKind.Nether2 && IsInPlaceUpgrade(owned, candidate)))
             .Any(candidate => IsHardEligible(
                 candidate,
                 portfolio,

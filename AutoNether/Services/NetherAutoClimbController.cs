@@ -349,17 +349,27 @@ internal static class NetherAutoClimbController
 
         _lockedCombatLane = null;
         _pendingBattleProjection = null;
-        LogTransition("ON maxDepth=" + BuildSettings().MaxDepth + " softErosion=" + BuildSettings().SoftErosionLimit + " lease=deferred-until-battle");
         NetherAutoClimbSettings settings = BuildSettings();
+        NetherRunKind runKind = captured.Snapshot!.RunKind;
+        int effectiveMaxDepth = settings.EffectiveMaxDepth(runKind);
+        int effectiveErosionLimit = settings.EffectiveErosionLimit(runKind);
+        NetherTreasureMode effectiveTreasureMode = settings.EffectiveTreasureMode(runKind);
+        LogTransition(
+            "ON runKind=" + runKind
+            + " maxDepth=" + effectiveMaxDepth
+            + " softErosion=" + effectiveErosionLimit
+            + " lease=deferred-until-battle"
+        );
         LogDiagnostic(
             "toggle-result",
             new("outcome", "enabled"),
             new("phase", State.Phase.ToString()),
-            new("maxDepth", settings.MaxDepth.ToString()),
-            new("softErosion", settings.SoftErosionLimit.ToString()),
+            new("runKind", runKind.ToString()),
+            new("maxDepth", effectiveMaxDepth.ToString()),
+            new("softErosion", effectiveErosionLimit.ToString()),
             new("minHpPermille", settings.MinimumCharacterHpPermille.ToString()),
             new("combatLane", settings.CombatLane.ToString()),
-            new("treasureMode", settings.TreasureMode.ToString()),
+            new("treasureMode", effectiveTreasureMode.ToString()),
             new("shopMode", settings.ShopMode.ToString()),
             new("detailedLogging", settings.DetailedLogging.ToString())
         );

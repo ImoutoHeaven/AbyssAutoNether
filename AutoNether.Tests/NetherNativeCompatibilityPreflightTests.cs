@@ -314,6 +314,49 @@ public sealed class NetherNativeCompatibilityPreflightTests
         Assert.DoesNotContain("NetherNativeMethodDescriptor descriptor = new", source, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Required_master_data_cache_tables_exist_on_MFirstDownload_and_optional_tables_use_guard()
+    {
+        using var packaged = PackagedInteropAssemblies.Load();
+        Assembly project = packaged.Assemblies.Single(assembly => assembly.GetName().Name == "Project");
+        Type? firstDownload = project.GetType("Project.Master.NoaMessagePack.MFirstDownload");
+        Assert.NotNull(firstDownload);
+
+        HashSet<string> firstDownloadTables = firstDownload!
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Select(property => property.PropertyType)
+            .Where(type => type.IsGenericType && type.GetGenericArguments().Length == 1)
+            .Select(type => type.GetGenericArguments()[0].Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(firstDownloadTables);
+        Assert.DoesNotContain("MNetherFloorEventRelations", firstDownloadTables);
+
+        string servicesDir = Path.Combine(FindRepositoryRoot(), "AutoNether", "Services");
+        var missingFromFirstDownload = new List<string>();
+        foreach (string file in Directory.GetFiles(servicesDir, "*.cs"))
+        {
+            string source = File.ReadAllText(file);
+            foreach (Match match in Regex.Matches(source, @"\bGetCache<(\w+)>\s*\("))
+            {
+                string tableName = match.Groups[1].Value;
+                if (tableName == "T")
+                    continue;
+                if (!firstDownloadTables.Contains(tableName))
+                    missingFromFirstDownload.Add(Path.GetFileName(file) + ":" + tableName);
+            }
+        }
+
+        Assert.Empty(missingFromFirstDownload);
+
+        string bridgeSource = File.ReadAllText(Path.Combine(servicesDir, "NetherRuntimeBridge.cs"));
+        Assert.Contains(
+            "TryGetOptionalMasterCache<MNetherFloorEventRelations>",
+            bridgeSource,
+            StringComparison.Ordinal
+        );
+    }
+
     private static string FindRepositoryRoot()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);

@@ -211,7 +211,8 @@ internal sealed record NetherStrategyEvidenceAudit
         NetherCodeFamily secondary,
         NetherStrategyEvidenceComponent<NetherStrategyPartyProfile> party,
         NetherStrategyEvidenceComponent<NetherStrategyResearchEvidence> research,
-        NetherStrategyEvidenceComponent<NetherStrategyNativeMechanicsEvidence> nativeMechanics
+        NetherStrategyEvidenceComponent<NetherStrategyNativeMechanicsEvidence> nativeMechanics,
+        NetherRunKind runKind = NetherRunKind.Nether1
     )
     {
         var audit = new NetherStrategyEvidenceAudit
@@ -238,7 +239,7 @@ internal sealed record NetherStrategyEvidenceAudit
         };
         if (mode != NetherStrategyMode.Research)
             return audit;
-        if (!research.IsKnown || research.Value?.Families == null)
+        if (runKind != NetherRunKind.Nether2 && (!research.IsKnown || research.Value?.Families == null))
         {
             return audit with
             {
@@ -252,7 +253,8 @@ internal sealed record NetherStrategyEvidenceAudit
         NetherResearchObjectiveResolution objective = NetherResearchObjectivePolicy.Resolve(
             primary,
             secondary,
-            research.Value.Families
+            research.Value?.Families,
+            runKind
         );
         if (!objective.IsValid)
         {
