@@ -132,6 +132,26 @@ internal sealed class NetherShopPurchaseCloseCoordinator
         }
     }
 
+    public bool ObservePurchaseTaskCompleted(NetherShopPurchaseCloseOwner owner)
+    {
+        if (Stage != NetherShopPurchaseCloseStage.AwaitingPurchaseTask
+            || !IsOwner(owner))
+        {
+            return false;
+        }
+
+        _pendingPumps = 0;
+        Stage = NetherShopPurchaseCloseStage.ClosePending;
+        return true;
+    }
+
+    public NetherNativeActionResult FaultClosed(string detail)
+    {
+        Stage = NetherShopPurchaseCloseStage.Faulted;
+        _faultDetail = string.IsNullOrWhiteSpace(detail) ? "shop-purchase-close-faulted" : detail;
+        return NetherNativeActionResult.BindingUnavailable(_faultDetail);
+    }
+
     public bool IsOwner(NetherShopPurchaseCloseOwner owner) =>
         _owner is NetherShopPurchaseCloseOwner current && current == owner;
 

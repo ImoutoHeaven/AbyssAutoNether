@@ -45,6 +45,80 @@ public class NetherOwnedPopupNativeStageRuntimeTests
     }
 
     [Fact]
+    public void Shop_buy_without_confirm_modal_advances_to_exact_close_when_purchase_task_completes_once()
+    {
+        var port = new FakePort(NetherRuntimePopupKind.Shop)
+        {
+            HasConfirmPopup = false,
+            ShopPurchasePendingPolls = 1,
+            ClearTaskOnCompletion = true,
+        };
+        var runtime = new NetherOwnedPopupNativeStageRuntime(port, maximumPendingPumps: 5);
+        NetherPlannedAction parent = Parent();
+        NetherRuntimePopupContext popup = Popup(NetherRuntimePopupKind.Shop);
+        NetherPlannedAction buy = new(NetherActionKind.BuyShopItem)
+        {
+            ContentId = 860,
+            ContentAmount = 1,
+            GoldCost = 300,
+        };
+
+        Assert.Equal(NetherNativeActionResultKind.Started, runtime.Dispatch(parent, popup, buy).Kind);
+        Assert.Equal(1, port.BuyInvocations);
+
+        // Pump 1: no confirm popup, OnPurchaseContentAsync still awaiting HTTP + ContentAcquiredPopup.
+        NetherOwnedPopupNativeStagePumpResult pump1 = runtime.Pump();
+        Assert.Equal(NetherOwnedPopupNativeStagePumpKind.Pending, pump1.Kind);
+        Assert.Equal("shop-purchase-confirm-awaiting-popup", pump1.Native.Detail);
+        Assert.Equal(0, port.CloseInvocations);
+
+        // Pump 2: no confirm popup, OnPurchaseContentAsync completes (and bridge clears one-shot task).
+        NetherOwnedPopupNativeStagePumpResult pump2 = runtime.Pump();
+        Assert.Equal(NetherOwnedPopupNativeStagePumpKind.Pending, pump2.Kind);
+        Assert.Equal("shop-purchase-child-complete", pump2.Native.Detail);
+        Assert.Equal(2, port.PurchaseTaskPolls);
+        Assert.Equal(0, port.CloseInvocations);
+
+        // Pump 3: transitions directly to InvokeExactShopClose without re-polling the cleared task.
+        NetherOwnedPopupNativeStagePumpResult pump3 = runtime.Pump();
+        Assert.Equal(NetherOwnedPopupNativeStagePumpKind.Pending, pump3.Kind);
+        Assert.Equal("shop-purchase-close-invoked", pump3.Native.Detail);
+        Assert.Equal(2, port.PurchaseTaskPolls);
+        Assert.Equal(1, port.CloseInvocations);
+        Assert.False(port.PopupLive);
+
+        // Pump 4: releases parent gate cleanly.
+        Assert.Equal(NetherOwnedPopupNativeStagePumpKind.Completed, runtime.Pump().Kind);
+        Assert.Equal(1, port.CloseInvocations);
+    }
+
+    [Fact]
+    public void Shop_buy_without_confirm_modal_faults_closed_without_closing_shop_when_purchase_task_fails()
+    {
+        var port = new FakePort(NetherRuntimePopupKind.Shop)
+        {
+            HasConfirmPopup = false,
+            FailPurchaseTask = true,
+        };
+        var runtime = new NetherOwnedPopupNativeStageRuntime(port, maximumPendingPumps: 5);
+        NetherPlannedAction parent = Parent();
+        NetherRuntimePopupContext popup = Popup(NetherRuntimePopupKind.Shop);
+        NetherPlannedAction buy = new(NetherActionKind.BuyShopItem)
+        {
+            ContentId = 860,
+            ContentAmount = 1,
+            GoldCost = 300,
+        };
+
+        Assert.Equal(NetherNativeActionResultKind.Started, runtime.Dispatch(parent, popup, buy).Kind);
+        NetherOwnedPopupNativeStagePumpResult fault = runtime.Pump();
+        Assert.Equal(NetherOwnedPopupNativeStagePumpKind.Faulted, fault.Kind);
+        Assert.Contains("shop-purchase-child", fault.Native.Detail);
+        Assert.Equal(0, port.CloseInvocations);
+        Assert.True(port.PopupLive);
+    }
+
+    [Fact]
     public void Reload_refreshes_the_same_owner_epoch_before_select_or_keep_and_never_replays_reload()
     {
         var port = new FakePort(NetherRuntimePopupKind.CodeOffer)
@@ -157,7 +231,13 @@ public class NetherOwnedPopupNativeStageRuntimeTests
 
         public bool PopupLive { get; set; } = true;
         public bool AutoObserveKeep { get; set; } = true;
+        public bool HasConfirmPopup { get; set; } = true;
+        public int ShopPurchasePendingPolls { get; set; }
+        public bool ClearTaskOnCompletion { get; set; }
+        public bool FailPurchaseTask { get; set; }
+        private bool _purchaseTaskCleared;
         public int BuyInvocations { get; private set; }
+        public int PurchaseTaskPolls { get; private set; }
         public int ConfirmInvocations { get; private set; }
         public int CloseInvocations { get; private set; }
         public int ReloadInvocations { get; private set; }
@@ -187,13 +267,26 @@ public class NetherOwnedPopupNativeStageRuntimeTests
             return NetherNativeActionResult.Started("fake-shop-buy");
         }
 
-        public NetherNativeActionResult PollShopPurchaseTask(NetherShopPurchaseCloseOwner owner) =>
-            NetherNativeActionResult.Completed("fake-shop-child-terminal");
+        public NetherNativeActionResult PollShopPurchaseTask(NetherShopPurchaseCloseOwner owner)
+        {
+            PurchaseTaskPolls++;
+            if (_purchaseTaskCleared)
+                return NetherNativeActionResult.BindingUnavailable("shop-purchase-missing-native-task");
+            if (FailPurchaseTask)
+                return NetherNativeActionResult.BindingUnavailable("fake-shop-child-faulted");
+            if (PurchaseTaskPolls <= ShopPurchasePendingPolls)
+                return NetherNativeActionResult.Started("awaiting-native-result");
+            if (ClearTaskOnCompletion)
+                _purchaseTaskCleared = true;
+            return NetherNativeActionResult.Completed("fake-shop-child-terminal");
+        }
 
         public NetherNativeActionResult InvokeShopPurchaseConfirm(NetherShopPurchaseCloseOwner owner)
         {
             ConfirmInvocations++;
-            return NetherNativeActionResult.Completed("fake-shop-confirm");
+            return HasConfirmPopup
+                ? NetherNativeActionResult.Completed("fake-shop-confirm")
+                : NetherNativeActionResult.Started("shop-purchase-confirm-awaiting-popup");
         }
 
         public NetherNativeActionResult InvokeExactShopClose(NetherShopPurchaseCloseOwner owner)

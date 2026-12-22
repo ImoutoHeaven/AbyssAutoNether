@@ -13,13 +13,19 @@ internal enum NetherShopPurchaseConfirmStage
 }
 
 /// <summary>
-/// Owns the confirmation modal opened inside OnPurchaseContentAsync.  The purchase UniTask
-/// cannot finish until this exact child popup invokes its native confirm callback, so task
-/// polling alone deadlocks on the visual shop screen.  Missing-popup waits are bounded and a
-/// successful callback advances before returning, which makes confirmation non-replayable.
+/// Owns the optional confirmation modal inside a Shop purchase flow.  Older clients opened
+/// <c>NetherShopConfirmPopup</c> inside <c>OnPurchaseContentAsync</c>; newer clients split the
+/// confirmation modal into <c>ConfirmContentPurchaseAsync</c> so direct
+/// <c>OnPurchaseContentAsync</c> invocation completes without opening a confirm modal.  When no
+/// confirm popup is open yet, polling the authoritative purchase task allows a completed
+/// purchase task to advance cleanly to Shop close while preserving bounded timeout and
+/// fail-closed behavior if the task faults or hangs.
 /// </summary>
 internal sealed class NetherShopPurchaseConfirmCoordinator
 {
+    internal const string BypassedByCompletedTaskDetail =
+        "shop-purchase-confirm-bypassed-by-completed-task";
+
     private readonly int _maximumPendingPumps;
     private NetherShopPurchaseCloseOwner? _owner;
     private int _pendingPumps;
@@ -59,7 +65,13 @@ internal sealed class NetherShopPurchaseConfirmCoordinator
         return true;
     }
 
-    public NetherNativeActionResult Pump(Func<NetherNativeActionResult> tryInvokeConfirm)
+    public NetherNativeActionResult Pump(Func<NetherNativeActionResult> tryInvokeConfirm) =>
+        Pump(tryInvokeConfirm, pollPurchaseTask: null);
+
+    public NetherNativeActionResult Pump(
+        Func<NetherNativeActionResult> tryInvokeConfirm,
+        Func<NetherNativeActionResult>? pollPurchaseTask
+    )
     {
         if (tryInvokeConfirm == null)
             throw new ArgumentNullException(nameof(tryInvokeConfirm));
@@ -71,6 +83,23 @@ internal sealed class NetherShopPurchaseConfirmCoordinator
                 NetherNativeActionResult result = tryInvokeConfirm();
                 if (result.Kind == NetherNativeActionResultKind.Started)
                 {
+                    if (pollPurchaseTask != null)
+                    {
+                        NetherNativeActionResult purchase = pollPurchaseTask();
+                        if (purchase.Kind == NetherNativeActionResultKind.Completed)
+                        {
+                            Stage = NetherShopPurchaseConfirmStage.Confirmed;
+                            return NetherNativeActionResult.Completed(BypassedByCompletedTaskDetail);
+                        }
+                        if (purchase.Kind != NetherNativeActionResultKind.Started)
+                        {
+                            return Fault(
+                                "shop-purchase-child:"
+                                    + purchase.Kind + ":" + purchase.Detail
+                            );
+                        }
+                    }
+
                     if (++_pendingPumps > _maximumPendingPumps)
                         return Fault("shop-purchase-confirm-timeout:pending-pump-limit");
                     return result;

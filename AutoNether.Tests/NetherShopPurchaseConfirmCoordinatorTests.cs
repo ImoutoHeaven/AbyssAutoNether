@@ -83,4 +83,54 @@ public sealed class NetherShopPurchaseConfirmCoordinatorTests
             return NetherNativeActionResult.Started("shop-purchase-confirm-awaiting-popup");
         }
     }
+
+    [Fact]
+    public void Completed_purchase_task_bypasses_missing_confirm_popup_and_failed_task_faults_immediately()
+    {
+        var owner = new NetherShopPurchaseCloseOwner(
+            NetherActionKind.SelectFloor,
+            Generation: 5,
+            Sequence: 9,
+            ContentId: 860,
+            ContentAmount: 1,
+            GoldCost: 300
+        );
+
+        // Live 2026-12 client path: OnPurchaseContentAsync never opens NetherShopConfirmPopup.
+        // Pump 1 sees pending purchase task; Pump 2 sees Completed purchase task and bypasses confirm.
+        var bypass = new NetherShopPurchaseConfirmCoordinator(maximumPendingPumps: 5);
+        int taskPolls = 0;
+        Assert.True(bypass.Begin(owner));
+        Assert.Equal(
+            NetherNativeActionResultKind.Started,
+            bypass.Pump(
+                () => NetherNativeActionResult.Started("shop-purchase-confirm-awaiting-popup"),
+                () => ++taskPolls == 1
+                    ? NetherNativeActionResult.Started("awaiting-native-result")
+                    : NetherNativeActionResult.Completed("native-result-succeeded")
+            ).Kind
+        );
+        Assert.Equal(NetherShopPurchaseConfirmStage.AwaitingPopup, bypass.Stage);
+
+        NetherNativeActionResult completed = bypass.Pump(
+            () => NetherNativeActionResult.Started("shop-purchase-confirm-awaiting-popup"),
+            () => ++taskPolls == 1
+                ? NetherNativeActionResult.Started("awaiting-native-result")
+                : NetherNativeActionResult.Completed("native-result-succeeded")
+        );
+        Assert.Equal(NetherNativeActionResultKind.Completed, completed.Kind);
+        Assert.Equal(NetherShopPurchaseConfirmCoordinator.BypassedByCompletedTaskDetail, completed.Detail);
+        Assert.Equal(NetherShopPurchaseConfirmStage.Confirmed, bypass.Stage);
+
+        // Faulted purchase task while awaiting confirm fails closed immediately instead of waiting for timeout.
+        var failed = new NetherShopPurchaseConfirmCoordinator(maximumPendingPumps: 50);
+        Assert.True(failed.Begin(owner));
+        NetherNativeActionResult fault = failed.Pump(
+            () => NetherNativeActionResult.Started("shop-purchase-confirm-awaiting-popup"),
+            () => NetherNativeActionResult.BindingUnavailable("native-task-faulted")
+        );
+        Assert.Equal(NetherNativeActionResultKind.BindingUnavailable, fault.Kind);
+        Assert.Contains("shop-purchase-child", fault.Detail);
+        Assert.Equal(NetherShopPurchaseConfirmStage.Faulted, failed.Stage);
+    }
 }

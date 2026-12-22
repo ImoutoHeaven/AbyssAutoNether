@@ -265,8 +265,34 @@ internal sealed class NetherOwnedPopupNativeStageRuntime
                     ? _port.InvokeShopPurchaseConfirm(owner)
                     : NetherNativeActionResult.BindingUnavailable(
                         "shop-purchase-confirm-missing-owner"
+                    ),
+                () => _shopPurchaseConfirm.Owner is NetherShopPurchaseCloseOwner owner
+                    ? _port.PollShopPurchaseTask(owner)
+                    : NetherNativeActionResult.BindingUnavailable(
+                        "shop-purchase-missing-owner"
                     )
             );
+            if (result.Kind == NetherNativeActionResultKind.Completed
+                && string.Equals(
+                    result.Detail,
+                    NetherShopPurchaseConfirmCoordinator.BypassedByCompletedTaskDetail,
+                    StringComparison.Ordinal
+                ))
+            {
+                if (_shopPurchaseConfirm.Owner is not NetherShopPurchaseCloseOwner completedOwner
+                    || !_shopPurchaseClose.ObservePurchaseTaskCompleted(completedOwner))
+                {
+                    return new(
+                        NetherOwnedPopupNativeStagePumpKind.Faulted,
+                        _shopPurchaseClose.FaultClosed("shop-purchase-close-state-mismatch")
+                    );
+                }
+
+                return new(
+                    NetherOwnedPopupNativeStagePumpKind.Pending,
+                    NetherNativeActionResult.Started("shop-purchase-child-complete")
+                );
+            }
             return result.Kind switch
             {
                 NetherNativeActionResultKind.Started => new(
@@ -281,7 +307,9 @@ internal sealed class NetherOwnedPopupNativeStageRuntime
             };
         }
 
-        if (_shopPurchaseClose.IsActive || _shopPurchaseClose.Stage == NetherShopPurchaseCloseStage.Faulted)
+        if (_shopPurchaseClose.Stage is NetherShopPurchaseCloseStage.AwaitingPurchaseTask
+            or NetherShopPurchaseCloseStage.ClosePending
+            or NetherShopPurchaseCloseStage.Faulted)
         {
             NetherNativeActionResult result = _shopPurchaseClose.Pump(
                 () => _shopPurchaseClose.Owner is NetherShopPurchaseCloseOwner owner
@@ -333,6 +361,15 @@ internal sealed class NetherOwnedPopupNativeStageRuntime
                 () => _codeTransform.Owner is NetherCodeTransformOwner owner
                     ? _port.PollCodeTransformCompletion(owner)
                     : NetherNativeActionResult.BindingUnavailable("code-transform-missing-owner")
+            );
+            return ToPumpResult(result, reloadReady: false);
+        }
+
+        if (_shopPurchaseClose.Stage == NetherShopPurchaseCloseStage.AwaitingParent)
+        {
+            NetherNativeActionResult result = _shopPurchaseClose.Pump(
+                () => NetherNativeActionResult.BindingUnavailable("shop-purchase-missing-owner"),
+                () => NetherNativeActionResult.BindingUnavailable("shop-purchase-close-missing-owner")
             );
             return ToPumpResult(result, reloadReady: false);
         }
