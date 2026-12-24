@@ -267,9 +267,45 @@ public sealed class Nether2CoreDomainTests
 
         Assert.True(projection.ErosionProjectionKnown, projection.Detail);
         Assert.True(Assert.Single(projection.CategorySkillEntries).IsActive);
-        Assert.Equal(2, projection.ErosionEffects.Count);
-        Assert.All(projection.ErosionEffects, effect => Assert.Equal(NetherCodeEffectKind.ErosionAdditionDown, effect.EffectKind));
-        Assert.All(projection.ErosionEffects, effect => Assert.Equal(5, effect.Amount));
+        NetherCodeEffect confirmed = Assert.Single(projection.ErosionEffects);
+        Assert.Equal(130024, confirmed.CodeId);
+        Assert.Equal(NetherCodeEffectKind.ErosionAdditionDown, confirmed.EffectKind);
+        Assert.Equal(5, confirmed.Amount);
+        NetherCodeEffect optionalCategory = Assert.Single(projection.OptionalCategoryErosionEffects);
+        Assert.Equal(130001, optionalCategory.CodeId);
+        Assert.Equal(NetherCodeEffectKind.ErosionAdditionDown, optionalCategory.EffectKind);
+        Assert.Equal(5, optionalCategory.Amount);
+
+        // Nether1 category skill 30000 remains a confirmed erosion effect.
+        NetherActiveCodeErosionProjection nether1Projection = mapper.Map(
+            possessions:
+            [
+                new NetherPossessionCodeErosionInput(30001, 1),
+                new NetherPossessionCodeErosionInput(30002, 1),
+                new NetherPossessionCodeErosionInput(30003, 1),
+                new NetherPossessionCodeErosionInput(30004, 1),
+                new NetherPossessionCodeErosionInput(30005, 1),
+            ],
+            masters:
+            [
+                new NetherCodeErosionMasterInput(30001, 1, 0, 0, 0) { NetherId = 1, Category = 3 },
+                new NetherCodeErosionMasterInput(30002, 1, 0, 0, 0) { NetherId = 1, Category = 3 },
+                new NetherCodeErosionMasterInput(30003, 1, 0, 0, 0) { NetherId = 1, Category = 3 },
+                new NetherCodeErosionMasterInput(30004, 1, 0, 0, 0) { NetherId = 1, Category = 3 },
+                new NetherCodeErosionMasterInput(30005, 1, 0, 0, 0) { NetherId = 1, Category = 3 },
+            ],
+            categorySkills:
+            [
+                new NetherCodeCategoryErosionMasterInput(30000, 1, 5, 3, 7, 5, 0, 0),
+            ],
+            activeNetherId: 1
+        );
+        Assert.True(nether1Projection.ErosionProjectionKnown, nether1Projection.Detail);
+        NetherCodeEffect nether1Skill = Assert.Single(nether1Projection.ErosionEffects);
+        Assert.Equal(30000, nether1Skill.CodeId);
+        Assert.Equal(NetherCodeEffectKind.ErosionAdditionDown, nether1Skill.EffectKind);
+        Assert.Equal(5, nether1Skill.Amount);
+        Assert.Empty(nether1Projection.OptionalCategoryErosionEffects);
     }
 
     [Fact]

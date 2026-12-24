@@ -1219,14 +1219,17 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             && rest.ExpectedEffects[0].Kind == NetherEffectKind.Heal
             && input.ActiveHpPermille.Any(hp => hp < 1000)
             && rest.ExpectedEffects[0].Amount > 0;
-        IReadOnlyList<NetherErosionModifier> erosionModifiers = Array.Empty<NetherErosionModifier>();
+        NetherSafetyErosionModifiers safetyModifiers = new(
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>()
+        );
         if (input.RunKind == NetherRunKind.Nether2 && difficultyErosionBonus > 0)
         {
-            if (activeCodeErosion == null
-                || !activeCodeErosion.ErosionProjectionKnown
-                || !NetherBattleRouteProjectionBuilder.TryMapModifiers(
-                    activeCodeErosion.ErosionEffects,
-                    out IReadOnlyList<NetherErosionModifier>? mappedModifiers,
+            if (!Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
+                    activeCodeErosion,
+                    out safetyModifiers,
                     out _
                 ))
             {
@@ -1237,28 +1240,26 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     DeterministicRecoveryChoicesHaveZeroValue = false,
                 };
             }
-            erosionModifiers = mappedModifiers!;
         }
-        else if (activeCodeErosion != null
-            && activeCodeErosion.ErosionProjectionKnown
-            && NetherBattleRouteProjectionBuilder.TryMapModifiers(
-                activeCodeErosion.ErosionEffects,
-                out IReadOnlyList<NetherErosionModifier>? optionalModifiers,
-                out _
-            ))
+        else if (Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
+            activeCodeErosion,
+            out NetherSafetyErosionModifiers optionalResolved,
+            out _
+        ))
         {
-            erosionModifiers = optionalModifiers!;
+            safetyModifiers = optionalResolved;
         }
-        int effectiveErosion;
+        int minEntryErosion = currentErosion;
+        int effectiveErosion = currentErosion;
         if (input.RunKind == NetherRunKind.Nether2 && difficultyErosionBonus > 0)
         {
-            if (!Nether2FloorEntryErosionPolicy.TrySumAdditionModifierDelta(erosionModifiers, out int additionDelta)
-                || !Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
+            if (!Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
                     input.RunKind,
                     currentErosion,
                     difficultyErosionBonus,
-                    additionDelta,
-                    out _,
+                    safetyModifiers.Confirmed,
+                    safetyModifiers.OptionalCategory,
+                    out minEntryErosion,
                     out effectiveErosion
                 ))
             {
@@ -1270,21 +1271,47 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 };
             }
         }
-        else
+
+        // Keep pre-entry zero-value proof in lockstep with NetherEventPolicy.HasActualRecoveryValue:
+        // a deterministic Rest/Purification option has value if either confirmed or optional-category
+        // modifiers (at either entry bound) make it disallowed or alter erosion.
+        IReadOnlyList<NetherErosionModifier>? allModifiers = safetyModifiers.OptionalCategory.Count > 0
+            ? safetyModifiers.Confirmed.Concat(safetyModifiers.OptionalCategory).ToArray()
+            : null;
+        int effectiveSoftLimit = input.Settings.EffectiveErosionLimit(input.RunKind);
+        var erosionPolicy = new NetherErosionPolicy();
+        bool HasErosionOptionValue(IReadOnlyList<NetherEffect> effects)
         {
-            effectiveErosion = currentErosion;
+            bool Check(int entry, IReadOnlyList<NetherErosionModifier> mods)
+            {
+                NetherErosionProjection projected = erosionPolicy.ProjectEffects(
+                    entry,
+                    effects,
+                    mods,
+                    effectiveSoftLimit,
+                    isMandatoryBoss: false,
+                    input.RunKind,
+                    Math.Max(input.MaxErosionPoint, entry)
+                );
+                return !projected.IsAllowed || projected.ProjectedErosion != entry;
+            }
+
+            if (Check(effectiveErosion, safetyModifiers.Confirmed))
+                return true;
+            if (allModifiers != null && Check(effectiveErosion, allModifiers))
+                return true;
+            if (minEntryErosion != effectiveErosion)
+            {
+                if (Check(minEntryErosion, safetyModifiers.Confirmed))
+                    return true;
+                if (allModifiers != null && Check(minEntryErosion, allModifiers))
+                    return true;
+            }
+            return false;
         }
-        NetherErosionProjection purificationProjection = new NetherErosionPolicy().ProjectEffects(
-            effectiveErosion,
-            purification.ExpectedEffects,
-            erosionModifiers,
-            input.Settings.EffectiveErosionLimit(input.RunKind),
-            isMandatoryBoss: false,
-            input.RunKind,
-            Math.Max(input.MaxErosionPoint, effectiveErosion)
-        );
-        bool purificationHasValue = !purificationProjection.IsAllowed
-            || purificationProjection.ProjectedErosion != effectiveErosion;
+
+        restHasValue = restHasValue || HasErosionOptionValue(rest.ExpectedEffects);
+        bool purificationHasValue = HasErosionOptionValue(purification.ExpectedEffects);
         return heldCodeEligibility with
         {
             DeterministicRecoveryChoicesHaveZeroValue = !restHasValue && !purificationHasValue,
@@ -1331,13 +1358,12 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherRouteHorizonStep[] steps = horizon.HorizonSteps.ToArray();
         NetherRouteHorizonStep first = steps[0];
         IReadOnlyList<NetherErosionModifier> activeModifiers = first.ErosionModifiers;
+        NetherSafetyErosionModifiers safetyModifiers = default;
         if (isNether2 && difficultyErosionBonus > 0)
         {
-            if (activeCodeErosion == null
-                || !activeCodeErosion.ErosionProjectionKnown
-                || !NetherBattleRouteProjectionBuilder.TryMapModifiers(
-                    activeCodeErosion.ErosionEffects,
-                    out IReadOnlyList<NetherErosionModifier>? mappedModifiers,
+            if (!Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
+                    activeCodeErosion,
+                    out safetyModifiers,
                     out _
                 ))
             {
@@ -1347,18 +1373,18 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     "recovery-branch-active-code-erosion-unavailable"
                 );
             }
-            activeModifiers = mappedModifiers!;
+            activeModifiers = safetyModifiers.ConservativeUpper;
         }
 
         int entryErosion = input.CurrentErosion.Value;
         if (isNether2 && difficultyErosionBonus > 0)
         {
-            if (!Nether2FloorEntryErosionPolicy.TrySumAdditionModifierDelta(activeModifiers, out int additionDelta)
-                || !Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
+            if (!Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
                     input.RunKind,
                     input.CurrentErosion.Value,
                     difficultyErosionBonus,
-                    additionDelta,
+                    safetyModifiers.Confirmed,
+                    safetyModifiers.OptionalCategory,
                     out _,
                     out entryErosion
                 ))
@@ -1611,7 +1637,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             && activeHp.Min() == runtime.ActivePartyHp.MinimumHpPermille!.Value;
         bool hasCode = codeProjection.ErosionProjectionKnown
             && !string.IsNullOrEmpty(codeProjection.CodeHash)
-            && codeProjection.ErosionEffects != null;
+            && codeProjection.ErosionEffects != null
+            && codeProjection.OptionalCategoryErosionEffects != null;
         bool isNether2 = snapshot.RunKind == NetherRunKind.Nether2;
         int hardLimit = isNether2
             ? Math.Clamp(settings.EffectiveErosionLimit(NetherRunKind.Nether2), 1, 999) + 1
@@ -1641,6 +1668,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             IsCodeHashKnown = hasCode,
             AllInputsKnown = allInputsKnown,
             RunKind = snapshot.RunKind,
+            OptionalCategoryCodeEffects = hasCode
+                ? codeProjection.OptionalCategoryErosionEffects ?? Array.Empty<NetherCodeEffect>()
+                : Array.Empty<NetherCodeEffect>(),
         });
     }
 
@@ -1725,7 +1755,12 @@ internal sealed class NetherRouteSafetyProductionCoordinator
 
         bool isNether2 = snapshot.RunKind == NetherRunKind.Nether2;
         int floorEntryErosion = isNether2 ? Math.Max(0, snapshot.DifficultyErosionBonus) : 0;
-        IReadOnlyList<NetherErosionModifier> erosionModifiers = Array.Empty<NetherErosionModifier>();
+        NetherSafetyErosionModifiers safetyModifiers = new(
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>()
+        );
         if (floor.NodeType is NetherFloorNodeType.Event
             or NetherFloorNodeType.Recovery
             or NetherFloorNodeType.Treasure
@@ -1733,18 +1768,17 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             or NetherFloorNodeType.GreedAltar
             || (floor.NodeType == NetherFloorNodeType.Shop && floorEntryErosion > 0))
         {
-            if (activeCodeErosion == null
-                || !activeCodeErosion.ErosionProjectionKnown
-                || !NetherBattleRouteProjectionBuilder.TryMapModifiers(
-                    activeCodeErosion.ErosionEffects,
-                    out IReadOnlyList<NetherErosionModifier>? mappedModifiers,
+            if (!Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
+                    activeCodeErosion,
+                    out safetyModifiers,
                     out _
                 ))
             {
                 return false;
             }
-            erosionModifiers = mappedModifiers!;
         }
+        IReadOnlyList<NetherErosionModifier> erosionModifiers = safetyModifiers.ConservativeUpper;
+        IReadOnlyList<NetherErosionModifier> optimisticLowerModifiers = safetyModifiers.OptimisticLower;
 
         int effectiveSoft = isNether2
             ? Math.Clamp(settings.EffectiveErosionLimit(NetherRunKind.Nether2), 1, 999) + 1
@@ -1752,15 +1786,12 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         int effectiveHard = isNether2 ? effectiveSoft : HardErosionLimit;
         if (isNether2 && floorEntryErosion > 0)
         {
-            if (!Nether2FloorEntryErosionPolicy.TrySumAdditionModifierDelta(
-                    erosionModifiers,
-                    out int additionDelta
-                )
-                || !Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
+            if (!Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
                     snapshot.RunKind,
                     snapshot.ErosionPoint,
                     snapshot.DifficultyErosionBonus,
-                    additionDelta,
+                    safetyModifiers.Confirmed,
+                    safetyModifiers.OptionalCategory,
                     out int minEntryErosion,
                     out int maxEntryErosion
                 ))
@@ -1821,7 +1852,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     NetherErosionProjection step2Min = _erosionPolicy.ProjectEffects(
                         minEntryErosion,
                         option.ExpectedEffects,
-                        erosionModifiers,
+                        optimisticLowerModifiers,
                         nether2Limit,
                         isMandatoryBoss: false,
                         snapshot.RunKind,
@@ -1894,6 +1925,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         )
         {
             ErosionModifiers = erosionModifiers,
+            MinimumErosionModifiers = optimisticLowerModifiers,
             RunKind = snapshot.RunKind,
         };
         return true;

@@ -746,6 +746,7 @@ internal sealed record NetherFloorPopupStage(
     public long ItemId { get; init; }
     public bool IsTreasureKey { get; init; }
     public int ExpectedErosionDelta { get; init; }
+    public int? AlternateExpectedErosionDelta { get; init; }
     /// <summary>
     /// Authoritative erosion observed when this popup opened (after /nether/floor/select applied
     /// any Nether2 floor-entry difficulty erosion).  Null for legacy/synthetic stages.
@@ -756,7 +757,14 @@ internal sealed record NetherFloorPopupStage(
     /// bound Nether2 floor-entry erosion during reconciliation; null if modifiers are non-addition.
     /// </summary>
     public int? ActiveErosionAdditionModifierDelta { get; init; }
+    /// <summary>
+    /// Optional client-active Nether2 category-skill erosion-addition delta observed when this
+    /// popup opened; used alongside <see cref="ActiveErosionAdditionModifierDelta"/> for
+    /// floor-entry bounds.
+    /// </summary>
+    public int? OptionalCategoryErosionAdditionModifierDelta { get; init; } = 0;
     public int ProjectedErosion { get; init; }
+    public int? AlternateProjectedErosion { get; init; }
     public int ProjectedHpDelta { get; init; }
     public int ProjectedNetherGold { get; init; }
     public int ProjectedTreasureKeys { get; init; }
@@ -788,6 +796,7 @@ internal readonly record struct NetherPlannedAction(NetherActionKind Kind)
     /// <summary>Exact projected erosion delta after active code/category modifiers.</summary>
     public bool HasExpectedErosionDelta { get; init; }
     public int ExpectedErosionDelta { get; init; }
+    public int? AlternateExpectedErosionDelta { get; init; }
     /// <summary>
     /// Authoritative erosion observed when an event popup opened (after /nether/floor/select
     /// applied any Nether2 floor-entry difficulty erosion).  Null for legacy/synthetic actions.
@@ -798,8 +807,15 @@ internal readonly record struct NetherPlannedAction(NetherActionKind Kind)
     /// if active modifiers include non-addition entries or were not captured.
     /// </summary>
     public int? ActiveErosionAdditionModifierDelta { get; init; }
+    /// <summary>
+    /// Optional client-active Nether2 category-skill erosion-addition delta observed when an
+    /// event popup opened; used alongside <see cref="ActiveErosionAdditionModifierDelta"/> for
+    /// floor-entry bounds.
+    /// </summary>
+    public int? OptionalCategoryErosionAdditionModifierDelta { get; init; } = 0;
     /// <summary>Exact projected Event state retained for downstream commitment validation.</summary>
     public int ProjectedErosion { get; init; }
+    public int? AlternateProjectedErosion { get; init; }
     public int ProjectedHpDelta { get; init; }
     public int ProjectedNetherGold { get; init; }
     public int ProjectedTreasureKeys { get; init; }

@@ -41,6 +41,12 @@ internal readonly record struct NetherFloorSafetyInput(
     /// A null list is unknown, never equivalent to an empty modifier portfolio.
     /// </summary>
     public IReadOnlyList<NetherErosionModifier>? ErosionModifiers { get; init; } = Array.Empty<NetherErosionModifier>();
+    /// <summary>
+    /// Optional lower-bound modifier portfolio used only for <see cref="FloorMinimumErosion"/>
+    /// when a client-active Nether2 category skill may optionally reduce erosion on the server.
+    /// Null defaults to <see cref="ErosionModifiers"/>.
+    /// </summary>
+    public IReadOnlyList<NetherErosionModifier>? MinimumErosionModifiers { get; init; }
     public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
 }
 
@@ -79,11 +85,25 @@ internal sealed class NetherFloorSafetyEvaluator
         if (input.ErosionModifiers == null)
             return Unknown("missing-erosion-modifier-list");
 
-        if (!TryProject(input, input.FloorMinimumErosion, out int projectedMinimum, out NetherPauseReason minimumReason, out string minimumDetail))
+        if (!TryProject(
+                input,
+                input.FloorMinimumErosion,
+                input.MinimumErosionModifiers ?? input.ErosionModifiers!,
+                out int projectedMinimum,
+                out NetherPauseReason minimumReason,
+                out string minimumDetail
+            ))
         {
             return Pause(minimumReason, minimumDetail);
         }
-        if (!TryProject(input, input.FloorMaximumErosion, out int projectedMaximum, out NetherPauseReason maximumReason, out string maximumDetail))
+        if (!TryProject(
+                input,
+                input.FloorMaximumErosion,
+                input.ErosionModifiers!,
+                out int projectedMaximum,
+                out NetherPauseReason maximumReason,
+                out string maximumDetail
+            ))
         {
             return Pause(maximumReason, maximumDetail);
         }
@@ -139,6 +159,7 @@ internal sealed class NetherFloorSafetyEvaluator
     private bool TryProject(
         NetherFloorSafetyInput input,
         int floorErosion,
+        IReadOnlyList<NetherErosionModifier> modifiers,
         out int projected,
         out NetherPauseReason pauseReason,
         out string detail
@@ -159,7 +180,7 @@ internal sealed class NetherFloorSafetyEvaluator
             NetherErosionProjection policy = _erosionPolicy.ProjectBattle(
                 input.CurrentErosion,
                 baseDelta,
-                input.ErosionModifiers!,
+                modifiers,
                 softLimit,
                 isMandatoryBoss: true,
                 input.RunKind

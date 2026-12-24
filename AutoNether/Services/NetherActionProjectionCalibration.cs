@@ -29,6 +29,7 @@ internal sealed class NetherActionProjectionCalibration
 {
     private readonly NetherErosionPolicy _erosionPolicy = new();
     private int? _predictedErosion;
+    private int? _alternatePredictedErosion;
     private string _codeFingerprint = string.Empty;
     private Dictionary<long, NetherExpectedHpRange>? _expectedHp;
     private HashSet<long>? _expectedActiveCharacterIds;
@@ -42,6 +43,7 @@ internal sealed class NetherActionProjectionCalibration
             throw new ArgumentNullException(nameof(before));
 
         _predictedErosion = decision.ProjectedErosion;
+        _alternatePredictedErosion = decision.AlternateProjectedErosion;
         _codeFingerprint = before.CodeHash ?? string.Empty;
         _allowPartialActiveDeaths = decision.AllowsPartialActiveDeaths;
         _expectedHp = decision.HpDelta != 0
@@ -68,6 +70,7 @@ internal sealed class NetherActionProjectionCalibration
             return new NetherProjectionObservation(false, false, NetherPauseReason.None, string.Empty);
 
         int predictedErosion = _predictedErosion.Value;
+        int? alternatePredictedErosion = _alternatePredictedErosion;
         string codeFingerprint = _codeFingerprint;
         Dictionary<long, NetherExpectedHpRange>? expectedHp = _expectedHp;
         HashSet<long>? expectedActiveCharacterIds = _expectedActiveCharacterIds;
@@ -78,7 +81,8 @@ internal sealed class NetherActionProjectionCalibration
             predictedErosion,
             after.ErosionPoint,
             codeFingerprint,
-            after.CodeHash
+            after.CodeHash,
+            alternatePredictedErosion
         );
         if (erosion.IsDrift)
             return new NetherProjectionObservation(true, false, erosion.PauseReason, erosion.Detail);
@@ -148,6 +152,7 @@ internal sealed class NetherActionProjectionCalibration
     public void Clear()
     {
         _predictedErosion = null;
+        _alternatePredictedErosion = null;
         _codeFingerprint = string.Empty;
         _expectedHp = null;
         _expectedActiveCharacterIds = null;

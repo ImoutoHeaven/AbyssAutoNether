@@ -113,6 +113,16 @@ internal sealed record NetherActiveCodeErosionProjection
     public IReadOnlyList<NetherActiveCodeCategoryErosionEntry> CategorySkillEntries { get; init; } =
         Array.Empty<NetherActiveCodeCategoryErosionEntry>();
     public IReadOnlyList<NetherCodeEffect> ErosionEffects { get; init; } = Array.Empty<NetherCodeEffect>();
+    /// <summary>
+    /// Client-active Nether2 category-skill erosion effects (for example, Safe threshold skill
+    /// <c>130001</c> when client level-sum reaches 5) whose server-side activation condition is
+    /// empirically observed to diverge from the Unity client's level-sum calculation. Kept
+    /// separate from confirmed <see cref="ErosionEffects"/> so safety stays conservative while
+    /// live floor-entry and reconcile checks can disambiguate or accept exact active/inactive
+    /// server outcomes without false <c>ErosionDrift</c>.
+    /// </summary>
+    public IReadOnlyList<NetherCodeEffect> OptionalCategoryErosionEffects { get; init; } =
+        Array.Empty<NetherCodeEffect>();
     public string CodeHash { get; init; } = string.Empty;
     public string Detail { get; init; } = string.Empty;
 }
@@ -294,6 +304,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         }
 
         var categoryEntries = new List<NetherActiveCodeCategoryErosionEntry>();
+        var optionalCategoryEffects = new List<NetherCodeEffect>();
         if (includeCategorySkills)
         {
             // Native CreateBenefitLevelSumByCategoryFromNetherCodeModels sums NetherCodeLevel per category.
@@ -360,7 +371,10 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                         {
                             return Unknown(error + ":category-skill:" + skill.SkillId);
                         }
-                        effects.Add(effect);
+                        if (activeNetherId == 2)
+                            optionalCategoryEffects.Add(effect);
+                        else
+                            effects.Add(effect);
                         break;
                     default:
                         return Unknown("unknown-nether-code-category-skill-effect-type:" + skill.EffectType);
@@ -370,7 +384,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                 return Unknown("missing-active-nether-code-category-skills:" + activeNetherId);
         }
 
-        return Known(entries, effects, categoryEntries);
+        return Known(entries, effects, categoryEntries, optionalCategoryEffects);
     }
 
     private static bool TryMapErosionEffect(
@@ -446,7 +460,8 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
     private static NetherActiveCodeErosionProjection Known(
         IReadOnlyList<NetherActiveCodeErosionEntry> entries,
         IReadOnlyList<NetherCodeEffect> effects,
-        IReadOnlyList<NetherActiveCodeCategoryErosionEntry> categoryEntries
+        IReadOnlyList<NetherActiveCodeCategoryErosionEntry> categoryEntries,
+        IReadOnlyList<NetherCodeEffect>? optionalCategoryEffects = null
     ) => new()
     {
         ErosionProjectionKnown = true,
@@ -454,6 +469,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         Entries = entries,
         CategorySkillEntries = categoryEntries,
         ErosionEffects = effects,
+        OptionalCategoryErosionEffects = optionalCategoryEffects ?? Array.Empty<NetherCodeEffect>(),
         CodeHash = CreateCodeHash(entries, categoryEntries),
         Detail = string.Empty,
     };
@@ -465,6 +481,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         Entries = Array.Empty<NetherActiveCodeErosionEntry>(),
         CategorySkillEntries = Array.Empty<NetherActiveCodeCategoryErosionEntry>(),
         ErosionEffects = Array.Empty<NetherCodeEffect>(),
+        OptionalCategoryErosionEffects = Array.Empty<NetherCodeEffect>(),
         CodeHash = "nether-codes:unknown",
         Detail = detail,
     };

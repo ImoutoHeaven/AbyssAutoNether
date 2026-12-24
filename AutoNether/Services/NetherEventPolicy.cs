@@ -106,6 +106,7 @@ internal sealed record NetherEventCommitment(
     public bool AllowsPartialActiveDeaths { get; init; }
     public NetherRankFiveKeyProcurementCommitment? RankFiveKeyProcurementCommitment { get; init; }
     public NetherRankFiveTreasureIdentity? RankFiveTreasureObjective { get; init; }
+    public int? AlternateProjectedErosion { get; init; }
     public bool IsValid => EventId > 0
         && EventPartId > 0
         && FloorId > 0
@@ -135,7 +136,8 @@ internal sealed record NetherEventCommitment(
             || PartialDeathEligibility.IsKnown
                 && PartialDeathEligibility.EventId == EventId
                 && PartialDeathEligibility.EventPartId == EventPartId
-                && PartialDeathEligibility.ObjectiveNodeId == NodeId);
+                && PartialDeathEligibility.ObjectiveNodeId == NodeId)
+        && (!AlternateProjectedErosion.HasValue || AlternateProjectedErosion.Value >= 0);
 
     public bool Matches(NetherEventOption option) => option != null
         && option.OptionNumber == OptionNumber
@@ -144,6 +146,7 @@ internal sealed record NetherEventCommitment(
         && option.FloorId == FloorId
         && option.NodeId == NodeId
         && option.ProjectedErosion == ProjectedErosion
+        && option.AlternateProjectedErosion == AlternateProjectedErosion
         && option.ProjectedHpDelta == HpDelta
         && option.ProjectedNetherGold == ProjectedNetherGold
         && option.ProjectedTreasureKeys == ProjectedTreasureKeys
@@ -174,10 +177,12 @@ internal sealed record NetherEventCommitment(
         NetherEventBattleEvidence? battle,
         NetherEventRewardEvidence? reward,
         int? projectedNetherGold = null,
-        int? projectedTreasureKeys = null
+        int? projectedTreasureKeys = null,
+        int? alternateProjectedErosion = null
     ) => Matches(option with
         {
             ProjectedErosion = projectedErosion,
+            AlternateProjectedErosion = alternateProjectedErosion,
             ProjectedHpDelta = hpDelta,
             ProjectedNetherGold = projectedNetherGold,
             ProjectedTreasureKeys = projectedTreasureKeys,
@@ -192,6 +197,7 @@ internal sealed record NetherEventCommitment(
         && NodeId == other.NodeId
         && OptionNumber == other.OptionNumber
         && ProjectedErosion == other.ProjectedErosion
+        && AlternateProjectedErosion == other.AlternateProjectedErosion
         && HpDelta == other.HpDelta
         && ProjectedNetherGold == other.ProjectedNetherGold
         && ProjectedTreasureKeys == other.ProjectedTreasureKeys
@@ -316,6 +322,7 @@ internal sealed record NetherEventOption(int OptionNumber, IReadOnlyList<NetherE
     public long FloorId { get; init; }
     public long NodeId { get; init; }
     public int? ProjectedErosion { get; init; }
+    public int? AlternateProjectedErosion { get; init; }
     public int? ProjectedHpDelta { get; init; }
     public int? ProjectedNetherGold { get; init; }
     public int? ProjectedTreasureKeys { get; init; }
@@ -421,7 +428,9 @@ internal sealed record NetherEventDecision
     public int OptionNumber { get; init; }
     public long ReplacementCodeId { get; init; }
     public int ProjectedErosion { get; init; }
+    public int? AlternateProjectedErosion { get; init; }
     public int ExpectedErosionDelta { get; init; }
+    public int? AlternateExpectedErosionDelta { get; init; }
     public int HpDelta { get; init; }
     public int ProjectedNetherGold { get; init; }
     public int ProjectedTreasureKeys { get; init; }
@@ -605,7 +614,8 @@ internal sealed class NetherEventPolicy
         IReadOnlyList<NetherEventOption> options,
         NetherAutoClimbSettings settings,
         IReadOnlyList<NetherErosionModifier> modifiers,
-        NetherEventStrategyEvidence? strategyEvidence
+        NetherEventStrategyEvidence? strategyEvidence,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     ) => Decide(
         snapshot,
         options,
@@ -615,7 +625,8 @@ internal sealed class NetherEventPolicy
         NetherCodeTransformHardExclusionEvidence.Unknown(
             "code-transform-outside-recovery"
         ),
-        strategyEvidence
+        strategyEvidence,
+        alternateModifiers: alternateModifiers
     );
 
     public NetherEventDecision DecideRecovery(
@@ -680,7 +691,8 @@ internal sealed class NetherEventPolicy
         NetherAutoClimbSettings settings,
         IReadOnlyList<NetherErosionModifier> modifiers,
         NetherCodeTransformHardExclusionEvidence hardExclusions,
-        bool requireCompleteBranchEvidence
+        bool requireCompleteBranchEvidence,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     )
     {
         if (TryDecideRecoveryFromCompleteBranchEvidence(
@@ -689,7 +701,8 @@ internal sealed class NetherEventPolicy
                 settings,
                 modifiers,
                 hardExclusions,
-                out NetherEventDecision? branchDecision
+                out NetherEventDecision? branchDecision,
+                alternateModifiers
             ))
         {
             return branchDecision! with
@@ -723,7 +736,8 @@ internal sealed class NetherEventPolicy
             modifiers,
             isRecovery: true,
             hardExclusions,
-            strategyEvidence: null
+            strategyEvidence: null,
+            alternateModifiers: alternateModifiers
         );
     }
 
@@ -737,7 +751,8 @@ internal sealed class NetherEventPolicy
         NetherSnapshot snapshot,
         IReadOnlyList<NetherEventOption> options,
         NetherAutoClimbSettings settings,
-        IReadOnlyList<NetherErosionModifier> modifiers
+        IReadOnlyList<NetherErosionModifier> modifiers,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     )
     {
         ValidateInputs(snapshot, options, settings);
@@ -780,7 +795,8 @@ internal sealed class NetherEventPolicy
                         },
                         strategyEvidence: null,
                         out EventCandidate avoidSafeCandidate,
-                        out NetherEventDecision avoidRejection
+                        out NetherEventDecision avoidRejection,
+                        alternateModifiers
                     ))
                 {
                     if (isAuthorizedPartialDeath
@@ -798,7 +814,8 @@ internal sealed class NetherEventPolicy
                             },
                             strategyEvidence: null,
                             out EventCandidate partialCandidate,
-                            out _
+                            out _,
+                            alternateModifiers
                         ))
                     {
                         hpFallbackCandidates.Add(partialCandidate);
@@ -846,7 +863,8 @@ internal sealed class NetherEventPolicy
                     },
                     strategyEvidence: null,
                     out EventCandidate candidate,
-                    out NetherEventDecision rejection
+                    out NetherEventDecision rejection,
+                    alternateModifiers
                 ))
             {
                 optionAudits.Add(CreateRejectedOptionAudit(option, rejection));
@@ -904,9 +922,9 @@ internal sealed class NetherEventPolicy
                 .ThenBy(candidate =>
                     NetherErosionPolicy.ComputeHappeningCrossings(
                         Math.Max(snapshot.ErosionPoint, snapshot.MaxErosionPoint),
-                        candidate.ProjectedErosion
+                        candidate.WorstCaseProjectedErosion
                     ))
-                .ThenBy(candidate => candidate.ErosionDelta)
+                .ThenBy(candidate => candidate.WorstCaseErosionDelta)
                 .ThenBy(candidate => candidate.Option.OptionNumber)
                 .ThenBy(candidate => candidate.Option.EventId)
                 .ThenBy(candidate => candidate.Option.EventPartId)
@@ -1228,7 +1246,8 @@ internal sealed class NetherEventPolicy
         NetherAutoClimbSettings settings,
         IReadOnlyList<NetherErosionModifier> modifiers,
         NetherCodeTransformHardExclusionEvidence hardExclusions,
-        out NetherEventDecision? decision
+        out NetherEventDecision? decision,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     )
     {
         decision = null;
@@ -1324,7 +1343,8 @@ internal sealed class NetherEventPolicy
             isRecovery: true,
             hardExclusions,
             strategyEvidence: null,
-            transformEligibilityOptions: options
+            transformEligibilityOptions: options,
+            alternateModifiers: alternateModifiers
         );
         return true;
     }
@@ -1358,7 +1378,8 @@ internal sealed class NetherEventPolicy
         bool isRecovery,
         NetherCodeTransformHardExclusionEvidence hardExclusions,
         NetherEventStrategyEvidence? strategyEvidence,
-        IReadOnlyList<NetherEventOption>? transformEligibilityOptions = null
+        IReadOnlyList<NetherEventOption>? transformEligibilityOptions = null,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     )
     {
         ValidateInputs(snapshot, options, settings);
@@ -1369,7 +1390,8 @@ internal sealed class NetherEventPolicy
                 settings,
                 modifiers,
                 isRecovery,
-                hardExclusions
+                hardExclusions,
+                alternateModifiers
             );
         var candidates = new List<EventCandidate>();
         var optionAudits = new List<NetherEventOptionAudit>();
@@ -1416,7 +1438,8 @@ internal sealed class NetherEventPolicy
                     transformEligibility,
                     strategyEvidence,
                     out EventCandidate candidate,
-                    out NetherEventDecision rejection
+                    out NetherEventDecision rejection,
+                    alternateModifiers
                 ))
             {
                 optionAudits.Add(CreateRejectedOptionAudit(option, rejection));
@@ -1461,7 +1484,7 @@ internal sealed class NetherEventPolicy
                 : strategyEvidence?.IsKnown == true
                     ? candidate.SemanticPriority
                     : belowHpSoftLimit && candidate.HpDelta > 0 ? 1 : 0)
-            .ThenBy(candidate => strategyEvidence?.IsKnown == true ? 0 : candidate.ErosionDelta)
+            .ThenBy(candidate => strategyEvidence?.IsKnown == true ? 0 : candidate.WorstCaseErosionDelta)
             .ThenByDescending(candidate => strategyEvidence?.IsKnown == true ? 0 : candidate.HpDelta)
             .ThenByDescending(candidate => candidate.SafeCodeBenefit)
             .ThenByDescending(candidate => candidate.Benefit)
@@ -1487,7 +1510,8 @@ internal sealed class NetherEventPolicy
         NetherCodeTransformEligibilityEvidence transformEligibility,
         NetherEventStrategyEvidence? strategyEvidence,
         out EventCandidate candidate,
-        out NetherEventDecision rejection
+        out NetherEventDecision rejection,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     )
     {
         candidate = default;
@@ -1723,6 +1747,31 @@ internal sealed class NetherEventPolicy
             return false;
         }
 
+        int? alternateProjectedErosion = null;
+        int? alternateErosionDelta = null;
+        if (alternateModifiers != null)
+        {
+            NetherErosionProjection alternateErosion = _erosionPolicy.ProjectEffects(
+                snapshot.ErosionPoint,
+                option.Effects,
+                alternateModifiers,
+                settings.EffectiveErosionLimit(snapshot.RunKind),
+                isMandatoryBoss: false,
+                snapshot.RunKind,
+                snapshot.MaxErosionPoint
+            );
+            if (!alternateErosion.IsAllowed)
+            {
+                rejection = Pause(alternateErosion.PauseReason, alternateErosion.Detail);
+                return false;
+            }
+            if (alternateErosion.ProjectedErosion != erosion.ProjectedErosion)
+            {
+                alternateProjectedErosion = alternateErosion.ProjectedErosion;
+                alternateErosionDelta = alternateErosion.ProjectedErosion - snapshot.ErosionPoint;
+            }
+        }
+
         int erosionDelta = erosion.ProjectedErosion - snapshot.ErosionPoint;
         bool startsBattle = option.Effects.Any(effect => effect.Kind == NetherEffectKind.Battle);
         bool optionalBattle = option.Effects.Any(effect => effect.Kind == NetherEffectKind.Battle && effect.IsOptionalBattle);
@@ -1782,7 +1831,9 @@ internal sealed class NetherEventPolicy
             allowPartialActiveDeaths,
             semanticPriority,
             battleEvidence,
-            rewardEvidence
+            rewardEvidence,
+            alternateProjectedErosion,
+            alternateErosionDelta
         );
         return true;
     }
@@ -1804,7 +1855,8 @@ internal sealed class NetherEventPolicy
         NetherAutoClimbSettings settings,
         IReadOnlyList<NetherErosionModifier> modifiers,
         bool isRecovery,
-        NetherCodeTransformHardExclusionEvidence hardExclusions
+        NetherCodeTransformHardExclusionEvidence hardExclusions,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     )
     {
         if (!isRecovery)
@@ -1843,13 +1895,15 @@ internal sealed class NetherEventPolicy
             rests[0],
             snapshot,
             settings,
-            modifiers
+            modifiers,
+            alternateModifiers
         );
         bool purificationHasValue = HasActualRecoveryValue(
             purifications[0],
             snapshot,
             settings,
-            modifiers
+            modifiers,
+            alternateModifiers
         );
         return new NetherCodeTransformEligibilityEvidence
         {
@@ -1866,7 +1920,8 @@ internal sealed class NetherEventPolicy
         NetherEventOption option,
         NetherSnapshot snapshot,
         NetherAutoClimbSettings settings,
-        IReadOnlyList<NetherErosionModifier> modifiers
+        IReadOnlyList<NetherErosionModifier> modifiers,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     )
     {
         NetherEffect effect = option.Effects[0];
@@ -1884,8 +1939,21 @@ internal sealed class NetherEventPolicy
             snapshot.MaxErosionPoint
         );
         // An ineligible or non-neutral deterministic branch is not proof of zero value.
-        return hpValue || !projection.IsAllowed
-            || projection.ProjectedErosion != snapshot.ErosionPoint;
+        if (hpValue || !projection.IsAllowed || projection.ProjectedErosion != snapshot.ErosionPoint)
+            return true;
+        if (alternateModifiers == null)
+            return false;
+        NetherErosionProjection alternateProjection = _erosionPolicy.ProjectEffects(
+            snapshot.ErosionPoint,
+            option.Effects,
+            alternateModifiers,
+            settings.EffectiveErosionLimit(snapshot.RunKind),
+            isMandatoryBoss: false,
+            snapshot.RunKind,
+            snapshot.MaxErosionPoint
+        );
+        return !alternateProjection.IsAllowed
+            || alternateProjection.ProjectedErosion != snapshot.ErosionPoint;
     }
 
     private static bool IsExactTransformOption(NetherEventOption option) =>
@@ -2363,7 +2431,9 @@ internal sealed class NetherEventPolicy
         OptionNumber = candidate.Option.OptionNumber,
         ReplacementCodeId = candidate.ReplacementCodeId,
         ProjectedErosion = candidate.ProjectedErosion,
+        AlternateProjectedErosion = candidate.AlternateProjectedErosion,
         ExpectedErosionDelta = candidate.ErosionDelta,
+        AlternateExpectedErosionDelta = candidate.AlternateErosionDelta,
         HpDelta = candidate.HpDelta,
         ProjectedNetherGold = candidate.ProjectedNetherGold,
         ProjectedTreasureKeys = candidate.ProjectedTreasureKeys,
@@ -2401,6 +2471,7 @@ internal sealed class NetherEventPolicy
                 AllowsPartialActiveDeaths = candidate.AllowsPartialActiveDeaths,
                 RankFiveKeyProcurementCommitment = candidate.Option.RankFiveKeyProcurementCommitment,
                 RankFiveTreasureObjective = candidate.Option.RankFiveTreasureObjective,
+                AlternateProjectedErosion = candidate.AlternateProjectedErosion,
             }
             : null,
         Battle = candidate.Battle,
@@ -2443,12 +2514,21 @@ internal sealed class NetherEventPolicy
         bool AllowsPartialActiveDeaths,
         int SemanticPriority,
         NetherEventBattleEvidence? Battle = null,
-        NetherEventRewardEvidence? Reward = null
+        NetherEventRewardEvidence? Reward = null,
+        int? AlternateProjectedErosion = null,
+        int? AlternateErosionDelta = null
     )
     {
         // Recovery must never select damage/erosion, but an otherwise neutral native option
         // is a valid safe fallback.  Requiring a positive reward here can deadlock the only
         // harmless recovery popup even though it has no projected downside.
-        public bool HasPositiveOrNeutralRecoveryEffect => ErosionDelta <= 0 && HpDelta >= 0;
+        public int WorstCaseProjectedErosion => AlternateProjectedErosion.HasValue
+            ? Math.Max(ProjectedErosion, AlternateProjectedErosion.Value)
+            : ProjectedErosion;
+        public int WorstCaseErosionDelta => AlternateErosionDelta.HasValue
+            ? Math.Max(ErosionDelta, AlternateErosionDelta.Value)
+            : ErosionDelta;
+        public bool HasPositiveOrNeutralRecoveryEffect => WorstCaseErosionDelta <= 0
+            && HpDelta >= 0;
     }
 }

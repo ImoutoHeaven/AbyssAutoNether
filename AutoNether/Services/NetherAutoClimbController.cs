@@ -1059,6 +1059,7 @@ internal static class NetherAutoClimbController
                 {
                     Kind = NetherEventDecisionKind.Select,
                     ProjectedErosion = decision.ProjectedErosion,
+                    AlternateProjectedErosion = decision.AlternateProjectedErosion,
                     HpDelta = decision.HpDelta,
                     AllowsPartialActiveDeaths = decision.AllowsPartialActiveDeaths,
                 }, snapshot);
@@ -2395,6 +2396,7 @@ internal static class NetherAutoClimbController
                                 {
                                     Kind = NetherEventDecisionKind.Select,
                                     ProjectedErosion = decision.ProjectedErosion,
+                                    AlternateProjectedErosion = decision.AlternateProjectedErosion,
                                     HpDelta = decision.HpDelta,
                                     AllowsPartialActiveDeaths = decision.AllowsPartialActiveDeaths,
                                 }, snapshot);

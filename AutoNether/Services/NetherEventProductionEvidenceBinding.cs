@@ -108,6 +108,7 @@ internal static class NetherEventProductionEvidenceBinding
 
         return boundPopup with
         {
+            PreFloorErosionPoint = package?.Server?.ErosionPoint ?? boundPopup.PreFloorErosionPoint,
             EventStrategyEvidence = evidence,
             ExpectedEventCommitment = commitments.Count == 1
                 ? commitments.Values.Single()
@@ -870,10 +871,13 @@ internal static class NetherEventProductionEvidenceBinding
             || !interactive.IsSuccess
             || interactive.SnapshotFingerprint is not NetherSnapshotFingerprint fingerprint
             || fingerprint != package.Identity.SnapshotFingerprint
-            || !activeCodeErosion.ErosionProjectionKnown
-            || !NetherBattleRouteProjectionBuilder.TryMapModifiers(
-                activeCodeErosion.ErosionEffects,
-                out IReadOnlyList<NetherErosionModifier>? erosionModifiers,
+            || !Nether2FloorEntryErosionPolicy.TryResolveInteractiveModifiers(
+                package.Server.RunKind,
+                package.Server.ErosionPoint,
+                package.Server.DifficultyErosionBonus,
+                liveErosionPoint ?? package.Server.ErosionPoint,
+                activeCodeErosion,
+                out NetherInteractiveErosionModifiers interactiveModifiers,
                 out _
             ))
         {
@@ -887,16 +891,13 @@ internal static class NetherEventProductionEvidenceBinding
             // Validates Nether2 /nether/floor/select entry erosion against the pre-click package
             // snapshot (also covering erosion-preserving multi-round Roulette; an erosion-mutating
             // mid-floor multi-stage event intentionally fails closed unless refreshed).
-            int? activeAdditionModifierDelta =
-                Nether2FloorEntryErosionPolicy.TrySumAdditionModifierDelta(erosionModifiers, out int additionDelta)
-                    ? additionDelta
-                    : null;
             if (!Nether2FloorEntryErosionPolicy.IsValidEntryErosion(
                     package.Server.RunKind,
                     package.Server.ErosionPoint,
                     package.Server.DifficultyErosionBonus,
-                    activeAdditionModifierDelta,
-                    liveErosionPoint.Value
+                    interactiveModifiers.ConfirmedAdditionDelta,
+                    liveErosionPoint.Value,
+                    interactiveModifiers.OptionalAdditionDelta
                 ))
             {
                 return commitments;
@@ -966,7 +967,7 @@ internal static class NetherEventProductionEvidenceBinding
             NetherErosionProjection projectedErosion = ErosionPolicy.ProjectEffects(
                 effectiveErosion,
                 option.Effects,
-                erosionModifiers!,
+                interactiveModifiers.Primary,
                 settings.EffectiveErosionLimit(package.Server.RunKind),
                 isMandatoryBoss: false,
                 package.Server.RunKind,
@@ -974,6 +975,23 @@ internal static class NetherEventProductionEvidenceBinding
             );
             if (!projectedErosion.IsAllowed)
                 continue;
+            int? alternateProjectedErosion = null;
+            if (interactiveModifiers.Alternate != null)
+            {
+                NetherErosionProjection alternateProjection = ErosionPolicy.ProjectEffects(
+                    effectiveErosion,
+                    option.Effects,
+                    interactiveModifiers.Alternate,
+                    settings.EffectiveErosionLimit(package.Server.RunKind),
+                    isMandatoryBoss: false,
+                    package.Server.RunKind,
+                    effectiveMaxErosion
+                );
+                if (!alternateProjection.IsAllowed)
+                    continue;
+                if (alternateProjection.ProjectedErosion != projectedErosion.ProjectedErosion)
+                    alternateProjectedErosion = alternateProjection.ProjectedErosion;
+            }
 
             NetherEventCommitment commitment = new NetherEventCommitment(
                 projection.EventId,
@@ -998,6 +1016,7 @@ internal static class NetherEventProductionEvidenceBinding
                     ?? option.RankFiveKeyProcurementCommitment,
                 RankFiveTreasureObjective = projection.RankFiveTreasureObjective
                     ?? option.RankFiveTreasureObjective,
+                AlternateProjectedErosion = alternateProjectedErosion,
             };
             commitments[new NetherEventCommitmentKey(
                 commitment.EventId,

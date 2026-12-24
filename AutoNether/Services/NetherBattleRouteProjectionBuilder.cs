@@ -43,6 +43,8 @@ internal sealed record NetherBattleRouteProjectionInput(
     public bool IsCodeHashKnown { get; init; } = true;
     public bool AllInputsKnown { get; init; } = true;
     public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public IReadOnlyList<NetherCodeEffect> OptionalCategoryCodeEffects { get; init; } =
+        Array.Empty<NetherCodeEffect>();
 }
 
 /// <summary>
@@ -82,8 +84,15 @@ internal sealed class NetherBattleRouteProjectionBuilder
             throw new ArgumentNullException(nameof(input));
         if (!TryValidateStaticInput(input, out NetherFloorSafetyKind kind, out NetherPauseReason inputReason, out string inputDetail))
             return Pause(inputReason, inputDetail);
-        if (!TryMapModifiers(input.ActiveCodeEffects, out IReadOnlyList<NetherErosionModifier>? modifiers, out string modifierError))
+        if (!Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
+                input.ActiveCodeEffects,
+                input.OptionalCategoryCodeEffects,
+                out NetherSafetyErosionModifiers resolvedModifiers,
+                out string modifierError
+            ))
+        {
             return Pause(NetherPauseReason.UnknownEffect, modifierError);
+        }
 
         int minimum = input.MinimumErosionPoint!.Value;
         int maximum = input.MaximumErosionPoint!.Value;
@@ -94,7 +103,7 @@ internal sealed class NetherBattleRouteProjectionBuilder
         NetherErosionProjection minimumPolicy = _erosionPolicy.ProjectBattle(
             input.CurrentErosion,
             minimum,
-            modifiers!,
+            resolvedModifiers.OptimisticLower,
             softLimit,
             isMandatoryTerminal,
             input.RunKind
@@ -102,7 +111,7 @@ internal sealed class NetherBattleRouteProjectionBuilder
         NetherErosionProjection maximumPolicy = _erosionPolicy.ProjectBattle(
             input.CurrentErosion,
             maximum,
-            modifiers!,
+            resolvedModifiers.ConservativeUpper,
             softLimit,
             isMandatoryTerminal,
             input.RunKind
@@ -126,7 +135,8 @@ internal sealed class NetherBattleRouteProjectionBuilder
             AllInputsKnown: true
         )
         {
-            ErosionModifiers = modifiers,
+            ErosionModifiers = resolvedModifiers.ConservativeUpper,
+            MinimumErosionModifiers = resolvedModifiers.OptimisticLower,
             RunKind = input.RunKind,
         };
         NetherFloorSafetyEvaluation evaluation = _safetyEvaluator.Evaluate(evaluatorInput);

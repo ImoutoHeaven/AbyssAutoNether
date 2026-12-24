@@ -195,14 +195,17 @@ internal sealed class NetherErosionPolicy
         int predictedErosion,
         int observedErosion,
         string predictedCodeFingerprint,
-        string observedCodeFingerprint
+        string observedCodeFingerprint,
+        int? alternatePredictedErosion = null
     )
     {
         if (!string.Equals(predictedCodeFingerprint, observedCodeFingerprint, StringComparison.Ordinal))
             return new NetherErosionObservation(false, true, NetherPauseReason.None, "code-fingerprint-changed");
-        if (predictedErosion != observedErosion)
-            return new NetherErosionObservation(true, false, NetherPauseReason.ErosionDrift, "erosion-drift");
-        return new NetherErosionObservation(false, false, NetherPauseReason.None, string.Empty);
+        if (predictedErosion == observedErosion)
+            return new NetherErosionObservation(false, false, NetherPauseReason.None, string.Empty);
+        if (alternatePredictedErosion.HasValue && alternatePredictedErosion.Value == observedErosion)
+            return new NetherErosionObservation(false, true, NetherPauseReason.None, "optional-category-erosion-rebaseline");
+        return new NetherErosionObservation(true, false, NetherPauseReason.ErosionDrift, "erosion-drift");
     }
 
     private static NetherErosionProjection Evaluate(

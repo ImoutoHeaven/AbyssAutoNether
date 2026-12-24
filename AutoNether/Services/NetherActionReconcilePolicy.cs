@@ -234,9 +234,12 @@ internal static class NetherActionReconcilePolicy
             ExpectedEffects = stage.ExpectedEffects,
             HasExpectedErosionDelta = stage.HasExpectedErosionDelta,
             ExpectedErosionDelta = stage.ExpectedErosionDelta,
+            AlternateExpectedErosionDelta = stage.AlternateExpectedErosionDelta,
             PreStageErosionPoint = stage.PreStageErosionPoint,
             ActiveErosionAdditionModifierDelta = stage.ActiveErosionAdditionModifierDelta,
+            OptionalCategoryErosionAdditionModifierDelta = stage.OptionalCategoryErosionAdditionModifierDelta,
             ProjectedErosion = stage.ProjectedErosion,
+            AlternateProjectedErosion = stage.AlternateProjectedErosion,
             ProjectedHpDelta = stage.ProjectedHpDelta,
             ProjectedNetherGold = stage.ProjectedNetherGold,
             ProjectedTreasureKeys = stage.ProjectedTreasureKeys,
@@ -304,12 +307,17 @@ internal static class NetherActionReconcilePolicy
     {
         var aggregatedEffects = new List<NetherEffect>();
         bool allHaveErosionDelta = true;
+        bool hasAnyAlternateErosionDelta = false;
+        bool primaryChainValid = true;
+        bool alternateChainValid = true;
         int totalErosionDelta = 0;
+        int alternateTotalErosionDelta = 0;
         bool allowPartialActiveDeaths = false;
         if (!TryResolveStageEntryErosion(
                 before,
                 eventStages[0].PreStageErosionPoint,
                 eventStages[0].ActiveErosionAdditionModifierDelta,
+                eventStages[0].OptionalCategoryErosionAdditionModifierDelta,
                 allowNether2FloorEntryErosion: true,
                 out int effectiveBeforeErosion
             ))
@@ -324,10 +332,21 @@ internal static class NetherActionReconcilePolicy
                 return NetherActionOutcome.Ambiguous;
             if (index > 0
                 && stage.PreStageErosionPoint is int nextPreErosion
-                && eventStages[index - 1].HasExpectedErosionDelta
-                && nextPreErosion != eventStages[index - 1].ProjectedErosion)
+                && eventStages[index - 1].HasExpectedErosionDelta)
             {
-                return NetherActionOutcome.Ambiguous;
+                NetherFloorPopupStage previousStage = eventStages[index - 1];
+                bool matchesPrimary = nextPreErosion == previousStage.ProjectedErosion;
+                bool matchesAlternate = previousStage.AlternateProjectedErosion.HasValue
+                    ? nextPreErosion == previousStage.AlternateProjectedErosion.Value
+                    : matchesPrimary;
+                if (!matchesPrimary && !matchesAlternate)
+                    return NetherActionOutcome.Ambiguous;
+                if (!matchesPrimary)
+                    primaryChainValid = false;
+                if (!matchesAlternate)
+                    alternateChainValid = false;
+                if (!primaryChainValid && !alternateChainValid)
+                    return NetherActionOutcome.Ambiguous;
             }
             if (stage.OptionNumber <= 0
                 || stage.ExpectedEffects == null
@@ -358,6 +377,7 @@ internal static class NetherActionReconcilePolicy
                         FloorId = commitment.FloorId,
                         NodeId = commitment.NodeId,
                         ProjectedErosion = stage.ProjectedErosion,
+                        AlternateProjectedErosion = stage.AlternateProjectedErosion,
                         ProjectedHpDelta = stage.ProjectedHpDelta,
                         ProjectedNetherGold = stage.ProjectedNetherGold,
                         ProjectedTreasureKeys = stage.ProjectedTreasureKeys,
@@ -374,9 +394,33 @@ internal static class NetherActionReconcilePolicy
                 return NetherActionOutcome.Ambiguous;
             }
             if (stage.HasExpectedErosionDelta)
-                totalErosionDelta = checked(totalErosionDelta + stage.ExpectedErosionDelta);
+            {
+                try
+                {
+                    totalErosionDelta = checked(totalErosionDelta + stage.ExpectedErosionDelta);
+                    if (stage.AlternateExpectedErosionDelta.HasValue)
+                    {
+                        hasAnyAlternateErosionDelta = true;
+                        alternateTotalErosionDelta = checked(
+                            alternateTotalErosionDelta + stage.AlternateExpectedErosionDelta.Value
+                        );
+                    }
+                    else
+                    {
+                        alternateTotalErosionDelta = checked(
+                            alternateTotalErosionDelta + stage.ExpectedErosionDelta
+                        );
+                    }
+                }
+                catch (OverflowException)
+                {
+                    return NetherActionOutcome.Ambiguous;
+                }
+            }
             else
+            {
                 allHaveErosionDelta = false;
+            }
             if (stage.EventCommitment?.AllowsPartialActiveDeaths == true
                 && stage.EventCommitment.PartialDeathEligibility is NetherInteractivePartialDeathEligibility partial
                 && (partial.AllowsTreasureHpPayment || partial.AllowsHpPaidEventKey))
@@ -386,10 +430,27 @@ internal static class NetherActionReconcilePolicy
             aggregatedEffects.AddRange(stage.ExpectedEffects);
         }
 
+        if (!primaryChainValid
+            && (!allHaveErosionDelta || !hasAnyAlternateErosionDelta || !alternateChainValid))
+        {
+            return NetherActionOutcome.Ambiguous;
+        }
+        int resolvedPrimaryErosionDelta = primaryChainValid
+            ? totalErosionDelta
+            : alternateTotalErosionDelta;
+        int? resolvedAlternateErosionDelta = allHaveErosionDelta
+            && primaryChainValid
+            && hasAnyAlternateErosionDelta
+            && alternateChainValid
+            && alternateTotalErosionDelta != totalErosionDelta
+                ? alternateTotalErosionDelta
+                : null;
+
         return EvaluateEventEffectsCore(
             aggregatedEffects,
             hasExpectedErosionDelta: allHaveErosionDelta,
-            expectedErosionDelta: totalErosionDelta,
+            expectedErosionDelta: resolvedPrimaryErosionDelta,
+            alternateExpectedErosionDelta: resolvedAlternateErosionDelta,
             effectiveBeforeErosion: effectiveBeforeErosion,
             eventCommitment: null,
             allowSaturatedHealNoOp: true,
@@ -459,6 +520,7 @@ internal static class NetherActionReconcilePolicy
                     FloorId = action.EventFloorId,
                     NodeId = action.EventNodeId,
                     ProjectedErosion = action.ProjectedErosion,
+                    AlternateProjectedErosion = action.AlternateProjectedErosion,
                     ProjectedHpDelta = action.ProjectedHpDelta,
                     ProjectedNetherGold = action.ProjectedNetherGold,
                     ProjectedTreasureKeys = action.ProjectedTreasureKeys,
@@ -480,6 +542,7 @@ internal static class NetherActionReconcilePolicy
                 before,
                 action.PreStageErosionPoint,
                 action.ActiveErosionAdditionModifierDelta,
+                action.OptionalCategoryErosionAdditionModifierDelta,
                 allowNether2FloorEntryErosion,
                 out int effectiveBeforeErosion
             ))
@@ -491,6 +554,7 @@ internal static class NetherActionReconcilePolicy
             action.ExpectedEffects,
             action.HasExpectedErosionDelta,
             action.ExpectedErosionDelta,
+            action.AlternateExpectedErosionDelta,
             effectiveBeforeErosion,
             action.EventCommitment,
             allowSaturatedHealNoOp,
@@ -504,6 +568,7 @@ internal static class NetherActionReconcilePolicy
         NetherSnapshot before,
         int? preStageErosionPoint,
         int? activeAdditionModifierDelta,
+        int? optionalCategoryAdditionModifierDelta,
         bool allowNether2FloorEntryErosion,
         out int effectiveBeforeErosion
     )
@@ -522,7 +587,8 @@ internal static class NetherActionReconcilePolicy
                 before.ErosionPoint,
                 before.DifficultyErosionBonus,
                 activeAdditionModifierDelta,
-                preStageErosionPoint.Value
+                preStageErosionPoint.Value,
+                optionalCategoryAdditionModifierDelta
             ))
         {
             return false;
@@ -535,6 +601,7 @@ internal static class NetherActionReconcilePolicy
         IReadOnlyList<NetherEffect> expectedEffects,
         bool hasExpectedErosionDelta,
         int expectedErosionDelta,
+        int? alternateExpectedErosionDelta,
         int effectiveBeforeErosion,
         NetherEventCommitment? eventCommitment,
         bool allowSaturatedHealNoOp,
@@ -559,7 +626,7 @@ internal static class NetherActionReconcilePolicy
                     && (hasOpaqueLottery
                         ? after.TreasureKeyCount >= projectedKeys
                         : after.TreasureKeyCount == projectedKeys);
-                if (after.ErosionPoint != exactCommitment.ProjectedErosion || !goldOk || !keysOk)
+                if (!goldOk || !keysOk)
                     return UnchangedOrAmbiguous(before, after);
             }
 
@@ -600,7 +667,15 @@ internal static class NetherActionReconcilePolicy
 
             int expectedGold = checked(before.NetherGold + goldDelta);
             int expectedKeys = checked(before.TreasureKeyCount + keyDelta);
-            bool resourcesMatch = after.ErosionPoint == checked(effectiveBeforeErosion + erosionDelta)
+            bool primaryErosionMatches = after.ErosionPoint == checked(effectiveBeforeErosion + erosionDelta)
+                && (eventCommitment == null || after.ErosionPoint == eventCommitment.ProjectedErosion);
+            bool alternateErosionMatches = hasExpectedErosionDelta
+                && alternateExpectedErosionDelta.HasValue
+                && after.ErosionPoint == checked(effectiveBeforeErosion + alternateExpectedErosionDelta.Value)
+                && (eventCommitment == null
+                    || (eventCommitment.AlternateProjectedErosion.HasValue
+                        && after.ErosionPoint == eventCommitment.AlternateProjectedErosion.Value));
+            bool resourcesMatch = (primaryErosionMatches || alternateErosionMatches)
                 && MatchesExpectedGold(after.NetherGold, expectedGold, hasOpaqueOrRoulette, hasGoldRatio)
                 && (hasOpaqueLottery ? after.TreasureKeyCount >= expectedKeys : after.TreasureKeyCount == expectedKeys);
             if (!resourcesMatch)
