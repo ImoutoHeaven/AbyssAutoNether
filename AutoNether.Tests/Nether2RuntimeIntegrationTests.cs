@@ -1812,6 +1812,1190 @@ public sealed class Nether2RuntimeIntegrationTests
         Assert.True(preEntry.ByFloorNodeId[3].Safety.IsSafe, preEntry.ByFloorNodeId[3].Safety.Detail);
     }
 
+    [Fact]
+    public void Unlocked_secret_treasure_current_floor_832_builds_usable_visible_route_vector_and_selects_safe_floor18_miniboss()
+    {
+        // Exact Smoke Test #7 reproduction: standing on Nether2 Map 2 Floor 17 secret Treasure 832
+        // (IsSecretFloor=true -> IsHidden=true, IsUnlocked=true) with erosion=75, keys=0, hp=1000,
+        // Nether2MaxErosionLimit=99, and Floor 18 candidates 81604378628 (unsafe -> Shop +5 -> Boss +10)
+        // vs 81604378629 (safe -> Event -25 -> Boss +10).
+        const long currentTreasureNodeId = 77309411333;
+        const long unsafeMiniBossNodeId = 81604378628;
+        const long safeMiniBossNodeId = 81604378629;
+        const long shopNodeId = 85899345923;
+        const long eventNodeId = 85899345925;
+        const long bossNodeId = 90194313218;
+
+        var currentTreasure = new NetherFloorNode(832, 17, 4, NetherFloorNodeType.Treasure)
+        {
+            NodeId = currentTreasureNodeId,
+            ApiFloorIndex = 4,
+            IsHidden = true,
+            IsUnlocked = true,
+        };
+        var unsafeMiniBoss = new NetherFloorNode(820, 18, 3, NetherFloorNodeType.MiniBoss)
+        {
+            NodeId = unsafeMiniBossNodeId,
+            ApiFloorIndex = 3,
+            IsUnlocked = true,
+            PreviousFloorIds = [currentTreasureNodeId],
+        };
+        var safeMiniBoss = new NetherFloorNode(819, 18, 4, NetherFloorNodeType.MiniBoss)
+        {
+            NodeId = safeMiniBossNodeId,
+            ApiFloorIndex = 4,
+            IsUnlocked = true,
+            PreviousFloorIds = [currentTreasureNodeId],
+        };
+        var shop = new NetherFloorNode(838, 19, 2, NetherFloorNodeType.Shop)
+        {
+            NodeId = shopNodeId,
+            ApiFloorIndex = 2,
+            IsUnlocked = true,
+            PreviousFloorIds = [unsafeMiniBossNodeId],
+        };
+        var recoveryEvent = new NetherFloorNode(843, 19, 4, NetherFloorNodeType.Event)
+        {
+            NodeId = eventNodeId,
+            ApiFloorIndex = 4,
+            IsUnlocked = true,
+            PreviousFloorIds = [safeMiniBossNodeId],
+        };
+        var boss = new NetherFloorNode(846, 20, 1, NetherFloorNodeType.Boss)
+        {
+            NodeId = bossNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [shopNodeId, eventNodeId],
+        };
+
+        NetherFloorNode[] floors = [currentTreasure, unsafeMiniBoss, safeMiniBoss, shop, recoveryEvent, boss];
+        NetherSnapshot snapshot = CreateNether2Snapshot(erosion: 75) with
+        {
+            MapId = 2,
+            CurrentFloorId = 832,
+            CurrentNodeId = currentTreasureNodeId,
+            FloorLevel = 17,
+            FloorIndex = 4,
+            MasterMaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = [10, 20, 30],
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            NetherGold = 917,
+            TreasureKeyCount = 0,
+            Characters = [new NetherCharacterState(1300008, 1000, true)],
+            Floors = floors,
+        };
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99);
+
+        NetherFloorEventMasterRow[] eventRows =
+        [
+            new(716, 37, 1, 2000, 2001, 2002, 0) { Type = 3 },
+            new(700, 44, 1, 51051, 51052, 51053, 0) { Type = 1 },
+        ];
+        NetherFloorEventPartMasterRow[] partRows =
+        [
+            new(2000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+            new(2001, 2, 800, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+            new(2002, 3, 90, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+            new(51051, 4, 30, 2, 300, 0, 0, 0, 0, 0),
+            new(51052, 3, 40, 0, 0, 0, 0, 160, 0, 1),
+            new(51053, 5, 50, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 2, LotteryAmount = 1 },
+        ];
+        NetherStrategyBattleMasterRow[] battleRows =
+        [
+            new(322, 820, 3, 184, 1000),
+            new(321, 819, 3, 183, 1000),
+            new(325, 846, 2, 187, 1000),
+        ];
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                floors,
+                battleRows,
+                [],
+                eventRows,
+                partRows,
+                []
+            )
+            {
+                UsesCurrentNativeTreasureEventAuthority = true,
+                ExtendIdByNodeId = new Dictionary<long, long>
+                {
+                    [currentTreasureNodeId] = 716,
+                    [eventNodeId] = 700,
+                },
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(
+                new NetherStrategyEvidenceIdentity(2, 2, 2, snapshot.Fingerprint),
+                snapshot
+            )
+            {
+                StrategyMode = settings.StrategyMode,
+                VisibleMap = visibleCapture.Evidence,
+            }
+        );
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        Assert.True(mapped.Package!.VisibleMap.IsKnown, mapped.Package.VisibleMap.UnknownReason);
+        Assert.Contains(mapped.Package.VisibleMap.Value!.Floors, floor => floor.NodeId == currentTreasureNodeId);
+
+        var preEntryEvaluator = new NetherInteractiveFloorPreEntrySafety();
+        NetherFloorMasterBoundsRow[] mapFloorRows = floors
+            .Select(floor => new NetherFloorMasterBoundsRow(floor.FloorId, 0, 10000000))
+            .ToArray();
+        NetherInteractiveFloorPreEntrySafetyInput CreateInteractiveInput(
+            NetherFloorNode node,
+            long extendId,
+            bool isShop = false
+        ) => new(
+            node.NodeType,
+            node.FloorId,
+            mapFloorRows,
+            isShop ? [] : eventRows,
+            isShop ? [] : partRows,
+            snapshot.ErosionPoint,
+            [1000],
+            snapshot.NetherGold,
+            snapshot.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = node.NodeId,
+            FloorExtendId = extendId,
+            CanCloseShop = true,
+            RunKind = NetherRunKind.Nether2,
+            DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
+        };
+        NetherRuntimeInteractivePreEntryCaptureResult CaptureInteractive(
+            NetherFloorNode node,
+            long extendId,
+            bool isShop = false
+        )
+        {
+            NetherInteractiveFloorPreEntrySafetyInput input = CreateInteractiveInput(node, extendId, isShop);
+            return new NetherRuntimeInteractivePreEntryCaptureResult
+            {
+                IsCaptured = true,
+                Input = input,
+                Safety = preEntryEvaluator.Evaluate(input),
+            };
+        }
+
+        var interactiveInputs = NetherRuntimeInteractivePreEntryInputsResult.Success(
+            new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+            {
+                [currentTreasureNodeId] = CaptureInteractive(currentTreasure, 716),
+                [shopNodeId] = CaptureInteractive(shop, 135, isShop: true),
+                [eventNodeId] = CaptureInteractive(recoveryEvent, 700),
+            },
+            snapshot.Fingerprint
+        );
+
+        var runtime = new NetherRuntimeRouteSafetyData
+        {
+            FloorBoundsByFloorId = floors.ToDictionary(
+                floor => floor.NodeId,
+                floor => new NetherFloorMasterBounds(floor.FloorId, 0, 10000000, true, string.Empty)
+            ),
+            ActivePartyHp = new NetherActivePartyHpSafety(true, 1000, string.Empty)
+            {
+                LivingMembers = [new NetherActiveLivingMemberHp(1300008, 1000)],
+            },
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            VisibleMap = mapped.Package.VisibleMap.Value,
+        };
+
+        NetherProductionRouteSafetyPlan plan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            effectiveMaximumDepth: 30,
+            settings,
+            runtime,
+            interactiveInputs
+        );
+
+        Assert.Equal(NetherPauseReason.None, plan.Route.PauseReason);
+        Assert.NotNull(plan.Route.SelectedNode);
+        Assert.Equal(safeMiniBossNodeId, plan.Route.SelectedNode!.NodeId);
+        Assert.DoesNotContain(
+            plan.Route.Audit,
+            audit => audit.Detail == "visible-route-vector-unavailable-for-production"
+        );
+    }
+
+    [Theory]
+    [InlineData(1, 1000, 70, 1)]
+    [InlineData(0, 1000, 70, 2)]
+    [InlineData(0, 500, 0, 3)]
+    public void Unlocked_secret_treasure_832_popup_binds_and_dispatches_key_hp_and_erosion_options_in_avoid_mode(
+        int keys,
+        int hpPermille,
+        int preEntryErosion,
+        int expectedOptionNumber
+    )
+    {
+        const long prevNodeId = 73014444035;
+        const long secretTreasureNodeId = 77309411333;
+        const long bossNodeId = 90194313218;
+
+        var prev = new NetherFloorNode(821, 16, 2, NetherFloorNodeType.MiniBoss)
+        {
+            NodeId = prevNodeId,
+            ApiFloorIndex = 2,
+            IsUnlocked = true,
+        };
+        var secretTreasure = new NetherFloorNode(832, 17, 4, NetherFloorNodeType.Treasure)
+        {
+            NodeId = secretTreasureNodeId,
+            ApiFloorIndex = 4,
+            IsHidden = true,
+            IsUnlocked = true,
+            PreviousFloorIds = [prevNodeId],
+        };
+        var boss = new NetherFloorNode(846, 20, 1, NetherFloorNodeType.Boss)
+        {
+            NodeId = bossNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [secretTreasureNodeId],
+        };
+        NetherFloorNode[] floors = [prev, secretTreasure, boss];
+
+        NetherSnapshot preEntrySnapshot = CreateNether2Snapshot(erosion: preEntryErosion) with
+        {
+            MapId = 2,
+            CurrentFloorId = 821,
+            CurrentNodeId = prevNodeId,
+            FloorLevel = 16,
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            NetherGold = 917,
+            TreasureKeyCount = keys,
+            Characters = [new NetherCharacterState(1300008, hpPermille, true)],
+            Floors = floors,
+        };
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99);
+
+        NetherFloorEventMasterRow[] eventRows = [new(716, 37, 1, 2000, 2001, 2002, 0) { Type = 3 }];
+        NetherFloorEventPartMasterRow[] partRows =
+        [
+            new(2000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+            new(2001, 2, 800, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+            new(2002, 3, 90, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+        ];
+        NetherStrategyBattleMasterRow[] battleRows =
+        [
+            new(323, 821, 3, 185, 1000),
+            new(325, 846, 2, 187, 1000),
+        ];
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                floors,
+                battleRows,
+                [],
+                eventRows,
+                partRows,
+                []
+            )
+            {
+                UsesCurrentNativeTreasureEventAuthority = true,
+                ExtendIdByNodeId = new Dictionary<long, long> { [secretTreasureNodeId] = 716 },
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(
+                new NetherStrategyEvidenceIdentity(2, 2, 2, preEntrySnapshot.Fingerprint),
+                preEntrySnapshot
+            )
+            {
+                StrategyMode = settings.StrategyMode,
+                VisibleMap = visibleCapture.Evidence,
+            }
+        );
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        Assert.True(mapped.Package!.VisibleMap.IsKnown, mapped.Package.VisibleMap.UnknownReason);
+
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Treasure,
+            832,
+            [new NetherFloorMasterBoundsRow(832, 0, 10000000)],
+            eventRows,
+            partRows,
+            preEntrySnapshot.ErosionPoint,
+            [hpPermille],
+            preEntrySnapshot.NetherGold,
+            keys,
+            settings
+        )
+        {
+            FloorNodeId = secretTreasureNodeId,
+            FloorExtendId = 716,
+            CanCloseShop = true,
+            RunKind = NetherRunKind.Nether2,
+            DifficultyErosionBonus = preEntrySnapshot.DifficultyErosionBonus,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult preEntrySafety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(preEntrySafety.IsSafe, preEntrySafety.Detail);
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [secretTreasureNodeId] = new NetherRuntimeInteractivePreEntryCaptureResult
+                    {
+                        IsCaptured = true,
+                        Input = preEntryInput,
+                        Safety = preEntrySafety,
+                    },
+                },
+                preEntrySnapshot.Fingerprint
+            );
+
+        var rawPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Treasure,
+            RawFloorType = (int)NetherFloorNodeType.Treasure,
+            RouteOwnedNodeId = secretTreasureNodeId,
+            FloorId = 832,
+            NodeId = secretTreasureNodeId,
+            Options =
+            [
+                new NetherEventOption(
+                    1,
+                    [
+                        new NetherEffect(NetherEffectKind.TreasureKeyUsed, 1),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 11 },
+                    ]
+                )
+                {
+                    EventId = 716,
+                    EventPartId = 2000,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    2,
+                    [
+                        new NetherEffect(NetherEffectKind.Damage, 800),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 11 },
+                    ]
+                )
+                {
+                    EventId = 716,
+                    EventPartId = 2001,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    3,
+                    [
+                        new NetherEffect(NetherEffectKind.Erosion, 90),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 11 },
+                    ]
+                )
+                {
+                    EventId = 716,
+                    EventPartId = 2002,
+                    RequiresExactBinding = true,
+                },
+            ],
+        };
+
+        int livePostEntryErosion = preEntryErosion + 5;
+        NetherRuntimePopupContext boundPopup = NetherEventProductionEvidenceBinding.Bind(
+            rawPopup,
+            mapped.Package,
+            interactive,
+            settings,
+            new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            liveErosionPoint: livePostEntryErosion,
+            liveMaxErosionPoint: livePostEntryErosion
+        );
+
+        NetherSnapshot liveSnapshot = preEntrySnapshot with
+        {
+            CurrentFloorId = 832,
+            CurrentNodeId = secretTreasureNodeId,
+            FloorLevel = 17,
+            ErosionPoint = livePostEntryErosion,
+            MaxErosionPoint = livePostEntryErosion,
+        };
+        NetherPopupDispatchDecision dispatch = NetherPopupDispatchPolicy.Decide(
+            liveSnapshot,
+            boundPopup,
+            settings
+        );
+
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
+        Assert.Equal(NetherActionKind.SelectEventOption, dispatch.Action.Kind);
+        Assert.Equal(expectedOptionNumber, dispatch.Action.OptionNumber);
+    }
+
+    [Fact]
+    public void Nether1_unlocked_secret_rank_five_treasure_is_retained_in_visible_map_and_classified_in_route_vector()
+    {
+        var current = new NetherFloorNode(30, 5, 0, NetherFloorNodeType.Battle)
+        {
+            NodeId = 10001,
+            ApiFloorIndex = 0,
+            IsUnlocked = true,
+        };
+        var unlockedSecretTreasure = new NetherFloorNode(37, 6, 1, NetherFloorNodeType.Treasure)
+        {
+            NodeId = 10002,
+            ApiFloorIndex = 1,
+            IsHidden = true,
+            IsUnlocked = true,
+            PreviousFloorIds = [current.NodeId],
+        };
+        var boss = new NetherFloorNode(40, 10, 0, NetherFloorNodeType.Boss)
+        {
+            NodeId = 10003,
+            ApiFloorIndex = 0,
+            IsUnlocked = true,
+            PreviousFloorIds = [unlockedSecretTreasure.NodeId],
+        };
+        NetherFloorNode[] floors = [current, unlockedSecretTreasure, boss];
+
+        var provider = new NetherStrategyTypedSemanticProviderEvidence
+        {
+            CanonicalRewardTiers =
+            [
+                new NetherCanonicalRewardTierProviderEvidence(
+                    210221,
+                    NetherCanonicalRewardTier.RedRankFive,
+                    ItemType: 91
+                ),
+            ],
+        };
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                floors,
+                [
+                    new NetherStrategyBattleMasterRow(1, 30, 1, 10, 300),
+                    new NetherStrategyBattleMasterRow(2, 40, 2, 11, 1000),
+                ],
+                [],
+                [new NetherFloorEventMasterRow(219, 37, 1, 2191, 2192, 2193, 0) { Type = 3 }],
+                [
+                    new NetherFloorEventPartMasterRow(2191, 6, 1, 0, 0, 0, 0, 31, 210221, 1),
+                    new NetherFloorEventPartMasterRow(2192, 2, 800, 0, 0, 0, 0, 0, 0, 0),
+                    new NetherFloorEventPartMasterRow(2193, 3, 80, 0, 0, 0, 0, 0, 0, 0),
+                ],
+                [new NetherStrategyItemMasterRow(210221, 91, 5, 0, 999)]
+            )
+            {
+                UsesCurrentNativeTreasureEventAuthority = true,
+                TypedSemanticProvider = provider,
+                ExtendIdByNodeId = new Dictionary<long, long> { [unlockedSecretTreasure.NodeId] = 219 },
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        var snapshot = new NetherSnapshot
+        {
+            Status = NetherSessionStatus.Play,
+            RunKind = NetherRunKind.Nether1,
+            NetherId = 1,
+            MapId = 1,
+            CurrentFloorId = 30,
+            CurrentNodeId = current.NodeId,
+            FloorLevel = 5,
+            MasterMaxFloorLevel = 150,
+            AuthoritativeBossFloorLevels = [10],
+            ErosionPoint = 20,
+            TreasureKeyCount = 1,
+            NetherGold = 200,
+            Characters = [new NetherCharacterState(1, 1000, true)],
+            Floors = floors,
+        };
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(
+                new NetherStrategyEvidenceIdentity(1, 1, 1, snapshot.Fingerprint),
+                snapshot
+            )
+            {
+                VisibleMap = visibleCapture.Evidence,
+            }
+        );
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        Assert.True(mapped.Package!.VisibleMap.IsKnown, mapped.Package.VisibleMap.UnknownReason);
+
+        NetherRouteEncounterVector vector = NetherRouteEncounterVectorPolicy.Build(
+            snapshot,
+            new NetherRouteSafetyContext
+            {
+                VisibleMap = mapped.Package.VisibleMap.Value,
+            },
+            unlockedSecretTreasure,
+            new NetherRouteHorizonSafetyEvaluation
+            {
+                IsEligible = true,
+                HorizonSteps =
+                [
+                    new NetherRouteHorizonStep(
+                        unlockedSecretTreasure.NodeId,
+                        NetherFloorNodeType.Treasure,
+                        0,
+                        0,
+                        Array.Empty<NetherErosionModifier>()
+                    ),
+                    new NetherRouteHorizonStep(
+                        boss.NodeId,
+                        NetherFloorNodeType.Boss,
+                        10,
+                        null,
+                        Array.Empty<NetherErosionModifier>()
+                    )
+                    {
+                        IsTerminalBoss = true,
+                    },
+                ],
+            }
+        );
+        Assert.True(vector.IsKnown, vector.UnknownReason);
+        Assert.Equal(1, vector.RedRankFiveTreasureCount);
+    }
+
+    [Theory]
+    [InlineData(1, 1000, 40, -5, 40, 1)] // Key option with confirmed 130024 (-5): zero event erosion delta, no ErosionDrift
+    [InlineData(0, 1000, 40, -5, 40, 2)] // HP option with confirmed 130024 (-5): zero event erosion delta, no ErosionDrift
+    [InlineData(0, 1000, 0, 5, 10, 2)]   // Forced Treasure with confirmed 140024 (+5): pre-entry skips +90 (105>99), commits HP option, zero event delta
+    public void Nether2_treasure_key_and_hp_options_with_130024_and_140024_plan_dispatch_reconcile_and_calibrate_without_drift(
+        int keys,
+        int hpPermille,
+        int preEntryErosion,
+        int codeDelta,
+        int livePostEntryErosion,
+        int expectedOptionNumber
+    )
+    {
+        const long prevNodeId = 25769803778;
+        const long treasureNodeId = 30064771073;
+        const long bossNodeId = 47244640258;
+
+        var prev = new NetherFloorNode(735, 5, 1, NetherFloorNodeType.Battle)
+        {
+            NodeId = prevNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+        };
+        var treasure = new NetherFloorNode(761, 6, 0, NetherFloorNodeType.Treasure)
+        {
+            NodeId = treasureNodeId,
+            ApiFloorIndex = 0,
+            IsUnlocked = true,
+            PreviousFloorIds = [prevNodeId],
+        };
+        var boss = new NetherFloorNode(777, 10, 1, NetherFloorNodeType.Boss)
+        {
+            NodeId = bossNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [treasureNodeId],
+        };
+        NetherFloorNode[] floors = [prev, treasure, boss];
+        // Use minHp=100 so direct Treasure(-800 HP -> 200) -> Boss exercises the erosion gate,
+        // not the combat-entry HP floor.
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99) with
+        {
+            MinimumCharacterHpPermille = 100,
+        };
+        NetherCodeEffect codeEffect = codeDelta < 0
+            ? new NetherCodeEffect(130024, NetherCodeEffectKind.ErosionAdditionDown, -codeDelta)
+            : new NetherCodeEffect(140024, NetherCodeEffectKind.ErosionAdditionUp, codeDelta);
+        NetherActiveCodeErosionProjection activeCodeErosion = new()
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "nether2-treasure-code:" + codeDelta,
+            ErosionEffects = [codeEffect],
+        };
+
+        NetherSnapshot before = CreateNether2Snapshot(erosion: preEntryErosion) with
+        {
+            MapId = 2,
+            CurrentFloorId = 735,
+            CurrentNodeId = prevNodeId,
+            FloorLevel = 5,
+            MasterMaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = [10, 20, 30],
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            NetherGold = 500,
+            TreasureKeyCount = keys,
+            CodeHash = activeCodeErosion.CodeHash,
+            Characters = [new NetherCharacterState(1300008, hpPermille, true)],
+            Floors = floors,
+        };
+
+        NetherFloorEventMasterRow[] eventRows = [new(715, 36, 1, 1000, 1001, 1002, 0) { Type = 3 }];
+        NetherFloorEventPartMasterRow[] partRows =
+        [
+            new(1000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 10, LotteryAmount = 1 },
+            new(1001, 2, 800, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 10, LotteryAmount = 1 },
+            new(1002, 3, 90, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 10, LotteryAmount = 1 },
+        ];
+        NetherStrategyBattleMasterRow[] battleRows =
+        [
+            new(301, 735, 1, 172, 300),
+            new(300, 777, 2, 171, 1000),
+        ];
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(floors, battleRows, [], eventRows, partRows, [])
+            {
+                UsesCurrentNativeTreasureEventAuthority = true,
+                ExtendIdByNodeId = new Dictionary<long, long> { [treasureNodeId] = 715 },
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(
+                new NetherStrategyEvidenceIdentity(2, 2, 2, before.Fingerprint),
+                before
+            )
+            {
+                StrategyMode = settings.StrategyMode,
+                VisibleMap = visibleCapture.Evidence,
+            }
+        );
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        Assert.True(mapped.Package!.VisibleMap.IsKnown, mapped.Package.VisibleMap.UnknownReason);
+
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Treasure,
+            761,
+            [new NetherFloorMasterBoundsRow(761, 0, 10000000)],
+            eventRows,
+            partRows,
+            before.ErosionPoint,
+            [hpPermille],
+            before.NetherGold,
+            keys,
+            settings
+        )
+        {
+            FloorNodeId = treasureNodeId,
+            FloorExtendId = 715,
+            CanCloseShop = true,
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = before.MaxErosionPoint,
+            DifficultyErosionBonus = before.DifficultyErosionBonus,
+            ActiveCodeErosion = activeCodeErosion,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult preEntrySafety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(preEntrySafety.IsSafe, preEntrySafety.Detail);
+        Assert.Equal(expectedOptionNumber, preEntrySafety.SafeOptionNumberByEventId[715]);
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [treasureNodeId] = new NetherRuntimeInteractivePreEntryCaptureResult
+                    {
+                        IsCaptured = true,
+                        Input = preEntryInput,
+                        Safety = preEntrySafety,
+                    },
+                },
+                before.Fingerprint
+            );
+
+        // Coordinator must accept the forced Treasure route instead of blocking it under 140024 (+5).
+        var runtime = new NetherRuntimeRouteSafetyData
+        {
+            FloorBoundsByFloorId = floors.ToDictionary(
+                floor => floor.NodeId,
+                floor => new NetherFloorMasterBounds(floor.FloorId, 0, 10000000, true, string.Empty)
+            ),
+            ActivePartyHp = new NetherActivePartyHpSafety(true, hpPermille, string.Empty)
+            {
+                LivingMembers = [new NetherActiveLivingMemberHp(1300008, hpPermille)],
+            },
+            ActiveCodeErosion = activeCodeErosion,
+            VisibleMap = mapped.Package.VisibleMap.Value,
+        };
+        NetherProductionRouteSafetyPlan routePlan = new NetherRouteSafetyProductionCoordinator().Plan(
+            before,
+            effectiveMaximumDepth: 30,
+            settings,
+            runtime,
+            interactive
+        );
+        Assert.Equal(NetherPauseReason.None, routePlan.Route.PauseReason);
+        Assert.Equal(treasureNodeId, routePlan.Route.SelectedNode!.NodeId);
+
+        var rawPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Treasure,
+            RawFloorType = (int)NetherFloorNodeType.Treasure,
+            OwnerAction = NetherActionKind.SelectFloor,
+            OwnerGeneration = 5,
+            Sequence = 1,
+            RouteOwnedNodeId = treasureNodeId,
+            FloorId = 761,
+            NodeId = treasureNodeId,
+            Options =
+            [
+                new NetherEventOption(
+                    1,
+                    [
+                        new NetherEffect(NetherEffectKind.TreasureKeyUsed, 1),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 10 },
+                    ]
+                )
+                {
+                    EventId = 715,
+                    EventPartId = 1000,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    2,
+                    [
+                        new NetherEffect(NetherEffectKind.Damage, 800),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 10 },
+                    ]
+                )
+                {
+                    EventId = 715,
+                    EventPartId = 1001,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    3,
+                    [
+                        new NetherEffect(NetherEffectKind.Erosion, 90),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 10 },
+                    ]
+                )
+                {
+                    EventId = 715,
+                    EventPartId = 1002,
+                    RequiresExactBinding = true,
+                },
+            ],
+        };
+
+        NetherRuntimePopupContext boundPopup = NetherEventProductionEvidenceBinding.Bind(
+            rawPopup,
+            mapped.Package,
+            interactive,
+            settings,
+            activeCodeErosion,
+            liveErosionPoint: livePostEntryErosion,
+            liveMaxErosionPoint: livePostEntryErosion
+        );
+        NetherSnapshot popupSnapshot = before with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 761,
+            CurrentNodeId = treasureNodeId,
+            FloorLevel = 6,
+            FloorIndex = 0,
+            ErosionPoint = livePostEntryErosion,
+            MaxErosionPoint = livePostEntryErosion,
+        };
+        NetherPopupDispatchDecision dispatch = NetherPopupDispatchPolicy.Decide(
+            popupSnapshot,
+            boundPopup,
+            settings,
+            activeCodeErosion
+        );
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
+        Assert.Equal(NetherActionKind.SelectEventOption, dispatch.Action.Kind);
+        Assert.Equal(expectedOptionNumber, dispatch.Action.OptionNumber);
+        Assert.Equal(livePostEntryErosion, dispatch.ProjectedErosion);
+        Assert.Equal(0, dispatch.Action.ExpectedErosionDelta);
+
+        NetherPlannedAction parent = new(NetherActionKind.SelectFloor)
+        {
+            FloorId = 761,
+            FloorLevel = 6,
+            FloorIndex = 0,
+            ExpectedBeforeStatus = NetherSessionStatus.Play,
+            ExpectedAfterStatus = NetherSessionStatus.Play,
+        };
+        Assert.True(NetherFloorActionTransactionComposer.TryCompose(
+            parent,
+            parent,
+            boundPopup,
+            dispatch.Action,
+            out NetherPlannedAction composed
+        ));
+        NetherSnapshot after = popupSnapshot with
+        {
+            Status = NetherSessionStatus.Play,
+            TreasureKeyCount = expectedOptionNumber == 1 ? keys - 1 : keys,
+            Characters = expectedOptionNumber == 2
+                ? [new NetherCharacterState(1300008, hpPermille - 800, true)]
+                : before.Characters,
+        };
+        Assert.Equal(
+            NetherActionOutcome.Applied,
+            NetherActionReconcilePolicy.Evaluate(composed, before, after)
+        );
+
+        var calibration = new NetherActionProjectionCalibration();
+        calibration.Expect(
+            new NetherEventDecision
+            {
+                Kind = NetherEventDecisionKind.Select,
+                ProjectedErosion = dispatch.ProjectedErosion,
+                AlternateProjectedErosion = dispatch.AlternateProjectedErosion,
+                HpDelta = dispatch.HpDelta,
+            },
+            popupSnapshot
+        );
+        NetherProjectionObservation observation = calibration.Observe(after);
+        Assert.False(observation.IsDrift, observation.Detail);
+        Assert.Equal(NetherPauseReason.None, observation.PauseReason);
+    }
+
+    [Theory]
+    [InlineData(false, 5, 3, 90)] // Confirmed 130024 (-5): pre-entry & live both select Option 3 (+90 - 5), reconcile at 90
+    [InlineData(true, 5, 2, 5)]   // Optional 130001 (-5) active on live entry: pre-entry & live both commit Option 2 (HP), no StaleEventCommitment
+    public void Nether2_floor6_treasure_avoid_with_130024_and_optional_130001_aligns_preentry_and_live_without_stale_commitment(
+        bool optionalCategorySkill,
+        int livePostEntryErosion,
+        int expectedOptionNumber,
+        int expectedAfterErosion
+    )
+    {
+        const long prevNodeId = 25769803778;
+        const long treasureNodeId = 30064771073;
+        const long bossNodeId = 47244640258;
+
+        var prev = new NetherFloorNode(735, 5, 1, NetherFloorNodeType.Battle)
+        {
+            NodeId = prevNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+        };
+        var treasure = new NetherFloorNode(761, 6, 0, NetherFloorNodeType.Treasure)
+        {
+            NodeId = treasureNodeId,
+            ApiFloorIndex = 0,
+            IsUnlocked = true,
+            PreviousFloorIds = [prevNodeId],
+        };
+        var boss = new NetherFloorNode(777, 10, 1, NetherFloorNodeType.Boss)
+        {
+            NodeId = bossNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [treasureNodeId],
+        };
+        NetherFloorNode[] floors = [prev, treasure, boss];
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99);
+        NetherActiveCodeErosionProjection activeCodeErosion = optionalCategorySkill
+            ? new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether2-optional-130001",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+                OptionalCategoryErosionEffects = [new NetherCodeEffect(130001, NetherCodeEffectKind.ErosionAdditionDown, 5)],
+            }
+            : new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether2-confirmed-130024",
+                ErosionEffects = [new NetherCodeEffect(130024, NetherCodeEffectKind.ErosionAdditionDown, 5)],
+            };
+
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 5) with
+        {
+            MapId = 2,
+            CurrentFloorId = 735,
+            CurrentNodeId = prevNodeId,
+            FloorLevel = 5,
+            MasterMaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = [10, 20, 30],
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            NetherGold = 500,
+            TreasureKeyCount = 0,
+            CodeHash = activeCodeErosion.CodeHash,
+            Characters = [new NetherCharacterState(1300008, 1000, true)],
+            Floors = floors,
+        };
+
+        NetherFloorEventMasterRow[] eventRows = [new(715, 36, 1, 1000, 1001, 1002, 0) { Type = 3 }];
+        NetherFloorEventPartMasterRow[] partRows =
+        [
+            new(1000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 10, LotteryAmount = 1 },
+            new(1001, 2, 800, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 10, LotteryAmount = 1 },
+            new(1002, 3, 90, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 10, LotteryAmount = 1 },
+        ];
+        NetherStrategyBattleMasterRow[] battleRows =
+        [
+            new(301, 735, 1, 172, 300),
+            new(300, 777, 2, 171, 1000),
+        ];
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(floors, battleRows, [], eventRows, partRows, [])
+            {
+                UsesCurrentNativeTreasureEventAuthority = true,
+                ExtendIdByNodeId = new Dictionary<long, long> { [treasureNodeId] = 715 },
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(
+                new NetherStrategyEvidenceIdentity(2, 2, 2, before.Fingerprint),
+                before
+            )
+            {
+                StrategyMode = settings.StrategyMode,
+                VisibleMap = visibleCapture.Evidence,
+            }
+        );
+        Assert.True(mapped.IsMapped, mapped.Detail);
+
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Treasure,
+            761,
+            [new NetherFloorMasterBoundsRow(761, 0, 10000000)],
+            eventRows,
+            partRows,
+            before.ErosionPoint,
+            [1000],
+            before.NetherGold,
+            0,
+            settings
+        )
+        {
+            FloorNodeId = treasureNodeId,
+            FloorExtendId = 715,
+            CanCloseShop = true,
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = before.MaxErosionPoint,
+            DifficultyErosionBonus = before.DifficultyErosionBonus,
+            ActiveCodeErosion = activeCodeErosion,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult preEntrySafety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(preEntrySafety.IsSafe, preEntrySafety.Detail);
+        Assert.Equal(expectedOptionNumber, preEntrySafety.SafeOptionNumberByEventId[715]);
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [treasureNodeId] = new NetherRuntimeInteractivePreEntryCaptureResult
+                    {
+                        IsCaptured = true,
+                        Input = preEntryInput,
+                        Safety = preEntrySafety,
+                    },
+                },
+                before.Fingerprint
+            );
+
+        var rawPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Treasure,
+            RawFloorType = (int)NetherFloorNodeType.Treasure,
+            OwnerAction = NetherActionKind.SelectFloor,
+            OwnerGeneration = 6,
+            Sequence = 1,
+            RouteOwnedNodeId = treasureNodeId,
+            FloorId = 761,
+            NodeId = treasureNodeId,
+            Options =
+            [
+                new NetherEventOption(
+                    1,
+                    [
+                        new NetherEffect(NetherEffectKind.TreasureKeyUsed, 1),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 10 },
+                    ]
+                )
+                {
+                    EventId = 715,
+                    EventPartId = 1000,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    2,
+                    [
+                        new NetherEffect(NetherEffectKind.Damage, 800),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 10 },
+                    ]
+                )
+                {
+                    EventId = 715,
+                    EventPartId = 1001,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    3,
+                    [
+                        new NetherEffect(NetherEffectKind.Erosion, 90),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 10 },
+                    ]
+                )
+                {
+                    EventId = 715,
+                    EventPartId = 1002,
+                    RequiresExactBinding = true,
+                },
+            ],
+        };
+
+        NetherRuntimePopupContext boundPopup = NetherEventProductionEvidenceBinding.Bind(
+            rawPopup,
+            mapped.Package,
+            interactive,
+            settings,
+            activeCodeErosion,
+            liveErosionPoint: livePostEntryErosion,
+            liveMaxErosionPoint: livePostEntryErosion
+        );
+        NetherSnapshot popupSnapshot = before with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 761,
+            CurrentNodeId = treasureNodeId,
+            FloorLevel = 6,
+            FloorIndex = 0,
+            ErosionPoint = livePostEntryErosion,
+            MaxErosionPoint = livePostEntryErosion,
+        };
+        NetherPopupDispatchDecision dispatch = NetherPopupDispatchPolicy.Decide(
+            popupSnapshot,
+            boundPopup,
+            settings,
+            activeCodeErosion
+        );
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
+        Assert.Equal(NetherActionKind.SelectEventOption, dispatch.Action.Kind);
+        Assert.Equal(expectedOptionNumber, dispatch.Action.OptionNumber);
+        Assert.Equal(expectedAfterErosion, dispatch.ProjectedErosion);
+
+        NetherPlannedAction parent = new(NetherActionKind.SelectFloor)
+        {
+            FloorId = 761,
+            FloorLevel = 6,
+            FloorIndex = 0,
+            ExpectedBeforeStatus = NetherSessionStatus.Play,
+            ExpectedAfterStatus = NetherSessionStatus.Play,
+        };
+        Assert.True(NetherFloorActionTransactionComposer.TryCompose(
+            parent,
+            parent,
+            boundPopup,
+            dispatch.Action,
+            out NetherPlannedAction composed
+        ));
+        NetherSnapshot after = popupSnapshot with
+        {
+            Status = NetherSessionStatus.Play,
+            ErosionPoint = expectedAfterErosion,
+            MaxErosionPoint = expectedAfterErosion,
+            Characters = expectedOptionNumber == 2
+                ? [new NetherCharacterState(1300008, 200, true)]
+                : before.Characters,
+        };
+        Assert.Equal(
+            NetherActionOutcome.Applied,
+            NetherActionReconcilePolicy.Evaluate(composed, before, after)
+        );
+    }
+
+    [Fact]
+    public void Recovered_treasure_popup_on_current_node_does_not_double_count_difficulty_entry_erosion()
+    {
+        // Standing on secret Treasure 832 at post-entry erosion=96 (limit=99, bonus=5, keys=1):
+        // IsAlreadyEnteredFloor=true must evaluate at 96 (not 96+5=101>99) so the Key option binds and dispatches.
+        const long secretTreasureNodeId = 77309411333;
+        var secretTreasure = new NetherFloorNode(832, 17, 4, NetherFloorNodeType.Treasure)
+        {
+            NodeId = secretTreasureNodeId,
+            ApiFloorIndex = 4,
+            IsHidden = true,
+            IsUnlocked = true,
+        };
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99);
+        NetherFloorEventMasterRow[] eventRows = [new(716, 37, 1, 2000, 2001, 2002, 0) { Type = 3 }];
+        NetherFloorEventPartMasterRow[] partRows =
+        [
+            new(2000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+            new(2001, 2, 800, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+            new(2002, 3, 90, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+        ];
+        NetherSnapshot currentSnapshot = CreateNether2Snapshot(erosion: 96) with
+        {
+            Status = NetherSessionStatus.Play,
+            MapId = 2,
+            CurrentFloorId = 832,
+            CurrentNodeId = secretTreasureNodeId,
+            FloorLevel = 17,
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            NetherGold = 917,
+            TreasureKeyCount = 1,
+            Characters = [new NetherCharacterState(1300008, 1000, true)],
+            Floors = [secretTreasure],
+        };
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Treasure,
+            832,
+            [new NetherFloorMasterBoundsRow(832, 0, 10000000)],
+            eventRows,
+            partRows,
+            currentSnapshot.ErosionPoint,
+            [1000],
+            currentSnapshot.NetherGold,
+            currentSnapshot.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = secretTreasureNodeId,
+            FloorExtendId = 716,
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = 96,
+            DifficultyErosionBonus = 5,
+            IsAlreadyEnteredFloor = true,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult safety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(safety.IsSafe, safety.Detail);
+        Assert.Equal(1, safety.SafeOptionNumberByEventId[716]);
+
+        // Also confirm Recovery Rest under 140024 (+5) in Nether2 is not rejected by HasPositiveOrNeutralRecoveryEffect.
+        NetherEventDecision restDecision = new NetherEventPolicy().DecideRecovery(
+            currentSnapshot with { ErosionPoint = 40, MaxErosionPoint = 40, Characters = [new NetherCharacterState(1300008, 600, true)] },
+            [new NetherEventOption(2, [new NetherEffect(NetherEffectKind.Heal, 300)])],
+            settings,
+            modifiers: [new NetherErosionModifier(NetherErosionOperation.Addition, 5, isIncrease: true)],
+            NetherCodeTransformHardExclusionEvidence.Unknown("not-needed"),
+            requireCompleteBranchEvidence: false
+        );
+        Assert.Equal(NetherEventDecisionKind.Select, restDecision.Kind);
+        Assert.Equal(2, restDecision.OptionNumber);
+        Assert.Equal(40, restDecision.ProjectedErosion);
+        Assert.Equal(0, restDecision.ExpectedErosionDelta);
+    }
+
     private static NetherAutoClimbSettings CreateNether2Settings(int maxErosionLimit) => new()
     {
         StrategyMode = NetherStrategyMode.Equipment,

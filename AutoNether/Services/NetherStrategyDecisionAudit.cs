@@ -199,6 +199,9 @@ internal sealed record NetherStrategyEvidenceAudit
     public bool NativeMechanicsEvidenceKnown { get; init; }
     public string NativeMechanicsEvidenceDetail { get; init; } =
         "native-mechanics-evidence-audit-unavailable";
+    public bool VisibleMapEvidenceKnown { get; init; }
+    public string VisibleMapEvidenceDetail { get; init; } =
+        "visible-map-evidence-audit-unavailable";
     public long OwnerGeneration { get; init; }
     public long EnteredSubsceneGeneration { get; init; }
     public NetherSnapshotFingerprint SnapshotFingerprint { get; init; }
@@ -212,7 +215,8 @@ internal sealed record NetherStrategyEvidenceAudit
         NetherStrategyEvidenceComponent<NetherStrategyPartyProfile> party,
         NetherStrategyEvidenceComponent<NetherStrategyResearchEvidence> research,
         NetherStrategyEvidenceComponent<NetherStrategyNativeMechanicsEvidence> nativeMechanics,
-        NetherRunKind runKind = NetherRunKind.Nether1
+        NetherRunKind runKind = NetherRunKind.Nether1,
+        NetherStrategyEvidenceComponent<NetherStrategyVisibleMapEvidence>? visibleMap = null
     )
     {
         var audit = new NetherStrategyEvidenceAudit
@@ -230,6 +234,16 @@ internal sealed record NetherStrategyEvidenceAudit
                     nativeMechanics.UnknownReason,
                     "native-mechanics-evidence-unavailable"
                 ),
+            VisibleMapEvidenceKnown = visibleMap?.IsKnown == true,
+            VisibleMapEvidenceDetail = visibleMap == null
+                ? "visible-map-evidence-audit-unavailable"
+                : visibleMap.IsKnown
+                    ? "known:" + (visibleMap.Value?.Floors.Count ?? 0)
+                        + ":" + (visibleMap.Value?.ContentRows.Count ?? 0)
+                    : ExactOrFallback(
+                        visibleMap.UnknownReason,
+                        "visible-map-evidence-unavailable"
+                    ),
             OwnerGeneration = identity.ControllerOwnerGeneration,
             EnteredSubsceneGeneration = identity.EnteredSubsceneGeneration,
             SnapshotFingerprint = identity.SnapshotFingerprint,
@@ -356,6 +370,14 @@ internal static class NetherStrategyAuditFormatting
                 "nativeMechanicsEvidenceDetail",
                 audit?.NativeMechanicsEvidenceDetail
                     ?? "native-mechanics-evidence-audit-unavailable"
+            ),
+            new NetherDetailedAuditField(
+                "visibleMapEvidenceKnown",
+                audit?.VisibleMapEvidenceKnown.ToString() ?? "unknown"
+            ),
+            new NetherDetailedAuditField(
+                "visibleMapEvidenceDetail",
+                audit?.VisibleMapEvidenceDetail ?? "visible-map-evidence-audit-unavailable"
             ),
             new NetherDetailedAuditField(
                 "ownerGeneration",

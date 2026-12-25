@@ -703,6 +703,75 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
         Assert.True(vector.IsKnown, vector.UnknownReason);
     }
 
+    [Fact]
+    public void Unlocked_secret_treasure_floor_emits_visible_content_rows_while_locked_secret_floor_is_omitted()
+    {
+        var unlockedSecretTreasure = new NetherFloorNode(832, 17, 4, NetherFloorNodeType.Treasure)
+        {
+            NodeId = 77309411333,
+            ApiFloorIndex = 4,
+            IsHidden = true,
+            IsUnlocked = true,
+        };
+        var lockedSecretTreasure = new NetherFloorNode(901, 27, 4, NetherFloorNodeType.Treasure)
+        {
+            NodeId = 120259084293,
+            ApiFloorIndex = 4,
+            IsHidden = true,
+            IsUnlocked = false,
+        };
+
+        NetherStrategyVisibleEvidenceCaptureResult result = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                [unlockedSecretTreasure, lockedSecretTreasure, null!],
+                [],
+                [],
+                [new NetherFloorEventMasterRow(716, 37, 1, 2000, 2001, 2002, 0) { Type = 3 }],
+                [
+                    new NetherFloorEventPartMasterRow(2000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+                    new NetherFloorEventPartMasterRow(2001, 2, 800, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+                    new NetherFloorEventPartMasterRow(2002, 3, 90, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+                ],
+                []
+            )
+            {
+                UsesCurrentNativeTreasureEventAuthority = true,
+                ExtendIdByNodeId = new Dictionary<long, long>
+                {
+                    [unlockedSecretTreasure.NodeId] = 716,
+                    [lockedSecretTreasure.NodeId] = 716,
+                },
+            }
+        );
+
+        Assert.True(result.IsSuccess, result.Detail);
+        NetherFloorNode retainedFloor = Assert.Single(result.Evidence!.Floors);
+        Assert.Equal(unlockedSecretTreasure.NodeId, retainedFloor.NodeId);
+        Assert.DoesNotContain(
+            result.Evidence.Floors,
+            floor => floor == null || floor.NodeId == lockedSecretTreasure.NodeId
+        );
+        Assert.Contains(
+            result.Evidence.ContentRows,
+            row => row.Kind == NetherStrategyVisibleContentKind.Treasure
+                && row.NodeId == unlockedSecretTreasure.NodeId
+                && row.EventId == 716
+                && row.IsKnown
+        );
+        Assert.Equal(
+            3,
+            result.Evidence.ContentRows.Count(row =>
+                row.Kind == NetherStrategyVisibleContentKind.Event
+                && row.NodeId == unlockedSecretTreasure.NodeId
+                && row.EventId == 716
+                && row.IsKnown)
+        );
+        Assert.DoesNotContain(
+            result.Evidence.ContentRows,
+            row => row.NodeId == lockedSecretTreasure.NodeId
+        );
+    }
+
     private static NetherFloorNode Floor(long masterId, long nodeId, NetherFloorNodeType type) =>
         new(masterId, 20, 0, type)
         {

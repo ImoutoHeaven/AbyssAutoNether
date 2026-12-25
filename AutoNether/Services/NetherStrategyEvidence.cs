@@ -1523,7 +1523,8 @@ internal static class NetherStrategyEvidenceMapper
                 party,
                 research,
                 nativeMechanics,
-                snapshot.RunKind
+                snapshot.RunKind,
+                visibleMap
             ),
             Server = CopyServer(snapshot),
             Party = party,
@@ -1896,8 +1897,12 @@ internal static class NetherStrategyEvidenceMapper
                 "visible-route-vector-unavailable-for-production"
             );
 
+        // Native NetherFloorModel.IsSecretFloor (mapped to IsHidden) is a static
+        // MNetherFloorRestricts membership flag that remains true after a secret floor
+        // unlocks and even while the player stands on it. IsUnlocked (entity.is_hidden == 0
+        // or UnlockFloor()) is the authoritative visibility/accessibility gate.
         NetherFloorNode[] floors = source.Floors
-            .Where(floor => floor != null && !floor.IsHidden && floor.IsUnlocked)
+            .Where(floor => floor != null && floor.IsUnlocked)
             .Select(floor => floor with
             {
                 PreviousFloorIds = ReadOnly((floor.PreviousFloorIds ?? Array.Empty<long>()).ToArray()),

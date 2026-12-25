@@ -126,4 +126,57 @@ public class NetherErosionPolicyTests
         Assert.True(observation.RequiresRebaseline);
         Assert.Equal(NetherPauseReason.None, observation.PauseReason);
     }
+
+    [Fact]
+    public void Nether2_zero_erosion_effects_ignore_modifiers_while_validating_unknown_modifiers_and_preserving_nether1()
+    {
+        var policy = new NetherErosionPolicy();
+        NetherErosionModifier[] down5 = [new NetherErosionModifier(NetherErosionOperation.Addition, 5, isIncrease: false)];
+        NetherErosionModifier[] up5 = [new NetherErosionModifier(NetherErosionOperation.Addition, 5, isIncrease: true)];
+        NetherEffect[] keyOption =
+        [
+            new NetherEffect(NetherEffectKind.TreasureKeyUsed, 1),
+            new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 11 },
+        ];
+        NetherEffect[] hpOption =
+        [
+            new NetherEffect(NetherEffectKind.Damage, 800),
+            new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 11 },
+        ];
+        NetherEffect[] restOption = [new NetherEffect(NetherEffectKind.Heal, 300)];
+        NetherEffect[] erosionOption =
+        [
+            new NetherEffect(NetherEffectKind.Erosion, 90),
+            new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 11 },
+        ];
+
+        // Nether2: zero-erosion options never apply 130024 (-5) or 140024 (+5) on /event/update.
+        Assert.Equal(40, policy.ProjectEffects(40, keyOption, down5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(40, policy.ProjectEffects(40, keyOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(40, policy.ProjectEffects(40, hpOption, down5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(40, policy.ProjectEffects(40, hpOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(40, policy.ProjectEffects(40, restOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+
+        // Nether2: direct erosion options still apply modifiers normally.
+        Assert.Equal(85, policy.ProjectEffects(0, erosionOption, down5, 99, false, NetherRunKind.Nether2, 0).ProjectedErosion);
+        Assert.Equal(95, policy.ProjectEffects(0, erosionOption, up5, 99, false, NetherRunKind.Nether2, 0).ProjectedErosion);
+
+        // Nether2: unknown modifier metadata still fails closed even on zero-erosion options.
+        NetherErosionProjection unknownMod = policy.ProjectEffects(
+            40,
+            keyOption,
+            [new NetherErosionModifier(NetherErosionOperation.Addition, 5, isIncrease: false, known: false, orderKnown: false)],
+            99,
+            false,
+            NetherRunKind.Nether2,
+            40
+        );
+        Assert.False(unknownMod.IsAllowed);
+        Assert.Equal(NetherPauseReason.UnknownEffect, unknownMod.PauseReason);
+
+        // Nether1: preserves proven live Recovery Heal(300) + 30000 (-5) behavior (20 -> 15).
+        NetherErosionProjection n1Rest = policy.ProjectEffects(20, restOption, down5, 90, false, NetherRunKind.Nether1, 20);
+        Assert.True(n1Rest.IsAllowed);
+        Assert.Equal(15, n1Rest.ProjectedErosion);
+    }
 }

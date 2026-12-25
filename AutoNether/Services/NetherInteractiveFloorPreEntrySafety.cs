@@ -171,6 +171,18 @@ internal sealed record NetherInteractiveFloorPreEntrySafetyInput(
     public int MaxErosionPoint { get; init; }
     public int DifficultyErosionBonus { get; init; }
     /// <summary>
+    /// True when this floor is already the player's current node (e.g., an already-open
+    /// recovered interactive popup where <c>/nether/floor/select</c> entry erosion has already
+    /// been applied). Prevents double-counting <see cref="DifficultyErosionBonus"/>.
+    /// </summary>
+    public bool IsAlreadyEnteredFloor { get; init; }
+    /// <summary>
+    /// Optional snapshot-scoped active code erosion projection. When supplied, pre-entry option
+    /// selection evaluates under the same conservative entry bounds and erosion modifiers used by
+    /// route safety, popup commitment binding, and live popup dispatch.
+    /// </summary>
+    public NetherActiveCodeErosionProjection? ActiveCodeErosion { get; init; }
+    /// <summary>
     /// Optional authoritative semantic provider. The native capture currently supplies no
     /// provider because its item/battle rows expose only raw fields; absent or ambiguous evidence
     /// leaves the dependent option Unknown.
@@ -395,8 +407,16 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
     {
         if (input == null)
             throw new ArgumentNullException(nameof(input));
-        if (!TryCreateSnapshot(input, out NetherSnapshot? snapshot, out NetherInteractiveFloorPreEntrySafetyResult? invalid))
+        if (!TryCreateSnapshot(
+                input,
+                out NetherSnapshot? snapshot,
+                out IReadOnlyList<NetherErosionModifier> erosionModifiers,
+                out IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers,
+                out NetherInteractiveFloorPreEntrySafetyResult? invalid
+            ))
+        {
             return invalid!;
+        }
         if (!TryValidateFloorMaster(input, out NetherInteractiveFloorPreEntrySafetyResult? boundsFailure))
             return boundsFailure!;
 
@@ -404,10 +424,25 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         {
             NetherFloorNodeType.Event
                 or NetherFloorNodeType.Roulette
-                or NetherFloorNodeType.GreedAltar => EvaluatePossibleEventRows(input, snapshot!),
-            NetherFloorNodeType.Recovery => EvaluatePossibleEventRows(input, snapshot!),
+                or NetherFloorNodeType.GreedAltar => EvaluatePossibleEventRows(
+                    input,
+                    snapshot!,
+                    erosionModifiers,
+                    alternateErosionModifiers
+                ),
+            NetherFloorNodeType.Recovery => EvaluatePossibleEventRows(
+                input,
+                snapshot!,
+                erosionModifiers,
+                alternateErosionModifiers
+            ),
             NetherFloorNodeType.Shop => EvaluateShopOff(input),
-            NetherFloorNodeType.Treasure => EvaluatePossibleEventRows(input, snapshot!),
+            NetherFloorNodeType.Treasure => EvaluatePossibleEventRows(
+                input,
+                snapshot!,
+                erosionModifiers,
+                alternateErosionModifiers
+            ),
             _ => NetherInteractiveFloorPreEntrySafetyResult.Pause(
                 NetherPauseReason.UnknownFloor,
                 "unsupported-interactive-floor-kind:" + ((int)input.FloorKind).ToString(CultureInfo.InvariantCulture)
@@ -418,10 +453,14 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
     private static bool TryCreateSnapshot(
         NetherInteractiveFloorPreEntrySafetyInput input,
         out NetherSnapshot? snapshot,
+        out IReadOnlyList<NetherErosionModifier> erosionModifiers,
+        out IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers,
         out NetherInteractiveFloorPreEntrySafetyResult? failure
     )
     {
         snapshot = null;
+        erosionModifiers = Array.Empty<NetherErosionModifier>();
+        alternateErosionModifiers = null;
         failure = null;
         if (input.Settings == null)
         {
@@ -447,15 +486,66 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             return false;
         }
 
+        NetherSafetyErosionModifiers safetyModifiers = new(
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>(),
+            Array.Empty<NetherErosionModifier>()
+        );
+        if (input.ActiveCodeErosion != null)
+        {
+            if (!Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
+                    input.ActiveCodeErosion,
+                    out safetyModifiers,
+                    out string modifierError
+                ))
+            {
+                failure = Unknown("interactive-active-code-erosion:" + modifierError);
+                return false;
+            }
+            erosionModifiers = safetyModifiers.Confirmed;
+            alternateErosionModifiers = safetyModifiers.OptionalCategory.Count > 0
+                ? safetyModifiers.Confirmed.Concat(safetyModifiers.OptionalCategory).ToArray()
+                : null;
+        }
+
         int effectiveErosion;
         try
         {
             // Live Nether2 /nether/floor/select applies DifficultyErosionBonus before the popup
             // opens; evaluate option eligibility and erosion deltas from the post-entry erosion
             // so pre-entry selection agrees with live popup dispatch and commitment binding.
-            effectiveErosion = input.RunKind == NetherRunKind.Nether2 && input.DifficultyErosionBonus > 0
-                ? checked(input.CurrentErosion.Value + input.DifficultyErosionBonus)
-                : input.CurrentErosion.Value;
+            // Already-entered floors (e.g., recovered popups on CurrentNodeId) already include
+            // entry erosion in CurrentErosion and must not add DifficultyErosionBonus again.
+            if (!input.IsAlreadyEnteredFloor
+                && input.RunKind == NetherRunKind.Nether2
+                && input.DifficultyErosionBonus > 0)
+            {
+                if (input.ActiveCodeErosion != null)
+                {
+                    if (!Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
+                            input.RunKind,
+                            input.CurrentErosion.Value,
+                            input.DifficultyErosionBonus,
+                            safetyModifiers.Confirmed,
+                            safetyModifiers.OptionalCategory,
+                            out _,
+                            out effectiveErosion
+                        ))
+                    {
+                        failure = Unknown("invalid-interactive-entry-erosion-overflow");
+                        return false;
+                    }
+                }
+                else
+                {
+                    effectiveErosion = checked(input.CurrentErosion.Value + input.DifficultyErosionBonus);
+                }
+            }
+            else
+            {
+                effectiveErosion = input.CurrentErosion.Value;
+            }
         }
         catch (OverflowException)
         {
@@ -512,7 +602,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
 
     private NetherInteractiveFloorPreEntrySafetyResult EvaluatePossibleEventRows(
         NetherInteractiveFloorPreEntrySafetyInput input,
-        NetherSnapshot snapshot
+        NetherSnapshot snapshot,
+        IReadOnlyList<NetherErosionModifier> erosionModifiers,
+        IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers
     )
     {
         if (!TryIndexEventMasters(
@@ -566,6 +658,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                     input.FloorMasterId,
                     input.FloorNodeId > 0 ? input.FloorNodeId : input.FloorMasterId,
                     input.RequireCompleteRecoveryBranchSafety,
+                    erosionModifiers,
+                    alternateErosionModifiers,
                     out int optionNumber,
                     out NetherInteractiveOptionProjection projection,
                     out IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherInteractiveOptionProjection>? rowProjections,
@@ -1291,6 +1385,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         long floorId,
         long nodeId,
         bool requireCompleteRecoveryBranchSafety,
+        IReadOnlyList<NetherErosionModifier> erosionModifiers,
+        IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers,
         out int selectedOptionNumber,
         out NetherInteractiveOptionProjection selectedProjection,
         out IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherInteractiveOptionProjection>? allProjections,
@@ -1314,9 +1410,10 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 snapshot,
                 options,
                 settings,
-                Array.Empty<NetherErosionModifier>(),
+                erosionModifiers,
                 transformHardExclusions,
-                requireCompleteBranchEvidence: true
+                requireCompleteBranchEvidence: true,
+                alternateModifiers: alternateErosionModifiers
             );
             if (completeBranchDecision.Kind != NetherEventDecisionKind.Select
                 || completeBranchDecision.StartsBattleAfterSelection)
@@ -1451,7 +1548,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 [option],
                 settings,
                 floorKind,
-                requireCompleteRecoveryBranchSafety: false
+                requireCompleteRecoveryBranchSafety: false,
+                erosionModifiers,
+                alternateErosionModifiers
             );
             if (decision.Kind != NetherEventDecisionKind.Select)
             {
@@ -1536,7 +1635,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             safeOptions,
             settings,
             floorKind,
-            requireCompleteRecoveryBranchSafety: false
+            requireCompleteRecoveryBranchSafety: false,
+            erosionModifiers,
+            alternateErosionModifiers
         );
         if (selected.Kind != NetherEventDecisionKind.Select || selected.StartsBattleAfterSelection)
         {
@@ -1887,19 +1988,36 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         IReadOnlyList<NetherEventOption> options,
         NetherAutoClimbSettings settings,
         NetherFloorNodeType floorKind,
-        bool requireCompleteRecoveryBranchSafety
+        bool requireCompleteRecoveryBranchSafety,
+        IReadOnlyList<NetherErosionModifier> erosionModifiers,
+        IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers
     ) => floorKind switch
     {
         NetherFloorNodeType.Event
             or NetherFloorNodeType.Roulette
-            or NetherFloorNodeType.GreedAltar => _eventPolicy.DecideEvent(snapshot, options, settings),
+            or NetherFloorNodeType.GreedAltar => _eventPolicy.DecideEvent(
+                snapshot,
+                options,
+                settings,
+                erosionModifiers,
+                strategyEvidence: null,
+                alternateModifiers: alternateErosionModifiers
+            ),
         NetherFloorNodeType.Recovery => DecideRecoveryOption(
             snapshot,
             options,
             settings,
-            requireCompleteRecoveryBranchSafety
+            requireCompleteRecoveryBranchSafety,
+            erosionModifiers,
+            alternateErosionModifiers
         ),
-        NetherFloorNodeType.Treasure => _eventPolicy.DecideTreasure(snapshot, options, settings),
+        NetherFloorNodeType.Treasure => _eventPolicy.DecideTreasure(
+            snapshot,
+            options,
+            settings,
+            erosionModifiers,
+            alternateErosionModifiers
+        ),
         _ => new NetherEventDecision
         {
             Kind = NetherEventDecisionKind.Pause,
@@ -1912,7 +2030,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         NetherSnapshot snapshot,
         IReadOnlyList<NetherEventOption> options,
         NetherAutoClimbSettings settings,
-        bool requireCompleteRecoveryBranchSafety
+        bool requireCompleteRecoveryBranchSafety,
+        IReadOnlyList<NetherErosionModifier> erosionModifiers,
+        IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers
     )
     {
         NetherCodeTransformHardExclusionEvidence hardExclusions =
@@ -1924,16 +2044,18 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 snapshot,
                 options,
                 settings,
-                Array.Empty<NetherErosionModifier>(),
+                erosionModifiers,
                 hardExclusions,
-                requireCompleteBranchEvidence: true
+                requireCompleteBranchEvidence: true,
+                alternateModifiers: alternateErosionModifiers
             )
             : _eventPolicy.DecideRecoveryForRouteAnalysis(
                 snapshot,
                 options,
                 settings,
-                Array.Empty<NetherErosionModifier>(),
-                hardExclusions
+                erosionModifiers,
+                hardExclusions,
+                alternateModifiers: alternateErosionModifiers
             );
     }
 

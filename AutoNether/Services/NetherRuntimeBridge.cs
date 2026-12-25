@@ -641,7 +641,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         IEnumerable? battleRows,
         long floorNodeId,
         bool canCloseShop,
-        IEnumerable? eventRelationRows = null
+        IEnumerable? eventRelationRows = null,
+        NetherActiveCodeErosionProjection? activeCodeErosion = null
     )
     {
         if (snapshot == null || settings == null || floorModel == null)
@@ -675,6 +676,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 RunKind = snapshot.RunKind,
                 MaxErosionPoint = snapshot.MaxErosionPoint,
                 DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
+                IsAlreadyEnteredFloor = floorNodeId > 0 && floorNodeId == snapshot.CurrentNodeId,
+                ActiveCodeErosion = activeCodeErosion,
                 ItemRows = itemRows,
                 BattleRows = battleRows,
                 TypedSemanticProvider = ResolveTypedSemanticProvider(snapshot),
@@ -699,7 +702,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         IEnumerable? battleRows,
         long floorNodeId,
         bool canCloseShop,
-        IEnumerable? eventRelationRows = null
+        IEnumerable? eventRelationRows = null,
+        NetherActiveCodeErosionProjection? activeCodeErosion = null
     )
     {
         if (snapshot == null || settings == null || floorModel == null || floorNodeId <= 0)
@@ -721,7 +725,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             battleRows,
             floorNodeId,
             canCloseShop,
-            eventRelationRows
+            eventRelationRows,
+            activeCodeErosion
         );
         if (!captured.IsCaptured || captured.Input == null)
         {
@@ -1476,6 +1481,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         IReadOnlyDictionary<long, NetherRecoveryBranchSafetyEvidence> recoveryBranchSafetyByPartId;
         bool requireCompleteRecoveryBranchSafety;
         NetherRankFiveKeyProcurementDecision? rankFiveKeyProcurement;
+        NetherActiveCodeErosionProjection? cachedRouteActiveCodeErosion;
         lock (_gate)
         {
             _latestInteractivePreEntryInputs = null;
@@ -1494,7 +1500,16 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             );
             requireCompleteRecoveryBranchSafety = _requireCompleteRecoveryBranchSafety;
             rankFiveKeyProcurement = _pendingRankFiveKeyProcurement;
+            cachedRouteActiveCodeErosion = _latestRouteActiveCodeErosionFingerprint == snapshot.Fingerprint
+                ? _latestRouteActiveCodeErosionProjection
+                : null;
         }
+        NetherActiveCodeErosionProjection activeCodeErosion =
+            cachedRouteActiveCodeErosion
+                ?? CaptureAndCacheRouteActiveCodeErosionProjection(
+                    snapshot.Fingerprint,
+                    snapshot.Codes
+                );
         NetherStrategyTypedSemanticProviderEvidence? typedSemanticProvider =
             ResolveTypedSemanticProvider(snapshot);
 
@@ -1590,6 +1605,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     RunKind = snapshot.RunKind,
                     MaxErosionPoint = snapshot.MaxErosionPoint,
                     DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
+                    IsAlreadyEnteredFloor = runtimeNodeId == snapshot.CurrentNodeId,
+                    ActiveCodeErosion = activeCodeErosion,
                     ItemRows = itemRows,
                     BattleRows = battleRows,
                     CommittedProcurementByOption = committedProcurement,

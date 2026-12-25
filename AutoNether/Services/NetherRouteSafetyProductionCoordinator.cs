@@ -1359,7 +1359,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherRouteHorizonStep first = steps[0];
         IReadOnlyList<NetherErosionModifier> activeModifiers = first.ErosionModifiers;
         NetherSafetyErosionModifiers safetyModifiers = default;
-        if (isNether2 && difficultyErosionBonus > 0)
+        if (isNether2)
         {
             if (!Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
                     activeCodeErosion,
@@ -1423,11 +1423,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 "recovery-branch-erosion-projection:" + projected.Detail
             );
         }
-        bool hasDirectErosionEffect = projection.ExpectedEffects.Any(effect =>
-            effect.Kind is NetherEffectKind.Erosion or NetherEffectKind.ErosionHeal);
-        int finalErosion = isNether2 && difficultyErosionBonus > 0 && !hasDirectErosionEffect
-            ? Math.Max(entryErosion, projected.ProjectedErosion)
-            : projected.ProjectedErosion;
+        int finalErosion = projected.ProjectedErosion;
         if (isNether2 && finalErosion > effectiveSoftLimit)
         {
             return new RecoveryBranchSimulation(
@@ -1715,11 +1711,32 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             || !captured.CurrentErosion.HasValue
             || captured.CurrentErosion.Value != snapshot.ErosionPoint
             || captured.DifficultyErosionBonus != snapshot.DifficultyErosionBonus
+            || (captured.IsAlreadyEnteredFloor && floor.NodeId != snapshot.CurrentNodeId)
             || !captured.CurrentNetherGold.HasValue
             || captured.CurrentNetherGold.Value != snapshot.NetherGold
             || !captured.CurrentTreasureKeys.HasValue
             || captured.CurrentTreasureKeys.Value != snapshot.TreasureKeyCount
             || captured.ActiveHpPermille == null)
+        {
+            return false;
+        }
+        if (captured.ActiveCodeErosion != null
+            && (activeCodeErosion == null
+                || !captured.ActiveCodeErosion.ErosionProjectionKnown
+                || !activeCodeErosion.ErosionProjectionKnown
+                || captured.ActiveCodeErosion.ErosionEffects == null
+                || activeCodeErosion.ErosionEffects == null
+                || captured.ActiveCodeErosion.OptionalCategoryErosionEffects == null
+                || activeCodeErosion.OptionalCategoryErosionEffects == null
+                || !string.Equals(
+                    captured.ActiveCodeErosion.CodeHash,
+                    activeCodeErosion.CodeHash,
+                    StringComparison.Ordinal
+                )
+                || !captured.ActiveCodeErosion.ErosionEffects.SequenceEqual(activeCodeErosion.ErosionEffects)
+                || !captured.ActiveCodeErosion.OptionalCategoryErosionEffects.SequenceEqual(
+                    activeCodeErosion.OptionalCategoryErosionEffects
+                )))
         {
             return false;
         }
@@ -1784,7 +1801,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             ? Math.Clamp(settings.EffectiveErosionLimit(NetherRunKind.Nether2), 1, 999) + 1
             : settings.SoftErosionLimit;
         int effectiveHard = isNether2 ? effectiveSoft : HardErosionLimit;
-        if (isNether2 && floorEntryErosion > 0)
+        if (isNether2)
         {
             if (!Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
                     snapshot.RunKind,
@@ -1828,8 +1845,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     return false;
                 foreach (NetherInteractiveOptionProjection option in safeOptions.Values)
                 {
-                    bool hasDirectErosionEffect = option.ExpectedEffects.Any(effect =>
-                        effect.Kind is NetherEffectKind.Erosion or NetherEffectKind.ErosionHeal);
                     NetherErosionProjection step2Max = _erosionPolicy.ProjectEffects(
                         maxEntryErosion,
                         option.ExpectedEffects,
@@ -1841,12 +1856,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     );
                     if (!step2Max.IsAllowed)
                         return false;
-                    // Never allow a negative modifier (e.g. 130024) to pull a neutral option
-                    // below the already-applied floor-entry erosion.
-                    int optionMax = hasDirectErosionEffect
-                        ? step2Max.ProjectedErosion
-                        : Math.Max(maxEntryErosion, step2Max.ProjectedErosion);
-                    if (optionMax > nether2Limit)
+                    if (step2Max.ProjectedErosion > nether2Limit)
                         return false;
 
                     NetherErosionProjection step2Min = _erosionPolicy.ProjectEffects(
@@ -1860,12 +1870,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     );
                     if (step2Min.PauseReason is NetherPauseReason.UnknownEffect or NetherPauseReason.InvalidConfiguration)
                         return false;
-                    int optionMin = hasDirectErosionEffect
-                        ? step2Min.ProjectedErosion
-                        : Math.Min(minEntryErosion, step2Min.ProjectedErosion);
 
-                    maxFinalErosion = Math.Max(maxFinalErosion, optionMax);
-                    minFinalErosion = Math.Min(minFinalErosion, optionMin);
+                    maxFinalErosion = Math.Max(maxFinalErosion, step2Max.ProjectedErosion);
+                    minFinalErosion = Math.Min(minFinalErosion, step2Min.ProjectedErosion);
                 }
                 if (maxFinalErosion == int.MinValue || minFinalErosion == int.MaxValue)
                     return false;
@@ -1906,12 +1913,27 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             return true;
         }
 
+        int knownModifierDelta = worstCaseProjection.ErosionDelta;
+        if (captured.ActiveCodeErosion != null
+            && floor.NodeType != NetherFloorNodeType.Shop)
+        {
+            // Pre-entry already evaluated with ActiveCodeErosion; recover the unmodified effect
+            // erosion delta so NetherFloorSafetyEvaluator does not apply erosionModifiers twice.
+            if (!TryComputeRawWorstCaseErosionDelta(
+                    capture.Safety.SafeOptionProjectionByEventId,
+                    out knownModifierDelta
+                ))
+            {
+                return false;
+            }
+        }
+
         safetyInput = new NetherFloorSafetyInput(
             CurrentErosion: snapshot.ErosionPoint,
-            // Nether1 interactive floors (and zero-bonus runs) have zero generic entry erosion.
+            // Nether1 interactive floors have zero generic entry erosion.
             FloorMinimumErosion: 0,
             FloorMaximumErosion: 0,
-            KnownModifierDelta: worstCaseProjection.ErosionDelta,
+            KnownModifierDelta: knownModifierDelta,
             Kind: NetherFloorSafetyKind.Optional,
             NodeType: floor.NodeType,
             CurrentHpPermille: expectedActiveHp,
@@ -1960,7 +1982,12 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     || option.OptionNumber != optionNumber
                     || option.ExpectedEffects == null
                     || option.ExpectedEffects.Count == 0
-                    || option.ExpectedEffects.Any(effect => !effect.Known || !effect.ContentKnown))
+                    || !NetherErosionPolicy.TrySumDirectErosionDelta(
+                        option.ExpectedEffects,
+                        out _,
+                        out _,
+                        out _
+                    ))
                 {
                     return false;
                 }
@@ -1972,6 +1999,36 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         }
 
         projection = captured;
+        return true;
+    }
+
+    private static bool TryComputeRawWorstCaseErosionDelta(
+        IReadOnlyDictionary<long, NetherInteractiveOptionProjection>? safeOptions,
+        out int worstCaseDelta
+    )
+    {
+        worstCaseDelta = 0;
+        if (safeOptions == null || safeOptions.Count == 0)
+            return false;
+        int maxDelta = int.MinValue;
+        foreach (NetherInteractiveOptionProjection option in safeOptions.Values)
+        {
+            if (option?.ExpectedEffects == null
+                || option.ExpectedEffects.Count == 0
+                || !NetherErosionPolicy.TrySumDirectErosionDelta(
+                    option.ExpectedEffects,
+                    out int optionDelta,
+                    out _,
+                    out _
+                ))
+            {
+                return false;
+            }
+            maxDelta = Math.Max(maxDelta, optionDelta);
+        }
+        if (maxDelta == int.MinValue)
+            return false;
+        worstCaseDelta = maxDelta;
         return true;
     }
 

@@ -144,50 +144,131 @@ internal sealed class NetherErosionPolicy
             throw new ArgumentNullException(nameof(effects));
         if (modifiers == null)
             throw new ArgumentNullException(nameof(modifiers));
-        if (effects.Count > 4)
-            return Pause(currentErosion, NetherPauseReason.UnknownEffect, "too-many-event-effects");
-
-        try
+        if (!TrySumDirectErosionDelta(
+                effects,
+                out int delta,
+                out bool hasDirectErosionEffect,
+                out string effectError
+            ))
         {
-            int delta = 0;
-            foreach (NetherEffect effect in effects)
+            return Pause(currentErosion, NetherPauseReason.UnknownEffect, effectError);
+        }
+
+        // In Nether2, floor-entry erosion (/nether/floor/select) already applies active
+        // erosion modifiers before the popup opens. Zero-erosion interactive options
+        // (e.g. Treasure Key/HP payments, Recovery Rest, neutral Events) have no erosion
+        // target and must not apply erosion codes (130024/140024/130001) a second time.
+        // Nether1 retains modifier projection on zero-delta effects to match proven live
+        // Nether1 Recovery behavior (30000 -5 relief across the floor transaction).
+        if (runKind == NetherRunKind.Nether2 && !hasDirectErosionEffect)
+        {
+            foreach (NetherErosionModifier modifier in modifiers)
             {
-                if (!effect.Known || !effect.ContentKnown)
-                    return Pause(currentErosion, NetherPauseReason.UnknownEffect, "unknown-event-effect");
-                delta = effect.Kind switch
-                {
-                    NetherEffectKind.Erosion => checked(delta + effect.Amount),
-                    NetherEffectKind.ErosionHeal => checked(delta - effect.Amount),
-                    NetherEffectKind.Heal or NetherEffectKind.Damage or NetherEffectKind.NetherGoldUsed
-                        or NetherEffectKind.TreasureKeyUsed or NetherEffectKind.AbyssCodeTransform
-                        or NetherEffectKind.Battle or NetherEffectKind.Item or NetherEffectKind.NetherGoldGain
-                        or NetherEffectKind.TreasureKeyGain or NetherEffectKind.AbyssCodeOffer
-                        or NetherEffectKind.AddHappeningCode or NetherEffectKind.SubHappeningCode
-                        or NetherEffectKind.SubNetherGoldRatio or NetherEffectKind.SellCode
-                        or NetherEffectKind.LimitHp or NetherEffectKind.AddRandomCode
-                        or NetherEffectKind.ToRoulette or NetherEffectKind.ToDamageCheckBattle
-                        or NetherEffectKind.ToTimeAttackBattle or NetherEffectKind.ChangeRoute
-                        or NetherEffectKind.OpaqueLotteryReward or NetherEffectKind.NoOp => delta,
-                    _ => throw new UnknownEffectException(),
-                };
+                if (!modifier.Known || !modifier.OrderKnown)
+                    return Pause(currentErosion, NetherPauseReason.UnknownEffect, "unknown-effect-order");
             }
-            return ProjectBattle(
+            return Evaluate(
                 currentErosion,
-                delta,
-                modifiers,
+                delta: 0,
                 softLimit,
                 isMandatoryBoss,
                 runKind,
-                maxErosionPointPeak
+                Math.Max(currentErosion, maxErosionPointPeak)
             );
         }
-        catch (UnknownEffectException)
+        return ProjectBattle(
+            currentErosion,
+            delta,
+            modifiers,
+            softLimit,
+            isMandatoryBoss,
+            runKind,
+            maxErosionPointPeak
+        );
+    }
+
+    /// <summary>
+    /// Single fail-closed source of truth for summing direct erosion deltas across an option's
+    /// effects. Rejects null/unknown/unrecognized/negative effects, >4 effects, and overflow.
+    /// </summary>
+    internal static bool TrySumDirectErosionDelta(
+        IReadOnlyList<NetherEffect>? effects,
+        out int delta,
+        out bool hasDirectErosionEffect,
+        out string error
+    )
+    {
+        delta = 0;
+        hasDirectErosionEffect = false;
+        error = string.Empty;
+        if (effects == null)
         {
-            return Pause(currentErosion, NetherPauseReason.UnknownEffect, "unknown-event-effect");
+            error = "unknown-event-effect";
+            return false;
+        }
+        if (effects.Count > 4)
+        {
+            error = "too-many-event-effects";
+            return false;
+        }
+
+        try
+        {
+            int sum = 0;
+            foreach (NetherEffect effect in effects)
+            {
+                if (effect == null || !effect.Known || !effect.ContentKnown || effect.Amount < 0)
+                {
+                    error = "unknown-event-effect";
+                    return false;
+                }
+                switch (effect.Kind)
+                {
+                    case NetherEffectKind.Erosion:
+                        hasDirectErosionEffect = true;
+                        sum = checked(sum + effect.Amount);
+                        break;
+                    case NetherEffectKind.ErosionHeal:
+                        hasDirectErosionEffect = true;
+                        sum = checked(sum - effect.Amount);
+                        break;
+                    case NetherEffectKind.Heal:
+                    case NetherEffectKind.Damage:
+                    case NetherEffectKind.NetherGoldUsed:
+                    case NetherEffectKind.TreasureKeyUsed:
+                    case NetherEffectKind.AbyssCodeTransform:
+                    case NetherEffectKind.Battle:
+                    case NetherEffectKind.Item:
+                    case NetherEffectKind.NetherGoldGain:
+                    case NetherEffectKind.TreasureKeyGain:
+                    case NetherEffectKind.AbyssCodeOffer:
+                    case NetherEffectKind.AddHappeningCode:
+                    case NetherEffectKind.SubHappeningCode:
+                    case NetherEffectKind.SubNetherGoldRatio:
+                    case NetherEffectKind.SellCode:
+                    case NetherEffectKind.LimitHp:
+                    case NetherEffectKind.AddRandomCode:
+                    case NetherEffectKind.ToRoulette:
+                    case NetherEffectKind.ToDamageCheckBattle:
+                    case NetherEffectKind.ToTimeAttackBattle:
+                    case NetherEffectKind.ChangeRoute:
+                    case NetherEffectKind.OpaqueLotteryReward:
+                    case NetherEffectKind.NoOp:
+                        break;
+                    default:
+                        error = "unknown-event-effect";
+                        return false;
+                }
+            }
+            delta = sum;
+            return true;
         }
         catch (OverflowException)
         {
-            return Pause(currentErosion, NetherPauseReason.UnknownEffect, "erosion-overflow");
+            delta = 0;
+            hasDirectErosionEffect = false;
+            error = "erosion-overflow";
+            return false;
         }
     }
 
@@ -265,6 +346,4 @@ internal sealed class NetherErosionPolicy
             ? softLimit is >= 1 and <= 999
             : softLimit is >= 1 and <= 99;
     private static NetherErosionProjection Pause(int projected, NetherPauseReason reason, string detail) => new(false, projected, reason, detail);
-
-    private sealed class UnknownEffectException : Exception { }
 }

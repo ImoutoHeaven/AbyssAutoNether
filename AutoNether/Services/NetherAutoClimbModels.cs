@@ -479,7 +479,16 @@ internal sealed record NetherFloorNode(
     public long NodeId { get; init; } = FloorId;
     /// <summary>Server/API floor_index (native FloorPosition), distinct from the per-level UI index.</summary>
     public int ApiFloorIndex { get; init; } = FloorIndex;
+    /// <summary>
+    /// Native <c>NetherFloorModel.IsSecretFloor</c> (static <c>MNetherFloorRestricts</c>
+    /// membership). This stays true after a secret floor unlocks and while standing on it;
+    /// <see cref="IsUnlocked"/> is the dynamic visibility and enterability gate.
+    /// </summary>
     public bool IsHidden { get; init; }
+    /// <summary>
+    /// Native <c>NetherFloorModel.IsUnlocked</c> (<c>entity.is_hidden == 0</c> or
+    /// <c>UnlockFloor()</c>), the sole dynamic visibility/accessibility flag.
+    /// </summary>
     public bool IsUnlocked { get; init; }
     public IReadOnlyList<long> PreviousFloorIds { get; init; } = Array.Empty<long>();
     public int RewardTier { get; init; }

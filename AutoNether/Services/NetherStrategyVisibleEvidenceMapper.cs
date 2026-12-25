@@ -419,9 +419,13 @@ internal static class NetherStrategyVisibleEvidenceMapper
         NetherStrategySemanticTierLookup semanticTiers =
             NetherStrategySemanticTierLookup.Create(request.TypedSemanticProvider);
 
+        // Native NetherFloorModel.IsSecretFloor (mapped to IsHidden) stays true after a
+        // secret floor unlocks; IsUnlocked is the sole dynamic visibility gate.
+        NetherFloorNode[] visibleFloors = request.Floors
+            .Where(floor => floor != null && floor.IsUnlocked)
+            .ToArray();
         var rows = new List<NetherStrategyVisibleContentRow>();
-        foreach (NetherFloorNode floor in request.Floors.Where(floor =>
-            floor != null && floor.IsUnlocked && !floor.IsHidden))
+        foreach (NetherFloorNode floor in visibleFloors)
         {
             switch (floor.NodeType)
             {
@@ -467,7 +471,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
         }
 
         return NetherStrategyVisibleEvidenceCaptureResult.Success(
-            new NetherStrategyVisibleMapEvidence(request.Floors.ToArray(), rows)
+            new NetherStrategyVisibleMapEvidence(visibleFloors, rows)
         );
     }
 

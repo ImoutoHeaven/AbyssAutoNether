@@ -675,14 +675,16 @@ internal sealed class NetherEventPolicy
         IReadOnlyList<NetherEventOption> options,
         NetherAutoClimbSettings settings,
         IReadOnlyList<NetherErosionModifier> modifiers,
-        NetherCodeTransformHardExclusionEvidence hardExclusions
+        NetherCodeTransformHardExclusionEvidence hardExclusions,
+        IReadOnlyList<NetherErosionModifier>? alternateModifiers = null
     ) => DecideRecovery(
         snapshot,
         options,
         settings,
         modifiers,
         hardExclusions,
-        requireCompleteBranchEvidence: false
+        requireCompleteBranchEvidence: false,
+        alternateModifiers: alternateModifiers
     );
 
     public NetherEventDecision DecideRecovery(

@@ -811,6 +811,88 @@ public sealed class NetherStrategyEvidenceMapperTests
         Assert.Equal(0, resource.ContentId);
     }
 
+    [Fact]
+    public void MapVisible_retains_unlocked_secret_floor_and_rejects_locked_secret_floor_rows_with_audit_detail()
+    {
+        var unlockedSecret = new NetherFloorNode(832, 17, 4, NetherFloorNodeType.Treasure)
+        {
+            NodeId = 77309411333,
+            ApiFloorIndex = 4,
+            IsHidden = true,
+            IsUnlocked = true,
+        };
+        var lockedSecret = new NetherFloorNode(901, 27, 4, NetherFloorNodeType.Treasure)
+        {
+            NodeId = 120259084293,
+            ApiFloorIndex = 4,
+            IsHidden = true,
+            IsUnlocked = false,
+        };
+        NetherSnapshot snapshot = Snapshot() with
+        {
+            CurrentFloorId = 832,
+            CurrentNodeId = unlockedSecret.NodeId,
+            FloorLevel = 17,
+            Floors = [unlockedSecret, lockedSecret],
+        };
+
+        NetherStrategyVisibleContentRow unlockedRow = new(
+            NetherStrategyVisibleContentKind.Treasure,
+            unlockedSecret.NodeId,
+            716,
+            716
+        )
+        {
+            MapFloorMasterId = 832,
+            EventId = 716,
+        };
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(Identity(snapshot), snapshot)
+            {
+                VisibleMap = new NetherStrategyVisibleMapEvidence(snapshot.Floors, [unlockedRow]),
+            }
+        );
+
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        Assert.True(mapped.Package!.VisibleMap.IsKnown, mapped.Package.VisibleMap.UnknownReason);
+        NetherFloorNode retained = Assert.Single(mapped.Package.VisibleMap.Value!.Floors);
+        Assert.Equal(unlockedSecret.NodeId, retained.NodeId);
+        Assert.True(retained.IsHidden);
+        Assert.True(retained.IsUnlocked);
+        Assert.True(mapped.Package.EvidenceAudit.VisibleMapEvidenceKnown);
+        Assert.Equal("known:1:1", mapped.Package.EvidenceAudit.VisibleMapEvidenceDetail);
+        NetherDetailedAuditField[] header = NetherStrategyAuditFormatting.Context(
+            mapped.Package.EvidenceAudit,
+            snapshot.Fingerprint
+        );
+        Assert.Contains(header, f => f.Name == "visibleMapEvidenceKnown" && f.Value == "True");
+        Assert.Contains(header, f => f.Name == "visibleMapEvidenceDetail" && f.Value == "known:1:1");
+
+        // A content row targeting a still-locked secret floor must still fail closed.
+        NetherStrategyVisibleContentRow lockedRow = new(
+            NetherStrategyVisibleContentKind.Treasure,
+            lockedSecret.NodeId,
+            716,
+            716
+        )
+        {
+            MapFloorMasterId = 901,
+            EventId = 716,
+        };
+        NetherStrategyEvidenceMapResult lockedMapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(Identity(snapshot), snapshot)
+            {
+                VisibleMap = new NetherStrategyVisibleMapEvidence(snapshot.Floors, [unlockedRow, lockedRow]),
+            }
+        );
+
+        Assert.True(lockedMapped.IsMapped, lockedMapped.Detail);
+        Assert.False(lockedMapped.Package!.VisibleMap.IsKnown);
+        Assert.Equal("invalid-visible-content-row", lockedMapped.Package.VisibleMap.UnknownReason);
+        Assert.False(lockedMapped.Package.EvidenceAudit.VisibleMapEvidenceKnown);
+        Assert.Equal("invalid-visible-content-row", lockedMapped.Package.EvidenceAudit.VisibleMapEvidenceDetail);
+    }
+
     private static NetherCodeState Code(long id, NetherCodeFamily family, int amount) =>
         new(id, family, 1)
         {

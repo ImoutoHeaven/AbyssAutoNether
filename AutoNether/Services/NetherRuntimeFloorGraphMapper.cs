@@ -16,7 +16,9 @@ internal sealed record NetherRuntimeFloorRaw(
     NetherFloorNodeType NodeType
 )
 {
+    /// <summary>Native <c>NetherFloorModel.IsSecretFloor</c> (static restriction-table membership).</summary>
     public bool IsHidden { get; init; }
+    /// <summary>Native <c>NetherFloorModel.IsUnlocked</c> (dynamic visibility/accessibility flag).</summary>
     public bool IsUnlocked { get; init; }
     public IReadOnlyList<long> PreviousMasterFloorIds { get; init; } = Array.Empty<long>();
     public int RewardTier { get; init; }

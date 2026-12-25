@@ -5115,6 +5115,147 @@ public class NetherAutoClimbControllerEndToEndTests
         }
     }
 
+    [Fact]
+    public void Production_controller_advances_from_unlocked_secret_treasure_floor_without_visible_vector_pause()
+    {
+        var currentSecretTreasure = new NetherFloorNode(832, 1, 0, NetherFloorNodeType.Treasure)
+        {
+            NodeId = 1001,
+            ApiFloorIndex = 0,
+            IsHidden = true,
+            IsUnlocked = true,
+        };
+        var nextSafeBattle = new NetherFloorNode(819, 2, 0, NetherFloorNodeType.MiniBoss)
+        {
+            NodeId = 1002,
+            ApiFloorIndex = 0,
+            IsUnlocked = true,
+            PreviousFloorIds = [currentSecretTreasure.NodeId],
+        };
+        var terminalBoss = new NetherFloorNode(846, 10, 0, NetherFloorNodeType.Boss)
+        {
+            NodeId = 1003,
+            ApiFloorIndex = 0,
+            IsUnlocked = true,
+            PreviousFloorIds = [nextSafeBattle.NodeId],
+        };
+        NetherFloorNode[] floors = [currentSecretTreasure, nextSafeBattle, terminalBoss];
+        NetherSnapshot secretFloorSnapshot = new()
+        {
+            Status = NetherSessionStatus.Play,
+            RunKind = NetherRunKind.Nether2,
+            NetherId = 2,
+            MapId = 2,
+            CurrentFloorId = 832,
+            CurrentNodeId = currentSecretTreasure.NodeId,
+            FloorLevel = 1,
+            MasterMaxFloorLevel = 30,
+            MaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = [10, 20, 30],
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            AvailableDifficultyLevels = [1],
+            ErosionPoint = 20,
+            MaxErosionPoint = 20,
+            TicketCount = 5,
+            TreasureKeyCount = 0,
+            NetherGold = 917,
+            Characters = [new NetherCharacterState(1, 1000, true)],
+            Floors = floors,
+            CharacterHpHash = "1:1000:1",
+            CodeHash = "nether-codes:none",
+            MapHash = "secret-treasure-832",
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = secretFloorSnapshot,
+            RouteSafetyOverride = new NetherRuntimeRouteSafetyData
+            {
+                FloorBoundsByFloorId = floors.ToDictionary(
+                    floor => floor.NodeId,
+                    floor => new NetherFloorMasterBounds(floor.FloorId, 0, 10000000, true, string.Empty)
+                ),
+                ActivePartyHp = NetherRouteSafetyHpTestEvidence.Single(1, 1000),
+                ActiveCodeErosion = new NetherActiveCodeErosionProjection
+                {
+                    ErosionProjectionKnown = true,
+                    CodeHash = "nether-codes:none",
+                    ErosionEffects = Array.Empty<NetherCodeEffect>(),
+                },
+                ResearchIncomplete = false,
+            },
+            VisibleMapFactory = snapshot =>
+            {
+                NetherStrategyVisibleEvidenceCaptureResult captured = NetherStrategyVisibleEvidenceMapper.Map(
+                    new NetherStrategyVisibleEvidenceCaptureRequest(
+                        snapshot.Floors,
+                        [
+                            new NetherStrategyBattleMasterRow(321, 819, 3, 183, 1000),
+                            new NetherStrategyBattleMasterRow(325, 846, 2, 187, 1000),
+                        ],
+                        [],
+                        [new NetherFloorEventMasterRow(716, 37, 1, 2000, 2001, 2002, 0) { Type = 3 }],
+                        [
+                            new NetherFloorEventPartMasterRow(2000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+                            new NetherFloorEventPartMasterRow(2001, 2, 800, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+                            new NetherFloorEventPartMasterRow(2002, 3, 90, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 11, LotteryAmount = 1 },
+                        ],
+                        []
+                    )
+                    {
+                        UsesCurrentNativeTreasureEventAuthority = true,
+                        ExtendIdByNodeId = new Dictionary<long, long> { [currentSecretTreasure.NodeId] = 716 },
+                    }
+                );
+                Assert.True(captured.IsSuccess, captured.Detail);
+                NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+                    new NetherStrategyEvidenceMapRequest(
+                        new NetherStrategyEvidenceIdentity(1, 1, 1, snapshot.Fingerprint),
+                        snapshot
+                    )
+                    {
+                        VisibleMap = captured.Evidence,
+                    }
+                );
+                Assert.True(mapped.IsMapped, mapped.Detail);
+                Assert.True(mapped.Package!.VisibleMap.IsKnown, mapped.Package.VisibleMap.UnknownReason);
+                return mapped.Package.VisibleMap.Value;
+            },
+            FloorSelectionDispatchSnapshot = secretFloorSnapshot with
+            {
+                Status = NetherSessionStatus.Battle,
+                CurrentFloorId = 819,
+                CurrentNodeId = nextSafeBattle.NodeId,
+                FloorLevel = 2,
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+            NetherAutoClimbController.Update();
+
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            NetherPlannedAction started = Assert.Single(bridge.NativeActions);
+            Assert.Equal(NetherActionKind.SelectFloor, started.Kind);
+            Assert.Equal(nextSafeBattle.FloorId, started.FloorId);
+            Assert.Equal(nextSafeBattle.FloorLevel, started.FloorLevel);
+            Assert.Equal(nextSafeBattle.ApiFloorIndex, started.FloorIndex);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
     private static void Pump(int updates)
     {
         for (int index = 0; index < updates; index++)
@@ -6856,8 +6997,9 @@ public class NetherAutoClimbControllerEndToEndTests
             NetherSnapshot snapshot
         )
         {
+            NetherFloorNode[] visibleFloors = snapshot.Floors.Where(node => node.IsUnlocked).ToArray();
             var rows = new List<NetherStrategyVisibleContentRow>();
-            foreach (NetherFloorNode floor in snapshot.Floors.Where(node => node.IsUnlocked && !node.IsHidden))
+            foreach (NetherFloorNode floor in visibleFloors)
             {
                 switch (floor.NodeType)
                 {
@@ -6959,7 +7101,7 @@ public class NetherAutoClimbControllerEndToEndTests
                         break;
                 }
             }
-            return new NetherStrategyVisibleMapEvidence(snapshot.Floors.ToArray(), rows);
+            return new NetherStrategyVisibleMapEvidence(visibleFloors, rows);
         }
 
         internal static NetherRuntimeInteractivePreEntryInputsResult CompleteInteractivePreEntry(
@@ -6971,7 +7113,6 @@ public class NetherAutoClimbControllerEndToEndTests
             var entries = new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>();
             foreach (NetherFloorNode floor in snapshot.Floors.Where(node =>
                 node.IsUnlocked
-                && !node.IsHidden
                 && node.NodeType is NetherFloorNodeType.Event
                     or NetherFloorNodeType.Recovery
                     or NetherFloorNodeType.Shop
@@ -7074,6 +7215,8 @@ public class NetherAutoClimbControllerEndToEndTests
                     FloorNodeId = floor.NodeId,
                     CurrentCodes = snapshot.Codes,
                     CodeCapacity = snapshot.CodeCapacity,
+                    RunKind = snapshot.RunKind,
+                    DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
                     RecoveryBranchSafetyByPartId = isRecovery
                         ? CompleteRecoveryBranchProofs(partId, partId + 1, partId + 2, settings)
                         : new Dictionary<long, NetherRecoveryBranchSafetyEvidence>(),

@@ -2065,6 +2065,288 @@ public class NetherRouteSafetyProductionCoordinatorTests
             new FakeNetherModel(new FakePartyModel(characters))
         );
 
+    [Fact]
+    public void Nether1_interactive_capture_with_active_code_erosion_applies_30000_once_and_rejects_unknown_effect()
+    {
+        NetherFloorNode start = Floor(1, 1, NetherFloorNodeType.Battle);
+        NetherFloorNode recovery = Floor(2, 2, NetherFloorNodeType.Recovery, previous: [1L]);
+        NetherFloorNode boss = Floor(3, 3, NetherFloorNodeType.Boss, previous: [2L]);
+        NetherAutoClimbSettings settings = new() { SoftErosionLimit = 70 };
+        NetherActiveCodeErosionProjection code30000 = new()
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "nether1-30000-minus5",
+            ErosionEffects = [new NetherCodeEffect(30000, NetherCodeEffectKind.ErosionAdditionDown, 5)],
+        };
+        NetherSnapshot snapshot = SnapshotWithHp(erosion: 40, hpPermille: 1000, start, recovery, boss) with
+        {
+            CodeHash = code30000.CodeHash,
+        };
+        NetherFloorEventMasterRow[] eventRows = [new(100, 2, 1, 1001, 0, 0, 0) { Type = 2 }];
+        NetherFloorEventPartMasterRow[] partRows = [new(1001, 1, 300, 0, 0, 0, 0, 0, 0, 0)];
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Recovery,
+            2,
+            [new NetherFloorMasterBoundsRow(2, 0, 10000000)],
+            eventRows,
+            partRows,
+            snapshot.ErosionPoint,
+            [1000],
+            snapshot.NetherGold,
+            snapshot.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = 2,
+            ActiveCodeErosion = code30000,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult safety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(safety.IsSafe, safety.Detail);
+        Assert.Equal(-5, safety.WorstCaseProjection!.Value.ErosionDelta);
+
+        NetherRuntimeRouteSafetyData runtime = new()
+        {
+            FloorBoundsByFloorId = new Dictionary<long, NetherFloorMasterBounds>
+            {
+                [1] = new(1, 0, 0, true, string.Empty),
+                [2] = new(2, 0, 0, true, string.Empty),
+                [3] = new(3, 5, 5, true, string.Empty),
+            },
+            ActivePartyHp = RuntimeHp(new FakePartyCharacter(1, 1.0, true)),
+            ActiveCodeErosion = code30000,
+        };
+        NetherRuntimeInteractivePreEntryInputsResult validInteractive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [2] = new() { IsCaptured = true, Input = preEntryInput, Safety = safety },
+                },
+                snapshot.Fingerprint
+            );
+
+        NetherProductionRouteSafetyPlan validPlan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            effectiveMaximumDepth: 3,
+            settings,
+            runtime,
+            validInteractive
+        );
+        Assert.True(validPlan.Context.KnownNodeByFloorId[2]);
+        Assert.True(validPlan.Context.HardSafeByFloorId[2]);
+        // 30000 (-5) must apply exactly once (-5), never double-applied (-10).
+        Assert.Equal(-5, validPlan.Context.ProjectedErosionDeltaByFloorId[2]);
+
+        // Unknown effect in SafeOptionProjectionByEventId must fail closed via TrySumDirectErosionDelta.
+        NetherInteractiveOptionProjection unknownEffectProjection =
+            safety.SafeOptionProjectionByEventId[100] with
+            {
+                ExpectedEffects = [new NetherEffect(NetherEffectKind.Unknown, 0)],
+            };
+        NetherInteractiveFloorPreEntrySafetyResult tamperedSafety = safety with
+        {
+            SafeOptionProjectionByEventId = new Dictionary<long, NetherInteractiveOptionProjection>
+            {
+                [100] = unknownEffectProjection,
+            },
+        };
+        NetherRuntimeInteractivePreEntryInputsResult unknownInteractive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [2] = new() { IsCaptured = true, Input = preEntryInput, Safety = tamperedSafety },
+                },
+                snapshot.Fingerprint
+            );
+        NetherProductionRouteSafetyPlan unknownPlan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            effectiveMaximumDepth: 3,
+            settings,
+            runtime,
+            unknownInteractive
+        );
+        Assert.False(unknownPlan.Context.KnownNodeByFloorId[2]);
+    }
+
+    [Theory]
+    [InlineData(true, false)]  // Null OptionalCategoryErosionEffects on runtime ActiveCodeErosion
+    [InlineData(false, true)]  // Null ErosionEffects on captured ActiveCodeErosion
+    public void Interactive_capture_with_null_active_code_modifier_lists_fails_closed_without_throwing(
+        bool nullRuntimeOptional,
+        bool nullCapturedEffects
+    )
+    {
+        NetherFloorNode start = Floor(1, 1, NetherFloorNodeType.Battle);
+        NetherFloorNode recovery = Floor(2, 2, NetherFloorNodeType.Recovery, previous: [1L]);
+        NetherFloorNode boss = Floor(3, 3, NetherFloorNodeType.Boss, previous: [2L]);
+        NetherAutoClimbSettings settings = new();
+        NetherActiveCodeErosionProjection validCode = new()
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "code-null-list-test",
+            ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            OptionalCategoryErosionEffects = Array.Empty<NetherCodeEffect>(),
+        };
+        NetherSnapshot snapshot = SnapshotWithHp(erosion: 40, hpPermille: 1000, start, recovery, boss) with
+        {
+            CodeHash = validCode.CodeHash,
+        };
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Recovery,
+            2,
+            [new NetherFloorMasterBoundsRow(2, 0, 10000000)],
+            [new NetherFloorEventMasterRow(100, 2, 1, 1001, 0, 0, 0) { Type = 2 }],
+            [new NetherFloorEventPartMasterRow(1001, 1, 300, 0, 0, 0, 0, 0, 0, 0)],
+            snapshot.ErosionPoint,
+            [1000],
+            snapshot.NetherGold,
+            snapshot.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = 2,
+            ActiveCodeErosion = validCode,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult safety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(safety.IsSafe, safety.Detail);
+
+        NetherInteractiveFloorPreEntrySafetyInput testedInput = nullCapturedEffects
+            ? preEntryInput with
+            {
+                ActiveCodeErosion = validCode with { ErosionEffects = null! },
+            }
+            : preEntryInput;
+        NetherActiveCodeErosionProjection runtimeCode = nullRuntimeOptional
+            ? validCode with { OptionalCategoryErosionEffects = null! }
+            : validCode;
+
+        NetherProductionRouteSafetyPlan plan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            effectiveMaximumDepth: 3,
+            settings,
+            new NetherRuntimeRouteSafetyData
+            {
+                FloorBoundsByFloorId = new Dictionary<long, NetherFloorMasterBounds>
+                {
+                    [1] = new(1, 0, 0, true, string.Empty),
+                    [2] = new(2, 0, 0, true, string.Empty),
+                    [3] = new(3, 5, 5, true, string.Empty),
+                },
+                ActivePartyHp = RuntimeHp(new FakePartyCharacter(1, 1.0, true)),
+                ActiveCodeErosion = runtimeCode,
+            },
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [2] = new() { IsCaptured = true, Input = testedInput, Safety = safety },
+                },
+                snapshot.Fingerprint
+            )
+        );
+        Assert.False(plan.Context.KnownNodeByFloorId[2]);
+    }
+
+    [Fact]
+    public void Future_interactive_floor_with_stale_is_already_entered_floor_flag_fails_closed()
+    {
+        NetherFloorNode start = Floor(1, 1, NetherFloorNodeType.Battle);
+        NetherFloorNode treasure = Floor(2, 2, NetherFloorNodeType.Treasure, previous: [1L]);
+        NetherFloorNode boss = Floor(3, 3, NetherFloorNodeType.Boss, previous: [2L]);
+        NetherAutoClimbSettings settings = new()
+        {
+            Nether2MaxErosionLimit = 99,
+            Nether2TreasureMode = NetherTreasureMode.Avoid,
+        };
+        // Use erosion=40 so entry+bonus (45 <= 99) is otherwise legal; only the IsAlreadyEnteredFloor
+        // parity guard rejects the stale capture.
+        NetherSnapshot snapshot = SnapshotWithHp(erosion: 40, hpPermille: 1000, start, treasure, boss) with
+        {
+            RunKind = NetherRunKind.Nether2,
+            MapId = 2,
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            MaxErosionPoint = 40,
+            TreasureKeyCount = 1,
+        };
+        var freshInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Treasure,
+            2,
+            [new NetherFloorMasterBoundsRow(2, 0, 10000000)],
+            [new NetherFloorEventMasterRow(715, 2, 1, 1000, 0, 0, 0) { Type = 3 }],
+            [new NetherFloorEventPartMasterRow(1000, 6, 1, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 10, LotteryAmount = 1 }],
+            snapshot.ErosionPoint,
+            [1000],
+            snapshot.NetherGold,
+            snapshot.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = 2,
+            FloorExtendId = 715,
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = 40,
+            DifficultyErosionBonus = 5,
+            IsAlreadyEnteredFloor = false,
+        };
+        NetherInteractiveFloorPreEntrySafetyInput staleInput = freshInput with
+        {
+            // Stale flag on a future node (NodeId 2 != CurrentNodeId 1) bypassed DifficultyErosionBonus during pre-entry.
+            IsAlreadyEnteredFloor = true,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult freshSafety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(freshInput);
+        NetherInteractiveFloorPreEntrySafetyResult staleSafety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(staleInput);
+        Assert.True(freshSafety.IsSafe, freshSafety.Detail);
+        Assert.True(staleSafety.IsSafe, staleSafety.Detail);
+
+        var runtime = new NetherRuntimeRouteSafetyData
+        {
+            FloorBoundsByFloorId = new Dictionary<long, NetherFloorMasterBounds>
+            {
+                [1] = new(1, 0, 0, true, string.Empty),
+                [2] = new(2, 0, 0, true, string.Empty),
+                [3] = new(3, 5, 5, true, string.Empty),
+            },
+            ActivePartyHp = RuntimeHp(new FakePartyCharacter(1, 1.0, true)),
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = snapshot.CodeHash,
+            },
+        };
+        NetherProductionRouteSafetyPlan freshPlan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            effectiveMaximumDepth: 3,
+            settings,
+            runtime,
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [2] = new() { IsCaptured = true, Input = freshInput, Safety = freshSafety },
+                },
+                snapshot.Fingerprint
+            )
+        );
+        Assert.True(freshPlan.Context.KnownNodeByFloorId[2]);
+
+        NetherProductionRouteSafetyPlan stalePlan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            effectiveMaximumDepth: 3,
+            settings,
+            runtime,
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [2] = new() { IsCaptured = true, Input = staleInput, Safety = staleSafety },
+                },
+                snapshot.Fingerprint
+            )
+        );
+        Assert.False(stalePlan.Context.KnownNodeByFloorId[2]);
+    }
+
     private sealed class FakeNetherModel
     {
         public FakeNetherModel(FakePartyModel partyModel) => PartyModel = partyModel;
