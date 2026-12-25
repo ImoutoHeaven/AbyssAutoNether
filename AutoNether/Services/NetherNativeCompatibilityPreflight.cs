@@ -151,6 +151,13 @@ internal static class NetherNativeBindingCatalog
         UniTask
     );
 
+    public static NetherInteropPatchBinding CodeMaxLevel { get; } = Static(
+        NetherUtilityType,
+        "GetNetherCodeMaxLevel",
+        new[] { "System.Int64" },
+        "System.Int32"
+    );
+
     public static NetherInteropPatchBinding ReadOnlySync { get; } = Static(
         NetherReadOnlyReconcileNativeBinding.DataStoreTypeName,
         NetherReadOnlyReconcileNativeBinding.SyncDescriptor
@@ -320,6 +327,7 @@ internal static class NetherNativeBindingCatalog
                 FloorEventSequence,
                 FloorEventSequenceStateMachineMoveNext,
                 StartRun,
+                CodeMaxLevel,
                 ReadOnlySync,
                 FloorClick,
                 EventExecute,

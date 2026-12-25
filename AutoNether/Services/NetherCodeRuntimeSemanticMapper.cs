@@ -1,5 +1,7 @@
 #nullable enable
 
+using System;
+
 namespace AutoNether.Services;
 
 /// <summary>
@@ -97,6 +99,58 @@ internal static class NetherCodeRuntimeSemanticMapper
             IsHappening = isHappening,
             MaxLevel = maxLevel < 1 ? 1 : maxLevel,
         };
+    }
+
+    /// <summary>
+    /// Resolves a Nether code's authoritative playable maximum level via native
+    /// <c>Project.Nether.NetherUtility.GetNetherCodeMaxLevel</c>. As of the Dec 25 build
+    /// (RVA 0x5326DA0), <c>m_nether_code_level_effects</c> contains an extra sentinel row at
+    /// <c>M+1</c> for every code and native <c>GetNetherCodeMaxLevel</c> returns
+    /// <c>Math.Max(1, MNetherCodeLevelEffectsExtensions.GetMaxLevel(rows, codeId) - 1)</c>.
+    /// When level-effect rows exist for <paramref name="codeId"/>, any missing, non-positive,
+    /// or throwing native result fails closed rather than guessing from raw master rows.
+    /// </summary>
+    public static bool TryResolveMaxLevel(
+        long codeId,
+        bool hasLevelEffectRows,
+        Func<long, int>? nativeGetMaxLevel,
+        out int maxLevel,
+        out string error
+    )
+    {
+        maxLevel = 0;
+        error = string.Empty;
+        if (codeId <= 0)
+        {
+            error = "invalid-nether-code-id";
+            return false;
+        }
+        if (!hasLevelEffectRows)
+        {
+            maxLevel = 1;
+            return true;
+        }
+        if (nativeGetMaxLevel == null)
+        {
+            error = "missing-native-code-max-level-resolver:" + codeId;
+            return false;
+        }
+        try
+        {
+            int resolved = nativeGetMaxLevel(codeId);
+            if (resolved < 1)
+            {
+                error = "invalid-native-code-max-level:" + codeId + ":" + resolved;
+                return false;
+            }
+            maxLevel = resolved;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "native-code-max-level-exception:" + codeId + ":" + ex.GetType().Name;
+            return false;
+        }
     }
 
     public static bool RequiresBoundedSemanticAudit(NetherCodeCandidate candidate) =>

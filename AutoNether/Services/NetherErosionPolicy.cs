@@ -147,35 +147,16 @@ internal sealed class NetherErosionPolicy
         if (!TrySumDirectErosionDelta(
                 effects,
                 out int delta,
-                out bool hasDirectErosionEffect,
                 out string effectError
             ))
         {
             return Pause(currentErosion, NetherPauseReason.UnknownEffect, effectError);
         }
 
-        // In Nether2, floor-entry erosion (/nether/floor/select) already applies active
-        // erosion modifiers before the popup opens. Zero-erosion interactive options
-        // (e.g. Treasure Key/HP payments, Recovery Rest, neutral Events) have no erosion
-        // target and must not apply erosion codes (130024/140024/130001) a second time.
-        // Nether1 retains modifier projection on zero-delta effects to match proven live
-        // Nether1 Recovery behavior (30000 -5 relief across the floor transaction).
-        if (runKind == NetherRunKind.Nether2 && !hasDirectErosionEffect)
-        {
-            foreach (NetherErosionModifier modifier in modifiers)
-            {
-                if (!modifier.Known || !modifier.OrderKnown)
-                    return Pause(currentErosion, NetherPauseReason.UnknownEffect, "unknown-effect-order");
-            }
-            return Evaluate(
-                currentErosion,
-                delta: 0,
-                softLimit,
-                isMandatoryBoss,
-                runKind,
-                Math.Max(currentErosion, maxErosionPointPeak)
-            );
-        }
+        // Live Nether1 (Recovery Heal(300) + 30000 -5: 20->15) and live Nether2 (Floor 26
+        // Event 655 Part 21001 Damage(100)+Item(1) + 130024 Lv1 -1: entry 15->19, event 19->18)
+        // both prove /nether/floor/event/update applies active erosion modifiers even when the
+        // option has zero direct erosion effects.
         return ProjectBattle(
             currentErosion,
             delta,
@@ -194,12 +175,10 @@ internal sealed class NetherErosionPolicy
     internal static bool TrySumDirectErosionDelta(
         IReadOnlyList<NetherEffect>? effects,
         out int delta,
-        out bool hasDirectErosionEffect,
         out string error
     )
     {
         delta = 0;
-        hasDirectErosionEffect = false;
         error = string.Empty;
         if (effects == null)
         {
@@ -225,11 +204,9 @@ internal sealed class NetherErosionPolicy
                 switch (effect.Kind)
                 {
                     case NetherEffectKind.Erosion:
-                        hasDirectErosionEffect = true;
                         sum = checked(sum + effect.Amount);
                         break;
                     case NetherEffectKind.ErosionHeal:
-                        hasDirectErosionEffect = true;
                         sum = checked(sum - effect.Amount);
                         break;
                     case NetherEffectKind.Heal:
@@ -266,7 +243,6 @@ internal sealed class NetherErosionPolicy
         catch (OverflowException)
         {
             delta = 0;
-            hasDirectErosionEffect = false;
             error = "erosion-overflow";
             return false;
         }

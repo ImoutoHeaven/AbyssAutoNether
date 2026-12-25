@@ -1985,7 +1985,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     || !NetherErosionPolicy.TrySumDirectErosionDelta(
                         option.ExpectedEffects,
                         out _,
-                        out _,
                         out _
                     ))
                 {
@@ -2018,7 +2017,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 || !NetherErosionPolicy.TrySumDirectErosionDelta(
                     option.ExpectedEffects,
                     out int optionDelta,
-                    out _,
                     out _
                 ))
             {

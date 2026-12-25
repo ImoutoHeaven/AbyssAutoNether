@@ -2373,16 +2373,17 @@ public sealed class Nether2RuntimeIntegrationTests
     }
 
     [Theory]
-    [InlineData(1, 1000, 40, -5, 40, 1)] // Key option with confirmed 130024 (-5): zero event erosion delta, no ErosionDrift
-    [InlineData(0, 1000, 40, -5, 40, 2)] // HP option with confirmed 130024 (-5): zero event erosion delta, no ErosionDrift
-    [InlineData(0, 1000, 0, 5, 10, 2)]   // Forced Treasure with confirmed 140024 (+5): pre-entry skips +90 (105>99), commits HP option, zero event delta
+    [InlineData(1, 1000, 40, -5, 40, 1, 35)] // Key option with confirmed 130024 (-5): /event/update applies -5 (40->35), no ErosionDrift
+    [InlineData(0, 1000, 40, -5, 40, 2, 35)] // HP option with confirmed 130024 (-5): /event/update applies -5 (40->35), no ErosionDrift
+    [InlineData(0, 1000, 0, 5, 10, 2, 15)]   // Forced Treasure with confirmed 140024 (+5): pre-entry skips +90 (105>99), commits HP option, /event/update applies +5 (10->15)
     public void Nether2_treasure_key_and_hp_options_with_130024_and_140024_plan_dispatch_reconcile_and_calibrate_without_drift(
         int keys,
         int hpPermille,
         int preEntryErosion,
         int codeDelta,
         int livePostEntryErosion,
-        int expectedOptionNumber
+        int expectedOptionNumber,
+        int expectedAfterErosion
     )
     {
         const long prevNodeId = 25769803778;
@@ -2621,8 +2622,8 @@ public sealed class Nether2RuntimeIntegrationTests
         Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
         Assert.Equal(NetherActionKind.SelectEventOption, dispatch.Action.Kind);
         Assert.Equal(expectedOptionNumber, dispatch.Action.OptionNumber);
-        Assert.Equal(livePostEntryErosion, dispatch.ProjectedErosion);
-        Assert.Equal(0, dispatch.Action.ExpectedErosionDelta);
+        Assert.Equal(expectedAfterErosion, dispatch.ProjectedErosion);
+        Assert.Equal(expectedAfterErosion - livePostEntryErosion, dispatch.Action.ExpectedErosionDelta);
 
         NetherPlannedAction parent = new(NetherActionKind.SelectFloor)
         {
@@ -2642,6 +2643,8 @@ public sealed class Nether2RuntimeIntegrationTests
         NetherSnapshot after = popupSnapshot with
         {
             Status = NetherSessionStatus.Play,
+            ErosionPoint = expectedAfterErosion,
+            MaxErosionPoint = Math.Max(popupSnapshot.MaxErosionPoint, expectedAfterErosion),
             TreasureKeyCount = expectedOptionNumber == 1 ? keys - 1 : keys,
             Characters = expectedOptionNumber == 2
                 ? [new NetherCharacterState(1300008, hpPermille - 800, true)]
@@ -2670,7 +2673,8 @@ public sealed class Nether2RuntimeIntegrationTests
 
     [Theory]
     [InlineData(false, 5, 3, 90)] // Confirmed 130024 (-5): pre-entry & live both select Option 3 (+90 - 5), reconcile at 90
-    [InlineData(true, 5, 2, 5)]   // Optional 130001 (-5) active on live entry: pre-entry & live both commit Option 2 (HP), no StaleEventCommitment
+    [InlineData(true, 5, 2, 5)]   // Optional 130001 (-5) inactive on /event/update: primary predicts 5, reconciles at 5
+    [InlineData(true, 5, 2, 0)]   // Optional 130001 (-5) active on /event/update: alternate predicts 0, reconciles at 0
     public void Nether2_floor6_treasure_avoid_with_130024_and_optional_130001_aligns_preentry_and_live_without_stale_commitment(
         bool optionalCategorySkill,
         int livePostEntryErosion,
@@ -2889,7 +2893,10 @@ public sealed class Nether2RuntimeIntegrationTests
         Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
         Assert.Equal(NetherActionKind.SelectEventOption, dispatch.Action.Kind);
         Assert.Equal(expectedOptionNumber, dispatch.Action.OptionNumber);
-        Assert.Equal(expectedAfterErosion, dispatch.ProjectedErosion);
+        if (optionalCategorySkill && expectedAfterErosion == 0)
+            Assert.Equal(0, dispatch.AlternateProjectedErosion);
+        else
+            Assert.Equal(expectedAfterErosion, dispatch.ProjectedErosion);
 
         NetherPlannedAction parent = new(NetherActionKind.SelectFloor)
         {
@@ -2981,19 +2988,292 @@ public sealed class Nether2RuntimeIntegrationTests
         Assert.True(safety.IsSafe, safety.Detail);
         Assert.Equal(1, safety.SafeOptionNumberByEventId[716]);
 
-        // Also confirm Recovery Rest under 140024 (+5) in Nether2 is not rejected by HasPositiveOrNeutralRecoveryEffect.
-        NetherEventDecision restDecision = new NetherEventPolicy().DecideRecovery(
+        // Under 140024 (+5), /nether/floor/event/update applies +5 uniformly, so Recovery selects
+        // Purification (-30 + 5 = -25 <= 0) while rejecting erosion-increasing Rest (0 + 5 = +5).
+        NetherEventDecision recoveryDecision = new NetherEventPolicy().DecideRecovery(
             currentSnapshot with { ErosionPoint = 40, MaxErosionPoint = 40, Characters = [new NetherCharacterState(1300008, 600, true)] },
-            [new NetherEventOption(2, [new NetherEffect(NetherEffectKind.Heal, 300)])],
+            [
+                new NetherEventOption(1, [new NetherEffect(NetherEffectKind.ErosionHeal, 30)]),
+                new NetherEventOption(2, [new NetherEffect(NetherEffectKind.Heal, 300)]),
+            ],
             settings,
             modifiers: [new NetherErosionModifier(NetherErosionOperation.Addition, 5, isIncrease: true)],
             NetherCodeTransformHardExclusionEvidence.Unknown("not-needed"),
             requireCompleteBranchEvidence: false
         );
-        Assert.Equal(NetherEventDecisionKind.Select, restDecision.Kind);
-        Assert.Equal(2, restDecision.OptionNumber);
-        Assert.Equal(40, restDecision.ProjectedErosion);
-        Assert.Equal(0, restDecision.ExpectedErosionDelta);
+        Assert.Equal(NetherEventDecisionKind.Select, recoveryDecision.Kind);
+        Assert.Equal(1, recoveryDecision.OptionNumber);
+        Assert.Equal(15, recoveryDecision.ProjectedErosion);
+        Assert.Equal(-25, recoveryDecision.ExpectedErosionDelta);
+    }
+
+    [Fact]
+    public void Live_smoke_test_8_floor26_event_655_part_21001_with_130024_lv1_projects_reconciles_and_calibrates_15_to_19_to_18_without_drift()
+    {
+        // Exact replay of Smoke Test #8 Floor 25 (875) -> Floor 26 (894, Event 655 Part 21001):
+        // Part 21001 is Damage(100) + Item(1) (zero direct erosion). With confirmed 130024 Lv1 (-1):
+        // Step 1 (/nether/floor/select, bonus +5): 15 -> 19 (+4)
+        // Step 2 (/nether/floor/event/update):     19 -> 18 (-1)
+        const long prevNodeId = 111669149699;
+        const long eventNodeId = 115964116994;
+        const long bossNodeId = 133143986178;
+
+        var prev = new NetherFloorNode(875, 25, 2, NetherFloorNodeType.Recovery)
+        {
+            NodeId = prevNodeId,
+            ApiFloorIndex = 2,
+            IsUnlocked = true,
+        };
+        var eventFloor = new NetherFloorNode(894, 26, 1, NetherFloorNodeType.Event)
+        {
+            NodeId = eventNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [prevNodeId],
+        };
+        var boss = new NetherFloorNode(912, 30, 1, NetherFloorNodeType.Boss)
+        {
+            NodeId = bossNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [eventNodeId],
+        };
+        NetherFloorNode[] floors = [prev, eventFloor, boss];
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99);
+        NetherActiveCodeErosionProjection activeCodeErosion = new()
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "nether2-smoke8-130024-lv1",
+            ErosionEffects = [new NetherCodeEffect(130024, NetherCodeEffectKind.ErosionAdditionDown, 1)],
+        };
+
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 15) with
+        {
+            MapId = 2,
+            CurrentFloorId = 875,
+            CurrentNodeId = prevNodeId,
+            FloorLevel = 25,
+            MasterMaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = [10, 20, 30],
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            NetherGold = 1157,
+            TreasureKeyCount = 0,
+            CodeHash = activeCodeErosion.CodeHash,
+            Characters = [new NetherCharacterState(1300008, 1000, true)],
+            Floors = floors,
+        };
+
+        NetherFloorEventMasterRow[] eventRows = [new(655, 9, 1, 21001, 21002, 0, 0) { Type = 1 }];
+        NetherFloorEventPartMasterRow[] partRows =
+        [
+            new(21001, 2, 100, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 1, LotteryAmount = 1 },
+            new(21002, 3, 40, 0, 0, 0, 0, 160, 0, 1),
+        ];
+        NetherStrategyBattleMasterRow[] battleRows = [new(310, 912, 2, 171, 1000)];
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(floors, battleRows, [], eventRows, partRows, [])
+            {
+                EventRelationRows = [new NetherFloorEventRelationMasterRow(894, 655)],
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(
+                new NetherStrategyEvidenceIdentity(2, 2, 2, before.Fingerprint),
+                before
+            )
+            {
+                StrategyMode = settings.StrategyMode,
+                VisibleMap = visibleCapture.Evidence,
+            }
+        );
+        Assert.True(mapped.IsMapped, mapped.Detail);
+
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Event,
+            894,
+            [new NetherFloorMasterBoundsRow(894, 0, 10000000)],
+            eventRows,
+            partRows,
+            before.ErosionPoint,
+            [1000],
+            before.NetherGold,
+            before.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = eventNodeId,
+            FloorExtendId = 0,
+            EventRelationRows = [new NetherFloorEventRelationMasterRow(894, 655)],
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = before.MaxErosionPoint,
+            DifficultyErosionBonus = before.DifficultyErosionBonus,
+            ActiveCodeErosion = activeCodeErosion,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult preEntrySafety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(preEntrySafety.IsSafe, preEntrySafety.Detail);
+        Assert.Equal(1, preEntrySafety.SafeOptionNumberByEventId[655]);
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [eventNodeId] = new NetherRuntimeInteractivePreEntryCaptureResult
+                    {
+                        IsCaptured = true,
+                        Input = preEntryInput,
+                        Safety = preEntrySafety,
+                    },
+                },
+                before.Fingerprint
+            );
+
+        var rawPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Event,
+            RawFloorType = (int)NetherFloorNodeType.Event,
+            OwnerAction = NetherActionKind.SelectFloor,
+            OwnerGeneration = 9,
+            Sequence = 25,
+            RouteOwnedNodeId = eventNodeId,
+            FloorId = 894,
+            NodeId = eventNodeId,
+            Options =
+            [
+                new NetherEventOption(
+                    1,
+                    [
+                        new NetherEffect(NetherEffectKind.Damage, 100),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 1 },
+                    ]
+                )
+                {
+                    EventId = 655,
+                    EventPartId = 21001,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    2,
+                    [
+                        new NetherEffect(NetherEffectKind.Erosion, 40),
+                        new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1),
+                    ]
+                )
+                {
+                    EventId = 655,
+                    EventPartId = 21002,
+                    RequiresExactBinding = true,
+                },
+            ],
+        };
+
+        NetherRuntimePopupContext boundPopup = NetherEventProductionEvidenceBinding.Bind(
+            rawPopup,
+            mapped.Package,
+            interactive,
+            settings,
+            activeCodeErosion,
+            liveErosionPoint: 19,
+            liveMaxErosionPoint: 19
+        );
+        NetherSnapshot popupSnapshot = before with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 894,
+            CurrentNodeId = eventNodeId,
+            FloorLevel = 26,
+            FloorIndex = 1,
+            ErosionPoint = 19,
+            MaxErosionPoint = 19,
+        };
+        NetherPopupDispatchDecision dispatch = NetherPopupDispatchPolicy.Decide(
+            popupSnapshot,
+            boundPopup,
+            settings,
+            activeCodeErosion
+        );
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
+        Assert.Equal(NetherActionKind.SelectEventOption, dispatch.Action.Kind);
+        Assert.Equal(1, dispatch.Action.OptionNumber);
+        Assert.Equal(18, dispatch.ProjectedErosion);
+        Assert.Equal(-1, dispatch.Action.ExpectedErosionDelta);
+
+        NetherPlannedAction parent = new(NetherActionKind.SelectFloor)
+        {
+            FloorId = 894,
+            FloorLevel = 26,
+            FloorIndex = 1,
+            ExpectedBeforeStatus = NetherSessionStatus.Play,
+            ExpectedAfterStatus = NetherSessionStatus.Play,
+        };
+        Assert.True(NetherFloorActionTransactionComposer.TryCompose(
+            parent,
+            parent,
+            boundPopup,
+            dispatch.Action,
+            out NetherPlannedAction composed
+        ));
+        NetherSnapshot after = popupSnapshot with
+        {
+            Status = NetherSessionStatus.Play,
+            ErosionPoint = 18,
+            MaxErosionPoint = 19,
+            Characters = [new NetherCharacterState(1300008, 900, true)],
+        };
+        Assert.Equal(
+            NetherActionOutcome.Applied,
+            NetherActionReconcilePolicy.Evaluate(composed, before, after)
+        );
+
+        var calibration = new NetherActionProjectionCalibration();
+        calibration.Expect(
+            new NetherEventDecision
+            {
+                Kind = NetherEventDecisionKind.Select,
+                ProjectedErosion = dispatch.ProjectedErosion,
+                AlternateProjectedErosion = dispatch.AlternateProjectedErosion,
+                HpDelta = dispatch.HpDelta,
+            },
+            popupSnapshot
+        );
+        NetherProjectionObservation observation = calibration.Observe(after);
+        Assert.False(observation.IsDrift, observation.Detail);
+        Assert.Equal(NetherPauseReason.None, observation.PauseReason);
+    }
+
+    [Fact]
+    public void Native_code_max_level_resolution_uses_authoritative_native_cap_and_fails_closed()
+    {
+        // Dec 25 game update added sentinel M+1 rows in m_nether_code_level_effects;
+        // native NetherUtility.GetNetherCodeMaxLevel returns Math.Max(1, rawMax - 1).
+        var rawMaxByCode = new Dictionary<long, int>
+        {
+            [10000] = 2,  // Nether1 code: Lv1 + sentinel Lv2 -> playable max 1
+            [130024] = 4, // Nether2 Lv3 code: Lv1..3 + sentinel Lv4 -> playable max 3
+            [130001] = 5, // Nether2 Lv4 code: Lv1..4 + sentinel Lv5 -> playable max 4
+        };
+        int NativeMax(long id) => Math.Max(1, rawMaxByCode[id] - 1);
+
+        Assert.True(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(10000, true, NativeMax, out int n1Max, out string e1), e1);
+        Assert.Equal(1, n1Max);
+        Assert.True(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(130024, true, NativeMax, out int n2Lv3Max, out string e2), e2);
+        Assert.Equal(3, n2Lv3Max);
+        Assert.True(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(130001, true, NativeMax, out int n2Lv4Max, out string e3), e3);
+        Assert.Equal(4, n2Lv4Max);
+
+        // Code without level-effect rows defaults cleanly to 1 without invoking native resolver.
+        Assert.True(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(99999, false, _ => throw new InvalidOperationException(), out int noRowMax, out string e4), e4);
+        Assert.Equal(1, noRowMax);
+
+        // Fail-closed on invalid ID, missing resolver, non-positive native result, or native exception.
+        Assert.False(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(0, true, NativeMax, out _, out _));
+        Assert.False(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(130024, true, null, out _, out _));
+        Assert.False(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(130024, true, _ => 0, out _, out _));
+        Assert.False(NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(130024, true, _ => throw new ArgumentException("missing"), out _, out _));
     }
 
     private static NetherAutoClimbSettings CreateNether2Settings(int maxErosionLimit) => new()

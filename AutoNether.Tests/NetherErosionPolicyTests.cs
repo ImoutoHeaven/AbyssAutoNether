@@ -128,11 +128,17 @@ public class NetherErosionPolicyTests
     }
 
     [Fact]
-    public void Nether2_zero_erosion_effects_ignore_modifiers_while_validating_unknown_modifiers_and_preserving_nether1()
+    public void Nether2_and_nether1_zero_erosion_event_options_apply_active_erosion_modifiers_and_validate_unknown_modifiers()
     {
         var policy = new NetherErosionPolicy();
+        NetherErosionModifier[] down1 = [new NetherErosionModifier(NetherErosionOperation.Addition, 1, isIncrease: false)];
         NetherErosionModifier[] down5 = [new NetherErosionModifier(NetherErosionOperation.Addition, 5, isIncrease: false)];
         NetherErosionModifier[] up5 = [new NetherErosionModifier(NetherErosionOperation.Addition, 5, isIncrease: true)];
+        NetherEffect[] liveF26DamageItemOption =
+        [
+            new NetherEffect(NetherEffectKind.Damage, 100),
+            new NetherEffect(NetherEffectKind.Item, 1) { ContentId = 1 },
+        ];
         NetherEffect[] keyOption =
         [
             new NetherEffect(NetherEffectKind.TreasureKeyUsed, 1),
@@ -150,12 +156,20 @@ public class NetherErosionPolicyTests
             new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 11 },
         ];
 
-        // Nether2: zero-erosion options never apply 130024 (-5) or 140024 (+5) on /event/update.
-        Assert.Equal(40, policy.ProjectEffects(40, keyOption, down5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
-        Assert.Equal(40, policy.ProjectEffects(40, keyOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
-        Assert.Equal(40, policy.ProjectEffects(40, hpOption, down5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
-        Assert.Equal(40, policy.ProjectEffects(40, hpOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
-        Assert.Equal(40, policy.ProjectEffects(40, restOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        // Live Nether2 Floor 26 proof: Event 655 Part 21001 (Damage 100 + Item 1, zero direct erosion)
+        // with 130024 Lv1 (-1) moved 19 -> 18 on /nether/floor/event/update.
+        NetherErosionProjection n2LiveF26 = policy.ProjectEffects(19, liveF26DamageItemOption, down1, 99, false, NetherRunKind.Nether2, 19);
+        Assert.True(n2LiveF26.IsAllowed);
+        Assert.Equal(18, n2LiveF26.ProjectedErosion);
+
+        // Nether2: /nether/floor/event/update applies active erosion modifiers (130024/140024) uniformly
+        // to zero-erosion options (Treasure Key/HP, Recovery Rest, neutral Events) just like Nether1.
+        Assert.Equal(35, policy.ProjectEffects(40, keyOption, down5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(45, policy.ProjectEffects(40, keyOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(35, policy.ProjectEffects(40, hpOption, down5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(45, policy.ProjectEffects(40, hpOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(45, policy.ProjectEffects(40, restOption, up5, 99, false, NetherRunKind.Nether2, 40).ProjectedErosion);
+        Assert.Equal(0, policy.ProjectEffects(2, keyOption, down5, 99, false, NetherRunKind.Nether2, 2).ProjectedErosion);
 
         // Nether2: direct erosion options still apply modifiers normally.
         Assert.Equal(85, policy.ProjectEffects(0, erosionOption, down5, 99, false, NetherRunKind.Nether2, 0).ProjectedErosion);

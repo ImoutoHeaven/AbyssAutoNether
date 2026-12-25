@@ -9,6 +9,7 @@ using System.Reflection;
 using Absf;
 using Cysharp.Threading.Tasks;
 using Il2CppInterop.Runtime.InteropTypes;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppSystem.Threading;
 using Project.Api;
 using Project.Ingame.Exploration;
@@ -303,6 +304,11 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private NetherAutoClimbSettings? _latestStrategySettings;
     private NetherActiveCodeErosionProjection? _latestRouteActiveCodeErosionProjection;
     private NetherSnapshotFingerprint? _latestRouteActiveCodeErosionFingerprint;
+    // Keyed by native IL2CPP array pointer + length so repeated GetCache<T>() wrapper calls hit cache
+    // while constructing NetherRuntimeBridge in managed tests never eagerly loads Project.dll.
+    private IntPtr _cachedNativeCodeMaxLevelRowsPointer;
+    private int _cachedNativeCodeMaxLevelRowsCount;
+    private readonly Dictionary<long, int> _cachedNativeCodeMaxLevels = new();
     private IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget> _committedEventProcurementByOption =
         new Dictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget>();
     private IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget> _pendingEventProcurementByOption =
@@ -2030,10 +2036,14 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             if (rows == null || rows.Length == 0)
                 return NetherRuntimeCodeCandidatesResult.Failure("missing-m-nether-codes-cache");
             var masterById = rows.Where(row => row != null).ToDictionary(row => row.id);
+            Il2CppArrayBase<MNetherCodeLevelEffects>? levelEffectRows =
+                masterDataStore.GetCache<MNetherCodeLevelEffects>();
+            IntPtr levelEffectRowsPointer = levelEffectRows?.Pointer ?? IntPtr.Zero;
+            int levelEffectRowsCount = levelEffectRows?.Count ?? 0;
             BuildLevelEffectsIndex(
-                masterDataStore.GetCache<MNetherCodeLevelEffects>(),
+                levelEffectRows,
                 out Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects> levelEffectsByKey,
-                out Dictionary<long, int> maxLevelByCodeId
+                out HashSet<long> codeIdsWithLevelEffects
             );
 
             var possessedLevelById = new Dictionary<long, int>();
@@ -2071,12 +2081,20 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     return NetherRuntimeCodeCandidatesResult.Failure("invalid-selectable-nether-code-id");
                 if (!masterById.TryGetValue(codeId, out MNetherCodes? row))
                     return NetherRuntimeCodeCandidatesResult.Failure("missing-m-nether-code:" + codeId);
-                int maxLevel = maxLevelByCodeId.TryGetValue(codeId, out int knownMax) ? knownMax : 1;
-                int targetLevel = possessedLevelById.TryGetValue(codeId, out int ownedLevel) && ownedLevel > 0 && ownedLevel < maxLevel
-                    ? ownedLevel + 1
-                    : ownedLevel > 0
-                        ? ownedLevel
-                        : 1;
+                if (!TryResolveNativeCodeMaxLevel(
+                        levelEffectRowsPointer,
+                        levelEffectRowsCount,
+                        codeIdsWithLevelEffects,
+                        codeId,
+                        out int maxLevel,
+                        out string maxLevelError
+                    ))
+                {
+                    return NetherRuntimeCodeCandidatesResult.Failure(maxLevelError);
+                }
+                int targetLevel = possessedLevelById.TryGetValue(codeId, out int ownedLevel) && ownedLevel > 0
+                    ? Math.Min(ownedLevel + 1, maxLevel)
+                    : 1;
                 ResolveCodeLevelEffect(
                     row,
                     levelEffectsByKey,
@@ -2116,7 +2134,17 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                         && masterById.TryGetValue(code.MNetherCodeId, out MNetherCodes? master))
                     {
                         int ownedLevel = code.NetherCodeLevel > 0 ? code.NetherCodeLevel : Math.Max(1, code.Amount);
-                        int maxLevel = maxLevelByCodeId.TryGetValue(master.id, out int knownMax) ? knownMax : 1;
+                        if (!TryResolveNativeCodeMaxLevel(
+                                levelEffectRowsPointer,
+                                levelEffectRowsCount,
+                                codeIdsWithLevelEffects,
+                                master.id,
+                                out int maxLevel,
+                                out string ownedMaxLevelError
+                            ))
+                        {
+                            return NetherRuntimeCodeCandidatesResult.Failure(ownedMaxLevelError);
+                        }
                         ResolveCodeLevelEffect(
                             master,
                             levelEffectsByKey,
@@ -2157,12 +2185,20 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 bool coverageComplete = true;
                 foreach (long codeId in candidates.Select(candidate => candidate.CodeId).Distinct())
                 {
-                    int maxLevel = maxLevelByCodeId.TryGetValue(codeId, out int knownMax) ? knownMax : 1;
-                    int offerCodeLevel = possessedLevelById.TryGetValue(codeId, out int currentLevel) && currentLevel > 0 && currentLevel < maxLevel
-                        ? currentLevel + 1
-                        : currentLevel > 0
-                            ? currentLevel
-                            : 1;
+                    if (!TryResolveNativeCodeMaxLevel(
+                            levelEffectRowsPointer,
+                            levelEffectRowsCount,
+                            codeIdsWithLevelEffects,
+                            codeId,
+                            out int maxLevel,
+                            out string coverageMaxLevelError
+                        ))
+                    {
+                        return NetherRuntimeCodeCandidatesResult.Failure(coverageMaxLevelError);
+                    }
+                    int offerCodeLevel = possessedLevelById.TryGetValue(codeId, out int currentLevel) && currentLevel > 0
+                        ? Math.Min(currentLevel + 1, maxLevel)
+                        : 1;
                     if (!TryGetNativeCodeDisplayCoverage(coverageOwner, codeId, offerCodeLevel, out int coverage))
                     {
                         coverageComplete = false;
@@ -5738,6 +5774,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             _latestStrategyEvidencePackage = null;
             _latestInteractivePreEntryInputs = null;
             ClearRouteActiveCodeErosionProjectionCore();
+            _cachedNativeCodeMaxLevelRowsPointer = IntPtr.Zero;
+            _cachedNativeCodeMaxLevelRowsCount = 0;
+            _cachedNativeCodeMaxLevels.Clear();
             _typedSemanticProviderFactory = null;
             _nativeEventPopupCaptureFactory = null;
             _managedShopPopupCaptureFactory = null;
@@ -12008,13 +12047,25 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             error = "empty-nether-master-cache";
             return false;
         }
+        Il2CppArrayBase<MNetherCodeLevelEffects>? levelEffectRows =
+            masterDataStore.GetCache<MNetherCodeLevelEffects>();
+        IntPtr levelEffectRowsPointer = levelEffectRows?.Pointer ?? IntPtr.Zero;
+        int levelEffectRowsCount = levelEffectRows?.Count ?? 0;
         BuildLevelEffectsIndex(
-            masterDataStore.GetCache<MNetherCodeLevelEffects>(),
+            levelEffectRows,
             out Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects> levelEffectsByKey,
-            out Dictionary<long, int> maxLevelByCodeId
+            out HashSet<long> codeIdsWithLevelEffects
         );
 
-        rows = new MasterRows(runBoundary, codeById, itemById, levelEffectsByKey, maxLevelByCodeId);
+        rows = new MasterRows(
+            runBoundary,
+            codeById,
+            itemById,
+            levelEffectRowsPointer,
+            levelEffectRowsCount,
+            levelEffectsByKey,
+            codeIdsWithLevelEffects
+        );
         error = string.Empty;
         return true;
     }
@@ -12027,13 +12078,13 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     };
 
     private static void BuildLevelEffectsIndex(
-        MNetherCodeLevelEffects[]? rows,
+        Il2CppArrayBase<MNetherCodeLevelEffects>? rows,
         out Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects> byKey,
-        out Dictionary<long, int> maxLevelByCodeId
+        out HashSet<long> codeIdsWithLevelEffects
     )
     {
         byKey = new Dictionary<(long CodeId, int Level), MNetherCodeLevelEffects>();
-        maxLevelByCodeId = new Dictionary<long, int>();
+        codeIdsWithLevelEffects = new HashSet<long>();
         if (rows == null)
             return;
         foreach (MNetherCodeLevelEffects row in rows)
@@ -12041,12 +12092,73 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             if (row == null || row.m_nether_code_id <= 0 || row.level <= 0)
                 continue;
             byKey[(row.m_nether_code_id, row.level)] = row;
-            if (!maxLevelByCodeId.TryGetValue(row.m_nether_code_id, out int existing)
-                || row.level > existing)
+            codeIdsWithLevelEffects.Add(row.m_nether_code_id);
+        }
+    }
+
+    private static int InvokeNativeGetNetherCodeMaxLevel(long codeId) =>
+        Project.Nether.NetherUtility.GetNetherCodeMaxLevel(codeId);
+
+    private bool TryResolveNativeCodeMaxLevel(
+        IntPtr levelEffectRowsPointer,
+        int levelEffectRowsCount,
+        IReadOnlySet<long> codeIdsWithLevelEffects,
+        long codeId,
+        out int maxLevel,
+        out string error
+    )
+    {
+        bool hasLevelEffectRows = codeIdsWithLevelEffects.Contains(codeId);
+        if (!hasLevelEffectRows)
+        {
+            return NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(
+                codeId,
+                hasLevelEffectRows: false,
+                nativeGetMaxLevel: null,
+                out maxLevel,
+                out error
+            );
+        }
+
+        lock (_gate)
+        {
+            if (levelEffectRowsPointer != IntPtr.Zero
+                && _cachedNativeCodeMaxLevelRowsPointer == levelEffectRowsPointer
+                && _cachedNativeCodeMaxLevelRowsCount == levelEffectRowsCount
+                && _cachedNativeCodeMaxLevels.TryGetValue(codeId, out int cached))
             {
-                maxLevelByCodeId[row.m_nether_code_id] = row.level;
+                maxLevel = cached;
+                error = string.Empty;
+                return true;
             }
         }
+
+        if (!NetherCodeRuntimeSemanticMapper.TryResolveMaxLevel(
+                codeId,
+                hasLevelEffectRows: true,
+                InvokeNativeGetNetherCodeMaxLevel,
+                out maxLevel,
+                out error
+            ))
+        {
+            return false;
+        }
+
+        if (levelEffectRowsPointer != IntPtr.Zero)
+        {
+            lock (_gate)
+            {
+                if (_cachedNativeCodeMaxLevelRowsPointer != levelEffectRowsPointer
+                    || _cachedNativeCodeMaxLevelRowsCount != levelEffectRowsCount)
+                {
+                    _cachedNativeCodeMaxLevels.Clear();
+                    _cachedNativeCodeMaxLevelRowsPointer = levelEffectRowsPointer;
+                    _cachedNativeCodeMaxLevelRowsCount = levelEffectRowsCount;
+                }
+                _cachedNativeCodeMaxLevels[codeId] = maxLevel;
+            }
+        }
+        return true;
     }
 
     private const int DifficultyTypeErosionPoint = 5;
@@ -12159,7 +12271,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
     }
 
-    private static bool TryMapCodes(
+    private bool TryMapCodes(
         NetherDataStore dataStore,
         NetherType netherType,
         MasterRows rows,
@@ -12197,7 +12309,17 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 return false;
             }
             int currentLevel = code.NetherCodeLevel > 0 ? code.NetherCodeLevel : Math.Max(1, code.Amount);
-            int maxLevel = rows.MaxLevelByCodeId.TryGetValue(master.id, out int knownMax) ? knownMax : 1;
+            if (!TryResolveNativeCodeMaxLevel(
+                    rows.LevelEffectRowsPointer,
+                    rows.LevelEffectRowsCount,
+                    rows.CodeIdsWithLevelEffects,
+                    master.id,
+                    out int maxLevel,
+                    out error
+                ))
+            {
+                return false;
+            }
             ResolveCodeLevelEffect(
                 master,
                 rows.LevelEffectsByKey,
@@ -14245,7 +14367,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         NetherRunBoundaryMasterMapResult RunBoundary,
         IReadOnlyDictionary<long, MNetherCodes> CodeById,
         IReadOnlyDictionary<long, MItems> ItemById,
+        IntPtr LevelEffectRowsPointer,
+        int LevelEffectRowsCount,
         IReadOnlyDictionary<(long CodeId, int Level), MNetherCodeLevelEffects> LevelEffectsByKey,
-        IReadOnlyDictionary<long, int> MaxLevelByCodeId
+        IReadOnlySet<long> CodeIdsWithLevelEffects
     );
 }
