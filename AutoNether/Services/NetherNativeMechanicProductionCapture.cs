@@ -2216,11 +2216,11 @@ internal static class NetherNativeMechanicProductionCapture
             };
         }
 
-        NetherStrategyBuffEffectKind effectKind = (int)strategy.BuffEffectType switch
+        NetherStrategyBuffEffectKind effectKind = strategy.BuffEffectType switch
         {
-            0 => NetherStrategyBuffEffectKind.Buff,
-            1 => NetherStrategyBuffEffectKind.DeBuff,
-            2 => NetherStrategyBuffEffectKind.Unique,
+            Project.Ingame.BuffEffectType.Buff => NetherStrategyBuffEffectKind.Buff,
+            Project.Ingame.BuffEffectType.DeBuff => NetherStrategyBuffEffectKind.DeBuff,
+            Project.Ingame.BuffEffectType.Unique => NetherStrategyBuffEffectKind.Unique,
             _ => NetherStrategyBuffEffectKind.Unknown,
         };
         NetherStrategyStatusPriorityKind priority = strategy.StatusPriorityType switch
@@ -2234,15 +2234,15 @@ internal static class NetherNativeMechanicProductionCapture
             Project.Ingame.StatusPriorityType.Buff => NetherStrategyStatusPriorityKind.Buff,
             _ => NetherStrategyStatusPriorityKind.Unknown,
         };
-        NetherStrategyBuffCoexistenceKind coexistence = (int)strategy.Coexistence switch
+        NetherStrategyBuffCoexistenceKind coexistence = strategy.Coexistence switch
         {
-            0 => NetherStrategyBuffCoexistenceKind.Allow,
-            1 => NetherStrategyBuffCoexistenceKind.HigherValue,
-            2 => NetherStrategyBuffCoexistenceKind.LongerRemainTime,
-            3 => NetherStrategyBuffCoexistenceKind.Latest,
-            4 => NetherStrategyBuffCoexistenceKind.Oldest,
-            5 => NetherStrategyBuffCoexistenceKind.Stack,
-            6 => NetherStrategyBuffCoexistenceKind.ExclusiveCrest,
+            Project.Ingame.BuffCoexistenceType.Allow => NetherStrategyBuffCoexistenceKind.Allow,
+            Project.Ingame.BuffCoexistenceType.HigherValue => NetherStrategyBuffCoexistenceKind.HigherValue,
+            Project.Ingame.BuffCoexistenceType.LongerRemainTime => NetherStrategyBuffCoexistenceKind.LongerRemainTime,
+            Project.Ingame.BuffCoexistenceType.Latest => NetherStrategyBuffCoexistenceKind.Latest,
+            Project.Ingame.BuffCoexistenceType.Oldest => NetherStrategyBuffCoexistenceKind.Oldest,
+            Project.Ingame.BuffCoexistenceType.Stack => NetherStrategyBuffCoexistenceKind.Stack,
+            Project.Ingame.BuffCoexistenceType.ExclusiveCrest => NetherStrategyBuffCoexistenceKind.ExclusiveCrest,
             _ => NetherStrategyBuffCoexistenceKind.Unknown,
         };
         var additional = new List<NetherStrategyBuffType>();

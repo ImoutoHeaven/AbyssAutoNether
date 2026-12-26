@@ -12551,10 +12551,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             part => part.Id,
             out HashSet<long> ambiguousPartIds
         );
-        Dictionary<long, NetherRuntimeNativeBattle> battleById = BuildRuntimeRows(
+        Dictionary<long, NetherRuntimeNativeBattle> battleByMapFloorId = BuildRuntimeRows(
             capture.Battles,
             battle => battle.MapFloorId,
-            out HashSet<long> ambiguousBattleIds
+            out HashSet<long> ambiguousBattleMapFloorIds
         );
         Dictionary<long, NetherRuntimeNativeItem> itemById = BuildRuntimeRows(
             capture.Items,
@@ -12599,8 +12599,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 part,
                 itemById,
                 ambiguousItemIds,
-                battleById,
-                ambiguousBattleIds,
+                battleByMapFloorId,
+                ambiguousBattleMapFloorIds,
                 semanticTiers,
                 out IReadOnlyList<NetherEffect>? effects,
                 out string detail
@@ -12677,8 +12677,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         NetherRuntimeNativeEventPart part,
         IReadOnlyDictionary<long, NetherRuntimeNativeItem> itemById,
         IReadOnlySet<long> ambiguousItemIds,
-        IReadOnlyDictionary<long, NetherRuntimeNativeBattle> battleById,
-        IReadOnlySet<long> ambiguousBattleIds,
+        IReadOnlyDictionary<long, NetherRuntimeNativeBattle> battleByMapFloorId,
+        IReadOnlySet<long> ambiguousBattleMapFloorIds,
         NetherStrategySemanticTierLookup semanticTiers,
         out IReadOnlyList<NetherEffect>? effects,
         out string detail
@@ -12704,8 +12704,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         if (!TryMapManagedTargetEffect(
                 part.TargetType1,
                 part.SelectParameter1,
-                battleById,
-                ambiguousBattleIds,
+                battleByMapFloorId,
+                ambiguousBattleMapFloorIds,
                 semanticTiers,
                 mapped,
                 out detail
@@ -12713,8 +12713,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             || !TryMapManagedTargetEffect(
                 part.TargetType2,
                 part.SelectParameter2,
-                battleById,
-                ambiguousBattleIds,
+                battleByMapFloorId,
+                ambiguousBattleMapFloorIds,
                 semanticTiers,
                 mapped,
                 out detail
@@ -12722,8 +12722,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             || !TryMapManagedTargetEffect(
                 part.TargetType3,
                 part.SelectParameter3,
-                battleById,
-                ambiguousBattleIds,
+                battleByMapFloorId,
+                ambiguousBattleMapFloorIds,
                 semanticTiers,
                 mapped,
                 out detail
@@ -12855,8 +12855,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private static bool TryMapManagedTargetEffect(
         int rawType,
         long parameter,
-        IReadOnlyDictionary<long, NetherRuntimeNativeBattle> battleById,
-        IReadOnlySet<long> ambiguousBattleIds,
+        IReadOnlyDictionary<long, NetherRuntimeNativeBattle> battleByMapFloorId,
+        IReadOnlySet<long> ambiguousBattleMapFloorIds,
         NetherStrategySemanticTierLookup semanticTiers,
         ICollection<NetherEffect> effects,
         out string detail
@@ -12877,8 +12877,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
 
         if (kind == NetherEffectKind.Battle)
         {
-            if (ambiguousBattleIds.Contains(parameter)
-                || !battleById.TryGetValue(parameter, out NetherRuntimeNativeBattle? battle)
+            if (ambiguousBattleMapFloorIds.Contains(parameter)
+                || !battleByMapFloorId.TryGetValue(parameter, out NetherRuntimeNativeBattle? battle)
                 || battle.Id <= 0
                 || battle.BattleStageId <= 0
                 || battle.CodeDropRatio < 0)
@@ -12980,10 +12980,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             item => item.id,
             out HashSet<long> ambiguousItemIds
         );
-        Dictionary<long, MNetherFloorBattles> battleById = BuildRuntimeRows(
+        Dictionary<long, MNetherFloorBattles> battleByMapFloorId = BuildRuntimeRows(
             masterDataStore?.GetCache<MNetherFloorBattles>(),
             battle => battle.m_nether_map_floor_id,
-            out HashSet<long> ambiguousBattleIds
+            out HashSet<long> ambiguousBattleMapFloorIds
         );
         var rawById = new Dictionary<long, MNetherFloorEventParts>();
         var ambiguousPartIds = new HashSet<long>();
@@ -13042,8 +13042,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     part,
                     itemById,
                     ambiguousItemIds,
-                    battleById,
-                    ambiguousBattleIds,
+                    battleByMapFloorId,
+                    ambiguousBattleMapFloorIds,
                     semanticTiers,
                     out effects,
                     out detail
@@ -13181,8 +13181,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         MNetherFloorEventParts part,
         IReadOnlyDictionary<long, MItems> itemById,
         IReadOnlySet<long> ambiguousItemIds,
-        IReadOnlyDictionary<long, MNetherFloorBattles> battleById,
-        IReadOnlySet<long> ambiguousBattleIds,
+        IReadOnlyDictionary<long, MNetherFloorBattles> battleByMapFloorId,
+        IReadOnlySet<long> ambiguousBattleMapFloorIds,
         NetherStrategySemanticTierLookup semanticTiers,
         out IReadOnlyList<NetherEffect>? effects,
         out string detail
@@ -13205,9 +13205,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
 
         var mapped = new List<NetherEffect>();
-        if (!TryMapTargetEffect(part.target_type_1, part.select_parameter_1, battleById, ambiguousBattleIds, semanticTiers, mapped, out detail)
-            || !TryMapTargetEffect(part.target_type_2, part.select_parameter_2, battleById, ambiguousBattleIds, semanticTiers, mapped, out detail)
-            || !TryMapTargetEffect(part.target_type_3, part.select_parameter_3, battleById, ambiguousBattleIds, semanticTiers, mapped, out detail))
+        if (!TryMapTargetEffect(part.target_type_1, part.select_parameter_1, battleByMapFloorId, ambiguousBattleMapFloorIds, semanticTiers, mapped, out detail)
+            || !TryMapTargetEffect(part.target_type_2, part.select_parameter_2, battleByMapFloorId, ambiguousBattleMapFloorIds, semanticTiers, mapped, out detail)
+            || !TryMapTargetEffect(part.target_type_3, part.select_parameter_3, battleByMapFloorId, ambiguousBattleMapFloorIds, semanticTiers, mapped, out detail))
         {
             effects =
             [
@@ -13353,8 +13353,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private static bool TryMapTargetEffect(
         int rawType,
         long parameter,
-        IReadOnlyDictionary<long, MNetherFloorBattles> battleById,
-        IReadOnlySet<long> ambiguousBattleIds,
+        IReadOnlyDictionary<long, MNetherFloorBattles> battleByMapFloorId,
+        IReadOnlySet<long> ambiguousBattleMapFloorIds,
         NetherStrategySemanticTierLookup semanticTiers,
         ICollection<NetherEffect> effects,
         out string detail
@@ -13376,8 +13376,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         NetherEffect effect;
         if (kind == NetherEffectKind.Battle)
         {
-            if (ambiguousBattleIds.Contains(parameter)
-                || !battleById.TryGetValue(parameter, out MNetherFloorBattles? battle)
+            if (ambiguousBattleMapFloorIds.Contains(parameter)
+                || !battleByMapFloorId.TryGetValue(parameter, out MNetherFloorBattles? battle)
+                || battle.id <= 0
                 || battle.m_nether_battle_stage_id <= 0
                 || battle.code_drop_ratio < 0)
             {

@@ -436,7 +436,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                 "invalid-visible-evidence-capture-contract"
             );
         }
-        if (!TryUniqueOptionMaster(request.BattleRows, row => row.MapFloorMasterId, row => row.HasRequiredFields, out Dictionary<long, NetherStrategyBattleMasterRow> battleById)
+        if (!TryUniqueOptionMaster(request.BattleRows, row => row.MapFloorMasterId, row => row.HasRequiredFields, out Dictionary<long, NetherStrategyBattleMasterRow> battleByMapFloorId)
             || !TryUnique(request.TreasureRows, row => row.Id, out Dictionary<long, NetherStrategyTreasureMasterRow> treasureById)
             || !TryUniqueOptionMaster(request.EventRows, row => row.EventId, row => row.HasRequiredFields, out Dictionary<long, NetherFloorEventMasterRow> eventById)
             || !TryUniqueEventPartRows(request.EventPartRows, out Dictionary<long, NetherFloorEventPartMasterRow> partById)
@@ -476,7 +476,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                         eventById,
                         partById,
                         itemById,
-                        battleById,
+                        battleByMapFloorId,
                         semanticTiers
                     );
                     break;
@@ -491,7 +491,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                         eventById,
                         partById,
                         itemById,
-                        battleById,
+                        battleByMapFloorId,
                         semanticTiers
                     );
                     break;
@@ -538,7 +538,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
         IReadOnlyDictionary<long, NetherFloorEventMasterRow> eventById,
         IReadOnlyDictionary<long, NetherFloorEventPartMasterRow> partById,
         IReadOnlyDictionary<long, NetherStrategyItemMasterRow> itemById,
-        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleById,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleByMapFloorId,
         NetherStrategySemanticTierLookup semanticTiers
     )
     {
@@ -588,7 +588,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                 EventId = eventRow.EventId,
                 Weight = Math.Max(0, eventRow.Weight),
             });
-            AppendEventParts(rows, floor, eventRow, partById, itemById, battleById, semanticTiers);
+            AppendEventParts(rows, floor, eventRow, partById, itemById, battleByMapFloorId, semanticTiers);
         }
     }
 
@@ -599,7 +599,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
         IReadOnlyDictionary<long, NetherFloorEventMasterRow> eventById,
         IReadOnlyDictionary<long, NetherFloorEventPartMasterRow> partById,
         IReadOnlyDictionary<long, NetherStrategyItemMasterRow> itemById,
-        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleById,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleByMapFloorId,
         NetherStrategySemanticTierLookup semanticTiers
     )
     {
@@ -609,7 +609,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
             return;
         }
         foreach (NetherFloorEventMasterRow eventRow in events)
-            AppendEventParts(rows, floor, eventRow, partById, itemById, battleById, semanticTiers);
+            AppendEventParts(rows, floor, eventRow, partById, itemById, battleByMapFloorId, semanticTiers);
     }
 
     private static bool TryResolveEvents(
@@ -671,7 +671,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
         NetherFloorEventMasterRow eventRow,
         IReadOnlyDictionary<long, NetherFloorEventPartMasterRow> partById,
         IReadOnlyDictionary<long, NetherStrategyItemMasterRow> itemById,
-        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleById,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleByMapFloorId,
         NetherStrategySemanticTierLookup semanticTiers
     )
     {
@@ -737,7 +737,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                     new NetherStrategyVisibleEventOptionEvidence(
                         index + 1,
                         part.PartId,
-                        MapEventEffects(part, battleById, semanticTiers)
+                        MapEventEffects(part, battleByMapFloorId, semanticTiers)
                     )
                     {
                         ConditionType = part.ConditionType,
@@ -757,7 +757,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                 part.TargetType3 == 8 ? part.SelectParameter3 : 0,
             }.Where(value => value > 0).Distinct())
             {
-                if (battleById.TryGetValue(battleId, out NetherStrategyBattleMasterRow battle))
+                if (battleByMapFloorId.TryGetValue(battleId, out NetherStrategyBattleMasterRow battle))
                 {
                     rows.Add(Battle(
                         floor,
@@ -786,7 +786,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
 
     private static IReadOnlyList<NetherStrategyVisibleEventEffectEvidence> MapEventEffects(
         NetherFloorEventPartMasterRow part,
-        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleById,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleByMapFloorId,
         NetherStrategySemanticTierLookup semanticTiers
     ) =>
     [
@@ -795,7 +795,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
             part.TargetType1,
             part.SelectParameter1,
             part.PartId,
-            battleById,
+            battleByMapFloorId,
             semanticTiers
         ),
         MapTargetEffect(
@@ -803,7 +803,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
             part.TargetType2,
             part.SelectParameter2,
             part.PartId,
-            battleById,
+            battleByMapFloorId,
             semanticTiers
         ),
         MapTargetEffect(
@@ -811,7 +811,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
             part.TargetType3,
             part.SelectParameter3,
             part.PartId,
-            battleById,
+            battleByMapFloorId,
             semanticTiers
         ),
         MapContentEffect(part),
@@ -822,7 +822,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
         int rawType,
         long parameter,
         long partId,
-        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleById,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleByMapFloorId,
         NetherStrategySemanticTierLookup semanticTiers
     )
     {
@@ -848,7 +848,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
         if (mapped && rawType == (int)NetherEffectKind.Battle)
         {
             battleSemanticKnown = parameter == 0
-                || (battleById.TryGetValue(parameter, out NetherStrategyBattleMasterRow battle)
+                || (battleByMapFloorId.TryGetValue(parameter, out NetherStrategyBattleMasterRow battle)
                     && battle.HasRequiredFields
                     && battle.Id > 0
                     && battle.BattleStageId > 0

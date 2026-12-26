@@ -869,6 +869,23 @@ internal static class NetherNativeCompatibilityPreflight
                 ("ExclusiveCrest", 6),
             }
         ),
+        (
+            "Project.Master.NetherFloorType",
+            new[]
+            {
+                ("None", 0),
+                ("Battle", 1),
+                ("BattleBoss", 2),
+                ("BattleMiniBoss", 3),
+                ("Event", 4),
+                ("Recovery", 5),
+                ("Shop", 6),
+                ("Treasure", 7),
+                ("Default", 8),
+                ("Roulette", 9),
+                ("GreedAltar", 10),
+            }
+        ),
     };
 
     private static void ValidateEnumContracts(Assembly[] loaded, List<string> failures)

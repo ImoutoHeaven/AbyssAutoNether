@@ -406,6 +406,21 @@ public sealed class NetherNativeCompatibilityPreflightTests
             ("Stack", 5),
             ("ExclusiveCrest", 6)
         );
+        AssertEnumExact(
+            project,
+            "Project.Master.NetherFloorType",
+            ("None", 0),
+            ("Battle", 1),
+            ("BattleBoss", 2),
+            ("BattleMiniBoss", 3),
+            ("Event", 4),
+            ("Recovery", 5),
+            ("Shop", 6),
+            ("Treasure", 7),
+            ("Default", 8),
+            ("Roulette", 9),
+            ("GreedAltar", 10)
+        );
 
         NetherNativeCompatibilityReport report =
             NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);

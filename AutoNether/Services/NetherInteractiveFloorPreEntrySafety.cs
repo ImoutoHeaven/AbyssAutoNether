@@ -863,10 +863,10 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         Dictionary<long, NetherStrategyItemMasterRow>? itemById = null;
         if (itemRows != null)
             itemById = BuildOptionRows(itemRows, value => value.Id, out ambiguousItemIds);
-        HashSet<long> ambiguousBattleIds = new();
-        Dictionary<long, NetherStrategyBattleMasterRow>? battleById = null;
+        HashSet<long> ambiguousBattleMapFloorIds = new();
+        Dictionary<long, NetherStrategyBattleMasterRow>? battleByMapFloorId = null;
         if (battleRows != null)
-            battleById = BuildOptionRows(battleRows, value => value.MapFloorMasterId, out ambiguousBattleIds);
+            battleByMapFloorId = BuildOptionRows(battleRows, value => value.MapFloorMasterId, out ambiguousBattleMapFloorIds);
         for (int index = 0; index < ids.Length; index++)
         {
             long id = ids[index];
@@ -919,8 +919,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                     part,
                     itemById,
                     ambiguousItemIds,
-                    battleById,
-                    ambiguousBattleIds,
+                    battleByMapFloorId,
+                    ambiguousBattleMapFloorIds,
                     semanticTiers,
                     out IReadOnlyList<NetherEffect>? effects,
                     out string partError
@@ -1155,8 +1155,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         NetherFloorEventPartMasterRow part,
         IReadOnlyDictionary<long, NetherStrategyItemMasterRow>? itemById,
         IReadOnlySet<long> ambiguousItemIds,
-        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow>? battleById,
-        IReadOnlySet<long> ambiguousBattleIds,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow>? battleByMapFloorId,
+        IReadOnlySet<long> ambiguousBattleMapFloorIds,
         NetherStrategySemanticTierLookup semanticTiers,
         out IReadOnlyList<NetherEffect>? effects,
         out string error
@@ -1167,8 +1167,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         if (!TryMapTarget(
                 part.TargetType1,
                 part.SelectParameter1,
-                battleById,
-                ambiguousBattleIds,
+                battleByMapFloorId,
+                ambiguousBattleMapFloorIds,
                 semanticTiers,
                 mapped,
                 out error
@@ -1176,8 +1176,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             || !TryMapTarget(
                 part.TargetType2,
                 part.SelectParameter2,
-                battleById,
-                ambiguousBattleIds,
+                battleByMapFloorId,
+                ambiguousBattleMapFloorIds,
                 semanticTiers,
                 mapped,
                 out error
@@ -1185,8 +1185,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             || !TryMapTarget(
                 part.TargetType3,
                 part.SelectParameter3,
-                battleById,
-                ambiguousBattleIds,
+                battleByMapFloorId,
+                ambiguousBattleMapFloorIds,
                 semanticTiers,
                 mapped,
                 out error
@@ -1261,8 +1261,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
     private static bool TryMapTarget(
         int rawType,
         long parameter,
-        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow>? battleById,
-        IReadOnlySet<long> ambiguousBattleIds,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow>? battleByMapFloorId,
+        IReadOnlySet<long> ambiguousBattleMapFloorIds,
         NetherStrategySemanticTierLookup semanticTiers,
         ICollection<NetherEffect> effects,
         out string error
@@ -1293,9 +1293,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 effects.Add(new NetherEffect(kind, 0) { IsOptionalBattle = true });
                 return true;
             }
-            if (battleById == null
-                || ambiguousBattleIds.Contains(parameter)
-                || !battleById.TryGetValue(parameter, out NetherStrategyBattleMasterRow battle)
+            if (battleByMapFloorId == null
+                || ambiguousBattleMapFloorIds.Contains(parameter)
+                || !battleByMapFloorId.TryGetValue(parameter, out NetherStrategyBattleMasterRow battle)
                 || !battle.HasRequiredFields
                 || battle.Id <= 0
                 || battle.BattleStageId <= 0
