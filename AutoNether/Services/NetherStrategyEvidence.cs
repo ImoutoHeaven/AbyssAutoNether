@@ -1614,19 +1614,27 @@ internal static class NetherStrategyEvidenceMapper
             IReadOnlyList<NetherStrategyAbilityEffect>? character = null;
             IReadOnlyList<NetherStrategyAbilityEffect>? equipment = null;
             IReadOnlyList<NetherStrategyAbilityEffect>? general = null;
-            bool abilityContractValid = member.CharacterAbilityEffects != null
-                && member.EquipmentAbilityEffects != null
-                && member.GeneralAbilityEffects != null
-                && (!member.AbilityMechanicsKnown
-                    || !member.CharacterAbilityEffects.Concat(member.EquipmentAbilityEffects)
-                        .Concat(member.GeneralAbilityEffects)
-                        .Any(effect => effect.Mechanic == null))
-                && (member.AbilityMechanicsKnown
-                    || !string.IsNullOrWhiteSpace(member.AbilityMechanicsUnknownReason));
+            string abilityCopyError = string.Empty;
+            bool abilityContractValid = TryValidateAbilityContract(member, out abilityCopyError);
             bool abilityEvidenceCopied = abilityContractValid
-                && TryCopyEffects(member.CharacterAbilityEffects, out character)
-                && TryCopyEffects(member.EquipmentAbilityEffects, out equipment)
-                && TryCopyEffects(member.GeneralAbilityEffects, out general);
+                && TryCopyEffects(
+                    "CharacterAbilityEffects",
+                    member.CharacterAbilityEffects,
+                    out character,
+                    out abilityCopyError
+                )
+                && TryCopyEffects(
+                    "EquipmentAbilityEffects",
+                    member.EquipmentAbilityEffects,
+                    out equipment,
+                    out abilityCopyError
+                )
+                && TryCopyEffects(
+                    "GeneralAbilityEffects",
+                    member.GeneralAbilityEffects,
+                    out general,
+                    out abilityCopyError
+                );
             if (!abilityEvidenceCopied)
             {
                 character = Array.Empty<NetherStrategyAbilityEffect>();
@@ -1669,7 +1677,8 @@ internal static class NetherStrategyEvidenceMapper
                     : !member.AbilityMechanicsKnown
                         && !string.IsNullOrWhiteSpace(member.AbilityMechanicsUnknownReason)
                         ? member.AbilityMechanicsUnknownReason
-                        : "invalid-party-ability-evidence-native-input",
+                        : "invalid-party-ability-evidence-native-input:"
+                            + member.CharacterId + ":" + abilityCopyError,
             });
         }
         return NetherStrategyEvidenceComponent<NetherStrategyPartyProfile>.Known(
@@ -1846,16 +1855,18 @@ internal static class NetherStrategyEvidenceMapper
             if (mechanic == null || mechanic.MechanicId <= 0
                 || mechanic.Triggers == null
                 || mechanic.BuffStrategies == null
-                || !TryCopyTarget(mechanic.Target, out NetherStrategyTargetEvidence target)
+                || !TryCopyTarget(mechanic.Target, out NetherStrategyTargetEvidence target, out _)
                 || mechanic.Duration < 0 || mechanic.Cap < 0
                 || (mechanic.PartyCoverageKnown && mechanic.PartyCoverage < 0)
                 || !TryCopyAbilityEffect(
                     abilityEffectSource,
-                    out NetherStrategyAbilityEffectEvidence abilityEffect
+                    out NetherStrategyAbilityEffectEvidence abilityEffect,
+                    out _
                 )
                 || !TryCopyBuffStrategies(
                     mechanic.BuffStrategies,
-                    out IReadOnlyList<NetherStrategyBuffEvidence>? buffStrategies
+                    out IReadOnlyList<NetherStrategyBuffEvidence>? buffStrategies,
+                    out _
                 )
                 || mechanic.IsKnown
                     && (mechanic.SourceEffectType == NetherCodeMasterEffectType.Unknown
@@ -2029,57 +2040,171 @@ internal static class NetherStrategyEvidenceMapper
         return true;
     }
 
+    private static bool TryValidateAbilityContract(
+        NetherStrategyPartyMember member,
+        out string error
+    )
+    {
+        if (!ValidateAbilityEffectListContract(
+                member.CharacterAbilityEffects,
+                "CharacterAbilityEffects",
+                member.AbilityMechanicsKnown,
+                out error
+            )
+            || !ValidateAbilityEffectListContract(
+                member.EquipmentAbilityEffects,
+                "EquipmentAbilityEffects",
+                member.AbilityMechanicsKnown,
+                out error
+            )
+            || !ValidateAbilityEffectListContract(
+                member.GeneralAbilityEffects,
+                "GeneralAbilityEffects",
+                member.AbilityMechanicsKnown,
+                out error
+            ))
+        {
+            return false;
+        }
+        if (!member.AbilityMechanicsKnown
+            && string.IsNullOrWhiteSpace(member.AbilityMechanicsUnknownReason))
+        {
+            error = "unknown-missing-reason";
+            return false;
+        }
+        error = string.Empty;
+        return true;
+    }
+
+    private static bool ValidateAbilityEffectListContract(
+        IReadOnlyList<NetherStrategyAbilityEffect>? list,
+        string listName,
+        bool mechanicsKnown,
+        out string error
+    )
+    {
+        if (list == null)
+        {
+            error = listName + ":null";
+            return false;
+        }
+        if (mechanicsKnown && list.Any(effect => effect.Mechanic == null))
+        {
+            error = listName + ":known-mechanic-null";
+            return false;
+        }
+        error = string.Empty;
+        return true;
+    }
+
     private static bool TryCopyEffects(
+        string listName,
         IReadOnlyList<NetherStrategyAbilityEffect>? source,
-        out IReadOnlyList<NetherStrategyAbilityEffect>? copied
+        out IReadOnlyList<NetherStrategyAbilityEffect>? copied,
+        out string error
     )
     {
         copied = null;
         if (source == null)
-            return false;
-        NetherStrategyAbilityEffect[] values = source.ToArray();
-        if (values.Any(value => value.EffectId <= 0 || value.Level < 0)
-            || values.GroupBy(value => value.EffectId).Any(group => group.Count() != 1))
-            return false;
-        var clones = new List<NetherStrategyAbilityEffect>(values.Length);
-        foreach (NetherStrategyAbilityEffect value in values)
         {
+            error = listName + ":null";
+            return false;
+        }
+        NetherStrategyAbilityEffect[] values = source.ToArray();
+        var clones = new List<NetherStrategyAbilityEffect>(values.Length);
+        for (int index = 0; index < values.Length; index++)
+        {
+            NetherStrategyAbilityEffect value = values[index];
+            if (value.EffectId <= 0)
+            {
+                error = listName + "[" + index + "]:effect-id-non-positive:" + value.EffectId;
+                return false;
+            }
+            if (value.Level < 0)
+            {
+                error = listName + "[" + index + "]:level-negative:" + value.EffectId + ":" + value.Level;
+                return false;
+            }
             NetherStrategyPartyAbilityMechanic? mechanic = null;
             if (value.Mechanic != null
-                && !TryCopyPartyAbilityMechanic(value.Mechanic, out mechanic))
+                && !TryCopyPartyAbilityMechanic(value.Mechanic, out mechanic, out string mechanicError))
             {
+                error = listName + "[" + index + "]:effect=" + value.EffectId + ":" + mechanicError;
                 return false;
             }
             clones.Add(value with { Mechanic = mechanic });
         }
         copied = ReadOnly(clones.ToArray());
+        error = string.Empty;
         return true;
     }
 
     private static bool TryCopyPartyAbilityMechanic(
         NetherStrategyPartyAbilityMechanic source,
-        out NetherStrategyPartyAbilityMechanic? copied
+        out NetherStrategyPartyAbilityMechanic? copied,
+        out string error
     )
     {
         copied = null;
-        if (source.Triggers == null
-            || source.BuffStrategies == null
-            || !TryCopyTarget(source.Target, out NetherStrategyTargetEvidence target)
-            || !TryCopyAbilityEffect(
-                source.AbilityEffect,
-                out NetherStrategyAbilityEffectEvidence abilityEffect
-            )
-            || !TryCopyBuffStrategies(
-                source.BuffStrategies,
-                out IReadOnlyList<NetherStrategyBuffEvidence>? buffStrategies
-            )
-            || source.IsKnown
-                && (source.Triggers.Count == 0
-                    || source.Triggers.Any(trigger => !trigger.IsKnown)
-                    || !source.Target.IsKnown
-                    || !source.AbilityEffect.IsKnown)
-            || !source.IsKnown && string.IsNullOrWhiteSpace(source.UnknownReason))
+        if (source.Triggers == null)
         {
+            error = "mechanic:triggers-null";
+            return false;
+        }
+        if (source.BuffStrategies == null)
+        {
+            error = "mechanic:buff-strategies-null";
+            return false;
+        }
+        if (!TryCopyTarget(source.Target, out NetherStrategyTargetEvidence target, out string targetError))
+        {
+            error = "mechanic:" + targetError;
+            return false;
+        }
+        if (!TryCopyAbilityEffect(
+                source.AbilityEffect,
+                out NetherStrategyAbilityEffectEvidence abilityEffect,
+                out string effectError
+            ))
+        {
+            error = "mechanic:" + effectError;
+            return false;
+        }
+        if (!TryCopyBuffStrategies(
+                source.BuffStrategies,
+                out IReadOnlyList<NetherStrategyBuffEvidence>? buffStrategies,
+                out string buffError
+            ))
+        {
+            error = "mechanic:" + buffError;
+            return false;
+        }
+        if (source.IsKnown)
+        {
+            if (source.Triggers.Count == 0)
+            {
+                error = "mechanic:known-without-triggers";
+                return false;
+            }
+            if (source.Triggers.Any(trigger => !trigger.IsKnown))
+            {
+                error = "mechanic:known-unknown-trigger";
+                return false;
+            }
+            if (!source.Target.IsKnown)
+            {
+                error = "mechanic:known-unknown-target";
+                return false;
+            }
+            if (!source.AbilityEffect.IsKnown)
+            {
+                error = "mechanic:known-unknown-ability-effect";
+                return false;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(source.UnknownReason))
+        {
+            error = "mechanic:unknown-missing-reason";
             return false;
         }
         copied = source with
@@ -2089,54 +2214,100 @@ internal static class NetherStrategyEvidenceMapper
             AbilityEffect = abilityEffect,
             BuffStrategies = buffStrategies!,
         };
+        error = string.Empty;
         return true;
     }
 
     private static bool TryCopyTarget(
         NetherStrategyTargetEvidence source,
-        out NetherStrategyTargetEvidence copied
+        out NetherStrategyTargetEvidence copied,
+        out string error
     )
     {
         copied = source;
-        if (source.RequiredBuffTypes == null
-            || source.RequiredBuffTypes.Any(type => !type.IsKnown)
-            || source.RequiredBuffTypes.GroupBy(type => type.Value).Any(group => group.Count() != 1))
+        if (source.RequiredBuffTypes == null)
         {
+            error = "target:required-buff-types-null";
+            return false;
+        }
+        if (source.RequiredBuffTypes.Any(type => !type.IsKnown))
+        {
+            error = "target:required-buff-type-unknown";
+            return false;
+        }
+        if (source.RequiredBuffTypes.GroupBy(type => type.Value).Any(group => group.Count() != 1))
+        {
+            error = "target:required-buff-type-duplicate";
             return false;
         }
         copied = source with
         {
             RequiredBuffTypes = ReadOnly(source.RequiredBuffTypes.ToArray()),
         };
+        error = string.Empty;
         return true;
     }
 
     private static bool TryCopyBuffStrategies(
         IReadOnlyList<NetherStrategyBuffEvidence>? source,
-        out IReadOnlyList<NetherStrategyBuffEvidence>? copied
+        out IReadOnlyList<NetherStrategyBuffEvidence>? copied,
+        out string error
     )
     {
         copied = null;
         if (source == null)
+        {
+            error = "buff-strategies:null";
             return false;
+        }
         var seen = new HashSet<int>();
         var values = new List<NetherStrategyBuffEvidence>(source.Count);
-        foreach (NetherStrategyBuffEvidence? strategy in source)
+        for (int index = 0; index < source.Count; index++)
         {
-            if (strategy == null
-                || !strategy.BuffType.IsKnown
-                || !seen.Add(strategy.BuffType.Value)
-                || strategy.AdditionalMatchedTypes == null
-                || strategy.AdditionalMatchedTypes.Any(type => !type.IsKnown)
-                || strategy.AdditionalMatchedTypes
-                    .GroupBy(type => type.Value)
-                    .Any(group => group.Count() != 1)
-                || strategy.IsKnown
-                    && (strategy.EffectKind == NetherStrategyBuffEffectKind.Unknown
-                        || strategy.StatusPriority == NetherStrategyStatusPriorityKind.Unknown
-                        || strategy.Coexistence == NetherStrategyBuffCoexistenceKind.Unknown)
-                || !strategy.IsKnown && string.IsNullOrWhiteSpace(strategy.UnknownReason))
+            NetherStrategyBuffEvidence? strategy = source[index];
+            if (strategy == null)
             {
+                error = "buff-strategies[" + index + "]:null";
+                return false;
+            }
+            if (!strategy.BuffType.IsKnown)
+            {
+                error = "buff-strategies[" + index + "]:buff-type-unknown";
+                return false;
+            }
+            if (!seen.Add(strategy.BuffType.Value))
+            {
+                error = "buff-strategies[" + index + "]:buff-type-duplicate:" + strategy.BuffType.Value;
+                return false;
+            }
+            if (strategy.AdditionalMatchedTypes == null)
+            {
+                error = "buff-strategies[" + index + "]:additional-matched-types-null";
+                return false;
+            }
+            if (strategy.AdditionalMatchedTypes.Any(type => !type.IsKnown))
+            {
+                error = "buff-strategies[" + index + "]:additional-matched-type-unknown";
+                return false;
+            }
+            if (strategy.AdditionalMatchedTypes
+                .GroupBy(type => type.Value)
+                .Any(group => group.Count() != 1))
+            {
+                error = "buff-strategies[" + index + "]:additional-matched-type-duplicate";
+                return false;
+            }
+            if (strategy.IsKnown
+                && (strategy.EffectKind == NetherStrategyBuffEffectKind.Unknown
+                    || strategy.StatusPriority == NetherStrategyStatusPriorityKind.Unknown
+                    || strategy.Coexistence == NetherStrategyBuffCoexistenceKind.Unknown))
+            {
+                error = "buff-strategies[" + index + "]:known-unknown-enum:" + strategy.BuffType.Value;
+                return false;
+            }
+            if (!strategy.IsKnown && string.IsNullOrWhiteSpace(strategy.UnknownReason))
+            {
+                error = "buff-strategies[" + index + "]:unknown-missing-reason:" + strategy.BuffType.Value;
                 return false;
             }
             values.Add(strategy with
@@ -2145,44 +2316,73 @@ internal static class NetherStrategyEvidenceMapper
             });
         }
         copied = ReadOnly(values.ToArray());
+        error = string.Empty;
         return true;
     }
 
     private static bool TryCopyAbilityEffect(
         NetherStrategyAbilityEffectEvidence source,
-        out NetherStrategyAbilityEffectEvidence copied
+        out NetherStrategyAbilityEffectEvidence copied,
+        out string error
     )
     {
         copied = source;
-        if (source.BuffParameters == null
-            || source.Conditions == null
-            || !source.IsKnown && string.IsNullOrWhiteSpace(source.UnknownReason))
+        if (source.BuffParameters == null)
         {
+            error = "ability-effect:buff-parameters-null";
+            return false;
+        }
+        if (source.Conditions == null)
+        {
+            error = "ability-effect:conditions-null";
+            return false;
+        }
+        if (!source.IsKnown && string.IsNullOrWhiteSpace(source.UnknownReason))
+        {
+            error = "ability-effect:unknown-missing-reason";
             return false;
         }
         var parameters = new List<NetherStrategyBuffParameterEvidence>(source.BuffParameters.Count);
-        foreach (NetherStrategyBuffParameterEvidence? parameter in source.BuffParameters)
+        for (int index = 0; index < source.BuffParameters.Count; index++)
         {
-            if (parameter == null || !TryCopyBuffParameter(parameter, out NetherStrategyBuffParameterEvidence? clone))
+            NetherStrategyBuffParameterEvidence? parameter = source.BuffParameters[index];
+            if (parameter == null)
+            {
+                error = "ability-effect:buff-parameters[" + index + "]:null";
                 return false;
+            }
+            if (!TryCopyBuffParameter(parameter, out NetherStrategyBuffParameterEvidence? clone, out string paramError))
+            {
+                error = "ability-effect:buff-parameters[" + index + "]:" + paramError;
+                return false;
+            }
             parameters.Add(clone!);
         }
         NetherStrategyBuffConditionEvidence[] conditions = source.Conditions.ToArray();
         if (conditions.Any(condition => !condition.IsKnown && string.IsNullOrWhiteSpace(condition.UnknownReason)))
+        {
+            error = "ability-effect:condition-unknown-missing-reason";
             return false;
+        }
 
         NetherStrategyLinkedBuffThresholdEvidence? min = null;
         if (source.MinLinkedBuff != null)
         {
-            if (!TryCopyBuffParameter(source.MinLinkedBuff.BuffParameter, out NetherStrategyBuffParameterEvidence? parameter))
+            if (!TryCopyBuffParameter(source.MinLinkedBuff.BuffParameter, out NetherStrategyBuffParameterEvidence? parameter, out string minError))
+            {
+                error = "ability-effect:min-linked-buff:" + minError;
                 return false;
+            }
             min = new NetherStrategyLinkedBuffThresholdEvidence(source.MinLinkedBuff.PerMille, parameter!);
         }
         NetherStrategyLinkedBuffThresholdEvidence? max = null;
         if (source.MaxLinkedBuff != null)
         {
-            if (!TryCopyBuffParameter(source.MaxLinkedBuff.BuffParameter, out NetherStrategyBuffParameterEvidence? parameter))
+            if (!TryCopyBuffParameter(source.MaxLinkedBuff.BuffParameter, out NetherStrategyBuffParameterEvidence? parameter, out string maxError))
+            {
+                error = "ability-effect:max-linked-buff:" + maxError;
                 return false;
+            }
             max = new NetherStrategyLinkedBuffThresholdEvidence(source.MaxLinkedBuff.PerMille, parameter!);
         }
         copied = source with
@@ -2192,27 +2392,43 @@ internal static class NetherStrategyEvidenceMapper
             MinLinkedBuff = min,
             MaxLinkedBuff = max,
         };
+        error = string.Empty;
         return true;
     }
 
     private static bool TryCopyBuffParameter(
         NetherStrategyBuffParameterEvidence source,
-        out NetherStrategyBuffParameterEvidence? copied
+        out NetherStrategyBuffParameterEvidence? copied,
+        out string error
     )
     {
         copied = null;
-        if (!source.BuffType.IsKnown
-            || source.IsKnown && !source.ParameterReference.IsKnown
-            || !source.IsKnown && string.IsNullOrWhiteSpace(source.UnknownReason))
+        if (!source.BuffType.IsKnown)
         {
+            error = "buff-parameter:buff-type-unknown";
+            return false;
+        }
+        if (source.IsKnown && !source.ParameterReference.IsKnown)
+        {
+            error = "buff-parameter:known-unknown-parameter-reference:" + source.BuffType.Value;
+            return false;
+        }
+        if (!source.IsKnown && string.IsNullOrWhiteSpace(source.UnknownReason))
+        {
+            error = "buff-parameter:unknown-missing-reason:" + source.BuffType.Value;
             return false;
         }
         NetherStrategyBuffTargetFilterEvidence? filter = source.TargetFilter;
         if (filter != null)
         {
-            if (filter.RequiredBuffTypes == null
-                || filter.RequiredBuffTypes.Any(type => !type.IsKnown))
+            if (filter.RequiredBuffTypes == null)
             {
+                error = "buff-parameter:target-filter-required-buff-types-null";
+                return false;
+            }
+            if (filter.RequiredBuffTypes.Any(type => !type.IsKnown))
+            {
+                error = "buff-parameter:target-filter-required-buff-type-unknown";
                 return false;
             }
             filter = filter with
@@ -2225,12 +2441,16 @@ internal static class NetherStrategyEvidenceMapper
                 source.ParameterReference
             );
         if (source.IsKnown && !reference.IsKnown)
+        {
+            error = "buff-parameter:copied-parameter-reference-unknown:" + source.BuffType.Value;
             return false;
+        }
         copied = source with
         {
             TargetFilter = filter,
             ParameterReference = reference,
         };
+        error = string.Empty;
         return true;
     }
 

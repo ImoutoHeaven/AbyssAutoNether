@@ -853,6 +853,82 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
         );
     }
 
+    [Theory]
+    [InlineData(16, (int)NetherEffectKind.ToDamageCheckBattle)]
+    [InlineData(17, (int)NetherEffectKind.ToTimeAttackBattle)]
+    public void Special_battle_target_types_require_master_lookup_when_positive_and_allow_zero_parameter(
+        int rawType,
+        int expectedKindValue
+    )
+    {
+        NetherEffectKind expectedKind = (NetherEffectKind)expectedKindValue;
+        NetherFloorNode eventFloor = Floor(600, 10600, NetherFloorNodeType.Event);
+        NetherFloorEventMasterRow eventRow = new(600, 600, 1, 6001, 6002, 6003, 0);
+        NetherFloorEventPartMasterRow[] parts =
+        [
+            new(6001, rawType, 0, 0, 0, 0, 0, 0, 0, 0),
+            new(6002, rawType, 700, 0, 0, 0, 0, 0, 0, 0),
+            new(6003, rawType, 701, 0, 0, 0, 0, 0, 0, 0),
+        ];
+        NetherStrategyBattleMasterRow[] battles =
+        [
+            new(Id: 7000, MapFloorMasterId: 700, BattleType: 1, BattleStageId: 1001, CodeDropRatio: 100),
+        ];
+
+        NetherStrategyVisibleEvidenceCaptureResult result = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(
+                [eventFloor],
+                battles,
+                [],
+                [eventRow],
+                parts,
+                []
+            )
+            {
+                TypedSemanticProvider = new NetherStrategyTypedSemanticProviderEvidence
+                {
+                    EventBattleTiers =
+                    [
+                        new NetherEventBattleTierProviderEvidence(7000, NetherEventBattleTier.NormalBattle),
+                    ],
+                },
+            }
+        );
+
+        Assert.True(result.IsSuccess, result.Detail);
+        NetherStrategyVisibleContentRow[] eventRows = result.Evidence!.ContentRows
+            .Where(row => row.Kind == NetherStrategyVisibleContentKind.Event)
+            .ToArray();
+        NetherStrategyVisibleEventOptionEvidence zeroOption = eventRows
+            .Single(row => row.EventPartId == 6001)
+            .EventOptions.Single();
+        NetherStrategyVisibleEventEffectEvidence zeroEffect = zeroOption.Effects.Single(e => e.IsPresent);
+        Assert.Equal(expectedKind, zeroEffect.EffectKind);
+        Assert.True(zeroEffect.IsKnown);
+
+        NetherStrategyVisibleEventOptionEvidence foundOption = eventRows
+            .Single(row => row.EventPartId == 6002)
+            .EventOptions.Single();
+        NetherStrategyVisibleEventEffectEvidence foundEffect = foundOption.Effects.Single(e => e.IsPresent);
+        Assert.Equal(expectedKind, foundEffect.EffectKind);
+        Assert.True(foundEffect.IsKnown);
+
+        NetherStrategyVisibleContentRow foundBattle = Assert.Single(
+            result.Evidence.ContentRows,
+            row => row.Kind == NetherStrategyVisibleContentKind.Battle && row.EventPartId == 6002
+        );
+        Assert.True(foundBattle.IsKnown);
+        Assert.Equal(7000, foundBattle.MasterRowId);
+        Assert.Equal(NetherEventBattleTier.NormalBattle, foundBattle.EventBattleTier);
+
+        NetherStrategyVisibleContentRow missingBattle = Assert.Single(
+            result.Evidence.ContentRows,
+            row => row.Kind == NetherStrategyVisibleContentKind.Battle && row.EventPartId == 6003
+        );
+        Assert.False(missingBattle.IsKnown);
+        Assert.Equal("event-battle-master-row-unavailable:701", missingBattle.UnknownReason);
+    }
+
     private static NetherFloorNode Floor(long masterId, long nodeId, NetherFloorNodeType type) =>
         new(masterId, 20, 0, type)
         {

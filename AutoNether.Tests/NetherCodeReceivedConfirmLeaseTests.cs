@@ -118,4 +118,26 @@ public sealed class NetherCodeReceivedConfirmLeaseTests
         Assert.True(flow.CompleteConfirmationTask());
         Assert.Equal(0, flow.SelectedCodeId);
     }
+
+    [Fact]
+    public void Rejected_unowned_popup_does_not_overwrite_existing_lease_binding()
+    {
+        var lease = new NetherCodeReceivedConfirmLease();
+        var ownedPopup = new object();
+        var ownedClose = new object();
+        Assert.True(lease.Begin(NetherActionKind.SelectFloor, ownerGeneration: 5, codeId: 10020));
+        Assert.True(lease.RegisterPopup(ownedPopup, ownedClose, sequence: 10, codeId: 10020));
+
+        Assert.True(lease.TryGetOwner(out NetherActionKind ownerAction, out long ownerGeneration));
+        Assert.Equal(NetherActionKind.SelectFloor, ownerAction);
+        Assert.Equal(5, ownerGeneration);
+
+        // Wrong codeId fails registration without disturbing the bound popup.
+        Assert.False(lease.RegisterPopup(new object(), new object(), sequence: 11, codeId: 99999));
+
+        NetherCodeReceivedConfirmClaim claimed = lease.Claim(NetherActionKind.SelectFloor, 5, 10020);
+        Assert.Equal(NetherCodeReceivedConfirmClaimKind.Claimed, claimed.Kind);
+        Assert.Same(ownedClose, claimed.Close);
+        Assert.Equal(10, claimed.Sequence);
+    }
 }

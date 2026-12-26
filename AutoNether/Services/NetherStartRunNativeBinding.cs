@@ -57,7 +57,7 @@ internal static class NetherStartRunNativeBinding
         return nativeInvoker(new NetherStartRunNativeRequest(
             PartyNumber: 1,
             StartFloorLevel: action.FloorLevel,
-            TicketCount: 1,
+            TicketCount: action.TicketCount > 0 ? action.TicketCount : 1,
             DifficultyLevel: action.DifficultyLevel
         ));
     }

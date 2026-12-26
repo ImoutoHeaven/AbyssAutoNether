@@ -421,6 +421,104 @@ public sealed class NetherNativeCompatibilityPreflightTests
             ("Roulette", 9),
             ("GreedAltar", 10)
         );
+        AssertEnumExact(
+            project,
+            "Project.Master.NetherType",
+            ("Nether1", 1),
+            ("Nether2", 2)
+        );
+        AssertEnumExact(
+            project,
+            "Project.User.NetherStatusType",
+            ("Locked", 0),
+            ("NotPlayed", 1),
+            ("Play", 2),
+            ("Wait", 3),
+            ("Battle", 5),
+            ("Sleep", 6),
+            ("Lose", 7),
+            ("Clear", 8)
+        );
+        AssertEnumExact(
+            project,
+            "Project.Master.DropRarityLevel",
+            ("NoEffect", 0),
+            ("Silver", 1),
+            ("Purple", 2),
+            ("Gold", 3),
+            ("Red", 4),
+            ("UniqueWeapon", 5)
+        );
+        AssertEnumExact(
+            project,
+            "Project.Master.NetherEventConditionType",
+            ("None", 0),
+            ("NetherGoldOver", 1),
+            ("HasHappeningCode", 2),
+            ("HasCode", 3),
+            ("NetherKeyOver", 4)
+        );
+        AssertEnumExact(
+            project,
+            "Project.NetherCodeCategoryType",
+            ("Technique", 1),
+            ("Strength", 2),
+            ("ErosionResistance", 3),
+            ("ErosionEnhancement", 4)
+        );
+        AssertEnumExact(
+            project,
+            "Project.NetherCodeEffectType",
+            ("NetherAbility", 1),
+            ("CommonAbility", 2),
+            ("ErosionAdditionUp", 6),
+            ("ErosionAdditionDown", 7),
+            ("ErosionRateUp", 8),
+            ("ErosionRateDown", 9)
+        );
+        AssertEnumExact(
+            project,
+            "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopupType",
+            ("Normal", 0),
+            ("Change", 1),
+            ("Replace", 2)
+        );
+        AssertEnumExact(
+            project,
+            "Project.Master.CharacterPartyPositionFlag",
+            ("Front", 2),
+            ("Back", 4),
+            ("Supporter", 8)
+        );
+        AssertEnumExact(
+            project,
+            "Project.Master.ManaTypeFlag",
+            ("Passion", 4),
+            ("Impact", 8)
+        );
+        AssertEnumContains(
+            project,
+            "Project.Api.BattleQuestType",
+            ("Nether1", 110),
+            ("Nether2", 111)
+        );
+        AssertEnumContains(
+            project,
+            "Project.Master.ContentType",
+            ("Item", 30),
+            ("NetherItem", 31),
+            ("LimitedItem", 33),
+            ("NetherCode", 160),
+            ("NetherGold", 165),
+            ("NetherKey", 166)
+        );
+        AssertEnumContains(
+            project,
+            "Project.Master.ItemType",
+            ("NetherItem", 90),
+            ("NetherEquipment", 91),
+            ("AppraisalTicket", 110)
+        );
 
         NetherNativeCompatibilityReport report =
             NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
@@ -436,6 +534,24 @@ public sealed class NetherNativeCompatibilityPreflightTests
                 .Select(name => (name, Convert.ToInt32(Enum.Parse(enumType, name), System.Globalization.CultureInfo.InvariantCulture)))
                 .ToArray();
             Assert.Equal(expected, actual);
+        }
+
+        static void AssertEnumContains(Assembly assembly, string typeName, params (string Name, int Value)[] expected)
+        {
+            Type enumType = assembly.GetType(typeName)!;
+            Assert.NotNull(enumType);
+            Assert.True(enumType.IsEnum);
+            Dictionary<string, int> actual = Enum.GetNames(enumType)
+                .ToDictionary(
+                    name => name,
+                    name => Convert.ToInt32(Enum.Parse(enumType, name), System.Globalization.CultureInfo.InvariantCulture),
+                    StringComparer.Ordinal
+                );
+            foreach (var (name, value) in expected)
+            {
+                Assert.True(actual.TryGetValue(name, out int actualValue), $"{typeName} missing {name}");
+                Assert.Equal(value, actualValue);
+            }
         }
     }
 

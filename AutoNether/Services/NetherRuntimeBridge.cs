@@ -4043,7 +4043,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             };
             NetherRuntimeSnapshotResult result = _transitionSnapshotCache.TryCompose(
                 state,
-                requireFreshCharacters
+                requireFreshCharacters,
+                resolvedFloorId => status == NetherSessionStatus.Sleep
+                    ? TryMapContinuationTarget(masterDataStore, data, resolvedFloorId)
+                    : null
             );
             NetherAutoClimbController.LogDiagnostic(
                 "transition-snapshot",
@@ -6192,6 +6195,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         bool recoveredTaskBound = false;
         bool contentConfirmBound = false;
         bool erosionNotificationConfirmBound = false;
+        bool erosionCautionConfirmBound = false;
         bool hintConfirmBound = false;
         bool codeReceivedConfirmBound = false;
         bool codeListInitializationBound = false;
@@ -6434,17 +6438,24 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 case CodeLevelUpPopupControllerTypeName:
                     // This popup can be opened from the retained confirmation UniTask or as a
                     // standalone forced/overflow grant. Route through the existing received lease
-                    // when owned; otherwise use the standalone ack lease.
-                    if (_codeReceivedConfirmLease.TryGetOwner(out _, out _))
-                    {
-                        _codeReceivedIsLevelUp = typeName == CodeLevelUpPopupControllerTypeName;
-                        _codeReceivedController = controller;
-                        codeReceivedConfirmBound = _codeReceivedConfirmLease.RegisterPopup(
+                    // only when its owner matches and RegisterPopup accepts the popup; otherwise
+                    // use the standalone ack lease so unowned popups cannot hijack state.
+                    if (_codeReceivedConfirmLease.TryGetOwner(
+                            out NetherActionKind receivedOwnerAction,
+                            out long receivedOwnerGeneration
+                        )
+                        && ownerAction == receivedOwnerAction
+                        && ownerGeneration == receivedOwnerGeneration
+                        && _codeReceivedConfirmLease.RegisterPopup(
                             popup,
                             close,
                             sequence,
                             _codeSelectionFlow.SelectedCodeId
-                        );
+                        ))
+                    {
+                        _codeReceivedIsLevelUp = typeName == CodeLevelUpPopupControllerTypeName;
+                        _codeReceivedController = controller;
+                        codeReceivedConfirmBound = true;
                     }
                     else
                     {
@@ -6583,7 +6594,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     break;
                 case ErosionCautionPopupControllerTypeName:
                     _erosionCautionPopup = registration;
-                    erosionNotificationConfirmBound =
+                    erosionCautionConfirmBound =
                         _erosionCautionConfirmLease.Register(
                             popup,
                             close,
@@ -6668,6 +6679,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             new("recoveredTaskBound", recoveredTaskBound.ToString()),
             new("contentConfirmBound", contentConfirmBound.ToString()),
             new("erosionNotificationConfirmBound", erosionNotificationConfirmBound.ToString()),
+            new("erosionCautionConfirmBound", erosionCautionConfirmBound.ToString()),
             new("hintConfirmBound", hintConfirmBound.ToString()),
             new("codeReceivedConfirmBound", codeReceivedConfirmBound.ToString()),
             new("codeListInitializationBound", codeListInitializationBound.ToString()),
@@ -6685,7 +6697,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
         if (isErosionCautionPopup
             && ownerAction == NetherActionKind.None
-            && erosionNotificationConfirmBound
+            && erosionCautionConfirmBound
             && NetherAutoClimbController.IsEnabled)
         {
             CancelErosionCautionPopupIfNeeded(recovered: true);
@@ -12875,8 +12887,13 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         if (rawType == 0)
             return true;
 
-        if (kind == NetherEffectKind.Battle)
+        if (NetherEventNativeMapping.IsBattleTargetKind(kind))
         {
+            if (parameter == 0)
+            {
+                effects.Add(new NetherEffect(kind, 0) { IsOptionalBattle = true });
+                return true;
+            }
             if (ambiguousBattleMapFloorIds.Contains(parameter)
                 || !battleByMapFloorId.TryGetValue(parameter, out NetherRuntimeNativeBattle? battle)
                 || battle.Id <= 0
@@ -13374,8 +13391,13 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return true;
 
         NetherEffect effect;
-        if (kind == NetherEffectKind.Battle)
+        if (NetherEventNativeMapping.IsBattleTargetKind(kind))
         {
+            if (parameter == 0)
+            {
+                effects.Add(new NetherEffect(kind, 0) { IsOptionalBattle = true });
+                return true;
+            }
             if (ambiguousBattleMapFloorIds.Contains(parameter)
                 || !battleByMapFloorId.TryGetValue(parameter, out MNetherFloorBattles? battle)
                 || battle.id <= 0

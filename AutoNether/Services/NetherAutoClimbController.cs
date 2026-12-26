@@ -2193,6 +2193,7 @@ internal static class NetherAutoClimbController
                     {
                         FloorLevel = checkpoint.StartFloorLevel,
                         DifficultyLevel = checkpoint.DifficultyLevel,
+                        TicketCount = checkpoint.TicketCount > 0 ? checkpoint.TicketCount : 1,
                         ExpectedBeforeStatus = NetherSessionStatus.NotPlayed,
                         ExpectedAfterStatus = NetherSessionStatus.Play,
                     },

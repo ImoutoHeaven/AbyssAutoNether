@@ -1286,7 +1286,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             effects.Add(new NetherEffect(kind, mappedAmount));
             return true;
         }
-        if (kind == NetherEffectKind.Battle)
+        if (NetherEventNativeMapping.IsBattleTargetKind(kind))
         {
             if (parameter == 0)
             {

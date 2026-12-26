@@ -48,7 +48,7 @@ internal readonly record struct NetherShopContentMapResult(
 internal static class NetherShopContentMapper
 {
     private const int ItemContentType = 30;
-    private const int LimitedItemContentType = 31;
+    private const int NetherItemContentType = 31;
     private const long Nether2LensItemId = 110001;
     private const int Nether2LensItemType = 110;
     private const long Nether2GoldBagFirstItemId = 210421;
@@ -97,7 +97,7 @@ internal static class NetherShopContentMapper
             if (!seenContentIds.Add(row.ContentId))
                 return NetherShopContentMapResult.Failure("duplicate-shop-row:" + row.ContentId);
 
-            bool isItem = row.RawContentType is ItemContentType or LimitedItemContentType;
+            bool isItem = row.RawContentType is ItemContentType or NetherItemContentType;
             if (!isItem)
             {
                 bool knownNonItem = IsKnownNonItem(row);

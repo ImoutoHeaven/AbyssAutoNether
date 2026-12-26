@@ -236,6 +236,50 @@ public sealed class NetherStrategyModes1012Tests
     }
 
     [Fact]
+    public void Rank_five_procurement_accepts_800_permille_hp_key_only_when_some_character_exceeds_800()
+    {
+        NetherStrategyVisibleContentRow hp800Row = HpKeyEventSource(2, 2001, 2004, damageAmount: 800);
+        NetherRankFiveKeyProcurementPolicy policy = new();
+
+        NetherRankFiveKeyProcurementDecision survivor = policy.Evaluate(
+            new NetherRankFiveKeyProcurementInput(
+                CurrentNetherGold: 0,
+                CurrentTreasureKeys: 0,
+                ActiveHpPermille: [850, 500],
+                SelectedPathNodeIds: [1, 2, 4, 5],
+                HardSafeNodeIds: new HashSet<long> { 1, 2, 4, 5 },
+                Floors: Floors(),
+                ContentRows:
+                [
+                    hp800Row,
+                    Treasure(4, 4001, 4002),
+                    RankFiveItem(4, 4002),
+                ]
+            )
+        );
+        Assert.Equal(NetherKeyProcurementSourceKind.HpPaidEventKey, survivor.SourceKind);
+        Assert.Equal("exact-800-hp-event-key-group-survival", survivor.Detail);
+
+        NetherRankFiveKeyProcurementDecision fatal = policy.Evaluate(
+            new NetherRankFiveKeyProcurementInput(
+                CurrentNetherGold: 0,
+                CurrentTreasureKeys: 0,
+                ActiveHpPermille: [500, 800],
+                SelectedPathNodeIds: [1, 2, 4, 5],
+                HardSafeNodeIds: new HashSet<long> { 1, 2, 4, 5 },
+                Floors: Floors(),
+                ContentRows:
+                [
+                    hp800Row,
+                    Treasure(4, 4001, 4002),
+                    RankFiveItem(4, 4002),
+                ]
+            )
+        );
+        Assert.NotEqual(NetherKeyProcurementSourceKind.HpPaidEventKey, fatal.SourceKind);
+    }
+
+    [Fact]
     public void Rank_five_procurement_rejects_raw_unique_weapon_without_typed_canonical_provider()
     {
         NetherRankFiveKeyProcurementDecision decision = new NetherRankFiveKeyProcurementPolicy().Evaluate(
@@ -369,7 +413,12 @@ public sealed class NetherStrategyModes1012Tests
             ],
         };
 
-    private static NetherStrategyVisibleContentRow HpKeyEventSource(long nodeId, long eventId, long partId) =>
+    private static NetherStrategyVisibleContentRow HpKeyEventSource(
+        long nodeId,
+        long eventId,
+        long partId,
+        int damageAmount = 80
+    ) =>
         new(NetherStrategyVisibleContentKind.Event, nodeId, eventId, partId)
         {
             IsKnown = true,
@@ -381,12 +430,16 @@ public sealed class NetherStrategyModes1012Tests
                     1,
                     partId,
                     [
-                        new NetherStrategyVisibleEventEffectEvidence(NetherStrategyVisibleEventEffectSource.Target1, 2, 80)
+                        new NetherStrategyVisibleEventEffectEvidence(
+                            NetherStrategyVisibleEventEffectSource.Target1,
+                            2,
+                            damageAmount
+                        )
                         {
                             IsPresent = true,
                             IsKnown = true,
                             EffectKind = NetherEffectKind.Damage,
-                            Amount = 80,
+                            Amount = damageAmount,
                         },
                         new NetherStrategyVisibleEventEffectEvidence(NetherStrategyVisibleEventEffectSource.Content, 166, 1)
                         {

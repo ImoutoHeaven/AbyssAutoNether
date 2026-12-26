@@ -886,51 +886,213 @@ internal static class NetherNativeCompatibilityPreflight
                 ("GreedAltar", 10),
             }
         ),
+        (
+            "Project.Master.NetherType",
+            new[]
+            {
+                ("Nether1", 1),
+                ("Nether2", 2),
+            }
+        ),
+        (
+            "Project.User.NetherStatusType",
+            new[]
+            {
+                ("Locked", 0),
+                ("NotPlayed", 1),
+                ("Play", 2),
+                ("Wait", 3),
+                ("Battle", 5),
+                ("Sleep", 6),
+                ("Lose", 7),
+                ("Clear", 8),
+            }
+        ),
+        (
+            "Project.Master.DropRarityLevel",
+            new[]
+            {
+                ("NoEffect", 0),
+                ("Silver", 1),
+                ("Purple", 2),
+                ("Gold", 3),
+                ("Red", 4),
+                ("UniqueWeapon", 5),
+            }
+        ),
+        (
+            "Project.Master.NetherFloorEventType",
+            new[]
+            {
+                ("None", 0),
+                ("Heal", 1),
+                ("Damage", 2),
+                ("Erosion", 3),
+                ("ErosionHeal", 4),
+                ("NetherGoldUsed", 5),
+                ("TreasureKeyUsed", 6),
+                ("AbyssCodeChanged", 7),
+                ("Battle", 8),
+                ("AddHappeningCode", 9),
+                ("SubHappeningCode", 10),
+                ("SubNetherGoldRatio", 11),
+                ("SellCode", 12),
+                ("LimitHp", 13),
+                ("AddRandomCode", 14),
+                ("ToRoulette", 15),
+                ("ToDamageCheckBattle", 16),
+                ("ToTimeAttackBattle", 17),
+                ("ChangeRoute", 18),
+            }
+        ),
+        (
+            "Project.Master.NetherEventConditionType",
+            new[]
+            {
+                ("None", 0),
+                ("NetherGoldOver", 1),
+                ("HasHappeningCode", 2),
+                ("HasCode", 3),
+                ("NetherKeyOver", 4),
+            }
+        ),
+        (
+            "Project.NetherCodeCategoryType",
+            new[]
+            {
+                ("Technique", 1),
+                ("Strength", 2),
+                ("ErosionResistance", 3),
+                ("ErosionEnhancement", 4),
+            }
+        ),
+        (
+            "Project.NetherCodeEffectType",
+            new[]
+            {
+                ("NetherAbility", 1),
+                ("CommonAbility", 2),
+                ("ErosionAdditionUp", 6),
+                ("ErosionAdditionDown", 7),
+                ("ErosionRateUp", 8),
+                ("ErosionRateDown", 9),
+            }
+        ),
+        (
+            "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopupType",
+            new[]
+            {
+                ("Normal", 0),
+                ("Change", 1),
+                ("Replace", 2),
+            }
+        ),
+        (
+            "Project.Master.CharacterPartyPositionFlag",
+            new[]
+            {
+                ("Front", 2),
+                ("Back", 4),
+                ("Supporter", 8),
+            }
+        ),
+        (
+            "Project.Master.ManaTypeFlag",
+            new[]
+            {
+                ("Passion", 4),
+                ("Impact", 8),
+            }
+        ),
+    };
+
+    private static readonly (string TypeName, (string Name, int Value)[] Members)[] RequiredEnumMemberContracts =
+    {
+        (
+            "Project.Api.BattleQuestType",
+            new[]
+            {
+                ("Nether1", 110),
+                ("Nether2", 111),
+            }
+        ),
+        (
+            "Project.Master.ContentType",
+            new[]
+            {
+                ("Item", 30),
+                ("NetherItem", 31),
+                ("LimitedItem", 33),
+                ("NetherCode", 160),
+                ("NetherGold", 165),
+                ("NetherKey", 166),
+            }
+        ),
+        (
+            "Project.Master.ItemType",
+            new[]
+            {
+                ("NetherItem", 90),
+                ("NetherEquipment", 91),
+                ("AppraisalTicket", 110),
+            }
+        ),
     };
 
     private static void ValidateEnumContracts(Assembly[] loaded, List<string> failures)
     {
         foreach (var (typeName, expectedMembers) in RequiredEnumContracts)
-        {
-            try
-            {
-                Type? type = NetherLifecycleInteropBindings.ResolveType(loaded, typeName);
-                if (type == null || !type.IsEnum)
-                {
-                    failures.Add(typeName + " => missing-enum-type");
-                    continue;
-                }
+            ValidateEnumContract(loaded, typeName, expectedMembers, requireExactSet: true, failures);
+        foreach (var (typeName, expectedMembers) in RequiredEnumMemberContracts)
+            ValidateEnumContract(loaded, typeName, expectedMembers, requireExactSet: false, failures);
+    }
 
-                Dictionary<string, int> actual = Enum.GetNames(type)
-                    .ToDictionary(
-                        name => name,
-                        name => Convert.ToInt32(Enum.Parse(type, name), System.Globalization.CultureInfo.InvariantCulture),
-                        StringComparer.Ordinal
-                    );
-                bool matches = actual.Count == expectedMembers.Length;
-                if (matches)
+    private static void ValidateEnumContract(
+        Assembly[] loaded,
+        string typeName,
+        (string Name, int Value)[] expectedMembers,
+        bool requireExactSet,
+        List<string> failures
+    )
+    {
+        try
+        {
+            Type? type = NetherLifecycleInteropBindings.ResolveType(loaded, typeName);
+            if (type == null || !type.IsEnum)
+            {
+                failures.Add(typeName + " => missing-enum-type");
+                return;
+            }
+
+            Dictionary<string, int> actual = Enum.GetNames(type)
+                .ToDictionary(
+                    name => name,
+                    name => Convert.ToInt32(Enum.Parse(type, name), System.Globalization.CultureInfo.InvariantCulture),
+                    StringComparer.Ordinal
+                );
+            bool matches = !requireExactSet || actual.Count == expectedMembers.Length;
+            if (matches)
+            {
+                foreach (var (name, value) in expectedMembers)
                 {
-                    foreach (var (name, value) in expectedMembers)
+                    if (!actual.TryGetValue(name, out int actualValue) || actualValue != value)
                     {
-                        if (!actual.TryGetValue(name, out int actualValue) || actualValue != value)
-                        {
-                            matches = false;
-                            break;
-                        }
+                        matches = false;
+                        break;
                     }
                 }
-                if (!matches)
-                {
-                    string expectedText = string.Join(",", expectedMembers.Select(m => m.Name + "=" + m.Value));
-                    string actualText = string.Join(",", actual.OrderBy(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal)
-                        .Select(p => p.Key + "=" + p.Value));
-                    failures.Add(typeName + " => enum-contract-mismatch:expected[" + expectedText + "]:actual[" + actualText + "]");
-                }
             }
-            catch (Exception ex)
+            if (!matches)
             {
-                failures.Add(typeName + " => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
+                string expectedText = string.Join(",", expectedMembers.Select(m => m.Name + "=" + m.Value));
+                string actualText = string.Join(",", actual.OrderBy(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal)
+                    .Select(p => p.Key + "=" + p.Value));
+                failures.Add(typeName + " => enum-contract-mismatch:expected[" + expectedText + "]:actual[" + actualText + "]");
             }
+        }
+        catch (Exception ex)
+        {
+            failures.Add(typeName + " => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
         }
     }
 

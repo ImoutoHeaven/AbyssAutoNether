@@ -27,7 +27,8 @@ internal static class NetherRankFiveKeyProcurementPredicates
 
     internal static bool IsExactHpPaidEventKeyOption(
         NetherStrategyVisibleEventOptionEvidence? option
-    ) => IsExactPaymentAndKeyOption(option, NetherEffectKind.Damage, 80);
+    ) => IsExactPaymentAndKeyOption(option, NetherEffectKind.Damage, 80)
+        || IsExactPaymentAndKeyOption(option, NetherEffectKind.Damage, 800);
 
     internal static bool IsExactErosionPaidEventKeyOption(
         NetherStrategyVisibleEventOptionEvidence? option
@@ -386,25 +387,31 @@ internal sealed class NetherRankFiveKeyProcurementPolicy
             out NetherStrategyVisibleContentRow? hpKeyRow,
             out NetherStrategyVisibleEventOptionEvidence? hpKeyOption
         );
-        if (hasHpKey && input.ActiveHpPermille.Any(hp => hp > 80))
+        if (hasHpKey)
         {
-            return new NetherRankFiveKeyProcurementDecision
+            long hpKeyDamageAmount = hpKeyOption!.Effects
+                .First(effect => effect.IsPresent && effect.EffectKind == NetherEffectKind.Damage)
+                .Amount;
+            if (input.ActiveHpPermille.Any(hp => hp > hpKeyDamageAmount))
             {
-                IsKnown = true,
-                HasMandatoryObjective = true,
-                Objective = objectiveIdentity,
-                SourceKind = NetherKeyProcurementSourceKind.HpPaidEventKey,
-                AllowsPartialPartyDeath = true,
-                AllowsHpFallback = false,
-                Commitment = EventCommitment(
-                    objectiveIdentity,
-                    NetherKeyProcurementSourceKind.HpPaidEventKey,
-                    hpKeyRow!,
-                    hpKeyOption!,
-                    goldCost: 0
-                ),
-                Detail = "exact-80-hp-event-key-group-survival",
-            };
+                return new NetherRankFiveKeyProcurementDecision
+                {
+                    IsKnown = true,
+                    HasMandatoryObjective = true,
+                    Objective = objectiveIdentity,
+                    SourceKind = NetherKeyProcurementSourceKind.HpPaidEventKey,
+                    AllowsPartialPartyDeath = true,
+                    AllowsHpFallback = false,
+                    Commitment = EventCommitment(
+                        objectiveIdentity,
+                        NetherKeyProcurementSourceKind.HpPaidEventKey,
+                        hpKeyRow!,
+                        hpKeyOption!,
+                        goldCost: 0
+                    ),
+                    Detail = $"exact-{hpKeyDamageAmount}-hp-event-key-group-survival",
+                };
+            }
         }
 
         bool hasErosionKey = TryFindExactEventSource(

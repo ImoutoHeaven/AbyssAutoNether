@@ -72,17 +72,19 @@ internal static class NetherRunBoundaryMasterMapper
         }
 
         NetherRunBoundaryMapMasterRow currentMap = current[0];
-        long[] mapIds = maps
+        NetherRunBoundaryMapMasterRow[] netherMaps = maps
             .Where(row => row.NetherId == currentMap.NetherId)
-            .Select(row => row.MapId)
             .ToArray();
-        if (mapIds.Length == 0
-            || mapIds.Any(id => id <= 0)
-            || mapIds.Distinct().Count() != mapIds.Length)
+        if (netherMaps.Length == 0
+            || netherMaps.Any(row => row.MapId <= 0 || row.MaxFloorLevel < 1)
+            || netherMaps.Select(row => row.MapId).Distinct().Count() != netherMaps.Length)
         {
             return Failure("invalid-current-nether-map-set");
         }
-        var mapIdSet = new HashSet<long>(mapIds);
+        Dictionary<long, int> mapMaxFloorById = netherMaps.ToDictionary(
+            row => row.MapId,
+            row => row.MaxFloorLevel
+        );
 
         var bosses = new SortedSet<int>();
         foreach (NetherRunBoundaryFloorMasterRow? row in floors)
@@ -93,11 +95,12 @@ internal static class NetherRunBoundaryMasterMapper
             {
                 return Failure("invalid-nether-map-floor-master");
             }
-            if (!mapIdSet.Contains(row.MapId) || row.RawType != BattleBossRawType)
+            if (!mapMaxFloorById.TryGetValue(row.MapId, out int mapMaxFloorLevel)
+                || row.RawType != BattleBossRawType)
                 continue;
             if (row.MinimumOrder < 1
                 || row.MinimumOrder != row.MaximumOrder
-                || row.MaximumOrder > currentMap.MaxFloorLevel)
+                || row.MaximumOrder > mapMaxFloorLevel)
             {
                 return Failure(
                     "non-exact-authoritative-boss-order:" + row.FloorMasterId

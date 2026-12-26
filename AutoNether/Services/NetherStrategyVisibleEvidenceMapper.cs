@@ -752,9 +752,9 @@ internal static class NetherStrategyVisibleEvidenceMapper
 
             foreach (long battleId in new[]
             {
-                part.TargetType1 == 8 ? part.SelectParameter1 : 0,
-                part.TargetType2 == 8 ? part.SelectParameter2 : 0,
-                part.TargetType3 == 8 ? part.SelectParameter3 : 0,
+                NetherEventNativeMapping.IsBattleTargetRawType(part.TargetType1) ? part.SelectParameter1 : 0,
+                NetherEventNativeMapping.IsBattleTargetRawType(part.TargetType2) ? part.SelectParameter2 : 0,
+                NetherEventNativeMapping.IsBattleTargetRawType(part.TargetType3) ? part.SelectParameter3 : 0,
             }.Where(value => value > 0).Distinct())
             {
                 if (battleByMapFloorId.TryGetValue(battleId, out NetherStrategyBattleMasterRow battle))
@@ -844,8 +844,9 @@ internal static class NetherStrategyVisibleEvidenceMapper
             out int mappedAmount,
             out string mappingDetail
         );
-        bool battleSemanticKnown = mapped && rawType != (int)NetherEffectKind.Battle;
-        if (mapped && rawType == (int)NetherEffectKind.Battle)
+        bool isBattleKind = mapped && NetherEventNativeMapping.IsBattleTargetKind(mappedKind);
+        bool battleSemanticKnown = mapped && !isBattleKind;
+        if (isBattleKind)
         {
             battleSemanticKnown = parameter == 0
                 || (battleByMapFloorId.TryGetValue(parameter, out NetherStrategyBattleMasterRow battle)

@@ -90,7 +90,8 @@ internal sealed class NetherTransitionSnapshotCache
 
     public NetherRuntimeSnapshotResult TryCompose(
         NetherAuthoritativeTransitionState state,
-        bool requireFreshBattleCharacters
+        bool requireFreshBattleCharacters,
+        Func<long, NetherContinuationTarget?>? resolveContinuationTarget = null
     )
     {
         if (state == null)
@@ -246,7 +247,10 @@ internal sealed class NetherTransitionSnapshotCache
             DifficultyErosionBonus = state.DifficultyErosionBonus > 0
                 ? state.DifficultyErosionBonus
                 : inheritNether2Metadata ? cached.DifficultyErosionBonus : 0,
-            ContinuationTarget = state.ContinuationTarget,
+            ContinuationTarget = state.ContinuationTarget
+                ?? (state.Status == NetherSessionStatus.Sleep && current[0].FloorId > 0
+                    ? resolveContinuationTarget?.Invoke(current[0].FloorId)
+                    : null),
             Characters = validatedCharacters!,
             Codes = codes,
             Floors = cached.Floors,

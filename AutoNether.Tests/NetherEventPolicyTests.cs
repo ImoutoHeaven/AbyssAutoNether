@@ -726,6 +726,42 @@ public class NetherEventPolicyTests
         Assert.Equal(normal, equipment.Commitment.Battle);
     }
 
+    [Theory]
+    [InlineData((int)NetherEffectKind.ToDamageCheckBattle, 16)]
+    [InlineData((int)NetherEffectKind.ToTimeAttackBattle, 17)]
+    public void Special_battle_event_target_kinds_match_battle_predicate_and_start_battle_flag(
+        int kindValue,
+        int rawType
+    )
+    {
+        NetherEffectKind kind = (NetherEffectKind)kindValue;
+        Assert.True(NetherEventNativeMapping.IsBattleTargetKind(kind));
+        Assert.True(NetherEventNativeMapping.IsBattleTargetRawType(rawType));
+
+        NetherEventOption battleOption = Option(
+            1,
+            new NetherEffect(kind, 0) { IsOptionalBattle = true }
+        ) with
+        {
+            EventId = 9400,
+            EventPartId = 9401,
+        };
+        NetherEventDecision decision = EventPolicy().DecideEvent(
+            Snapshot(),
+            [battleOption],
+            Settings(),
+            [],
+            new NetherEventStrategyEvidence
+            {
+                IsKnown = true,
+                Mode = NetherStrategyMode.Equipment,
+            }
+        );
+
+        Assert.Equal(1, decision.OptionNumber);
+        Assert.True(decision.StartsBattleAfterSelection);
+    }
+
     private static NetherEventPolicy EventPolicy() => new();
 
     private static NetherAutoClimbSettings Settings(

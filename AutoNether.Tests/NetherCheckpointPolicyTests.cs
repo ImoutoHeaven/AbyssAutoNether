@@ -189,6 +189,31 @@ public class NetherCheckpointPolicyTests
         Assert.Equal(0, decision.TicketCount);
     }
 
+    [Theory]
+    [InlineData((int)NetherRunKind.Nether1)]
+    [InlineData((int)NetherRunKind.Nether2)]
+    public void NotPlayed_starts_run_with_one_ticket_for_both_run_kinds(int runKindValue)
+    {
+        NetherRunKind runKind = (NetherRunKind)runKindValue;
+        NetherSnapshot snapshot = Snapshot(
+            NetherSessionStatus.NotPlayed,
+            floor: 0,
+            max: 0,
+            masterMax: 130,
+            tickets: 5
+        ) with
+        {
+            RunKind = runKind,
+            AvailableDifficultyLevels = runKind == NetherRunKind.Nether2 ? [1] : [],
+            MaxClearedDifficultyLevel = 0,
+            FreePlayStack = runKind == NetherRunKind.Nether2 ? 1 : 0,
+        };
+        NetherCheckpointDecision decision = Decide(snapshot, Settings(maxDepth: 50));
+
+        Assert.Equal(NetherCheckpointDecisionKind.StartRun, decision.Kind);
+        Assert.Equal(1, decision.TicketCount);
+    }
+
     [Fact]
     public void Max_depth_lowered_below_current_floor_pauses_at_the_next_stable_boundary()
     {

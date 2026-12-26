@@ -2286,7 +2286,10 @@ internal static class NetherNativeMechanicProductionCapture
             ? string.Empty
             : additionalError.Length > 0
                 ? additionalError
-                : "unknown-buff-strategy-enum:" + mechanicId + ":" + buffType;
+                : "unknown-buff-strategy-enum:" + mechanicId + ":" + buffType
+                    + ":effect=" + (int)strategy.BuffEffectType
+                    + ",priority=" + (int)strategy.StatusPriorityType
+                    + ",coexistence=" + (int)strategy.Coexistence;
         return new NetherStrategyBuffEvidence(
             new NetherStrategyBuffType(buffType),
             effectKind,

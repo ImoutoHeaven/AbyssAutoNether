@@ -49,6 +49,30 @@ public sealed class NetherStartRunNativeBindingTests
     }
 
     [Fact]
+    public void Binding_preserves_explicit_positive_ticket_count_from_planned_action()
+    {
+        NetherStartRunNativeRequest? observed = null;
+        NetherNativeActionResult result = NetherStartRunNativeBinding.Invoke(
+            new NetherPlannedAction(NetherActionKind.StartRun)
+            {
+                ExpectedBeforeStatus = NetherSessionStatus.NotPlayed,
+                ExpectedAfterStatus = NetherSessionStatus.Play,
+                FloorLevel = 0,
+                TicketCount = 2,
+                DifficultyLevel = 3,
+            },
+            request =>
+            {
+                observed = request;
+                return NetherNativeActionResult.Started("fake-native-start");
+            }
+        );
+
+        Assert.Equal(NetherNativeActionResultKind.Started, result.Kind);
+        Assert.Equal(new NetherStartRunNativeRequest(1, 0, 2, 3), observed);
+    }
+
+    [Fact]
     public void Binding_rejects_a_non_start_contract_without_invoking_native_code()
     {
         bool invoked = false;

@@ -48,4 +48,41 @@ public class NetherRunBoundaryMasterMapperTests
         Assert.False(result.IsMapped);
         Assert.Equal("non-exact-authoritative-boss-order:1", result.Detail);
     }
+
+    [Fact]
+    public void Sibling_map_boss_order_is_validated_against_its_own_max_floor_level()
+    {
+        NetherRunBoundaryMasterMapResult result = NetherRunBoundaryMasterMapper.Map(
+            currentMapId: 101,
+            maps: new[]
+            {
+                new NetherRunBoundaryMapMasterRow(101, 7, 100),
+                new NetherRunBoundaryMapMasterRow(102, 7, 50),
+            },
+            floors: new[]
+            {
+                new NetherRunBoundaryFloorMasterRow(1, 101, 10, 10, rawType: 2),
+                new NetherRunBoundaryFloorMasterRow(2, 102, 60, 60, rawType: 2),
+            }
+        );
+
+        Assert.False(result.IsMapped);
+        Assert.Equal("non-exact-authoritative-boss-order:2", result.Detail);
+
+        NetherRunBoundaryMasterMapResult invalidSibling = NetherRunBoundaryMasterMapper.Map(
+            currentMapId: 101,
+            maps: new[]
+            {
+                new NetherRunBoundaryMapMasterRow(101, 7, 100),
+                new NetherRunBoundaryMapMasterRow(102, 7, 0),
+            },
+            floors: new[]
+            {
+                new NetherRunBoundaryFloorMasterRow(1, 101, 10, 10, rawType: 2),
+            }
+        );
+
+        Assert.False(invalidSibling.IsMapped);
+        Assert.Equal("invalid-current-nether-map-set", invalidSibling.Detail);
+    }
 }

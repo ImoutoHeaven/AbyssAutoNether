@@ -73,7 +73,7 @@ internal sealed class NetherCheckpointPolicy
             {
                 Kind = NetherCheckpointDecisionKind.StartRun,
                 EffectiveMaxDepth = target,
-                TicketCount = snapshot.RunKind == NetherRunKind.Nether2 ? 1 : 0,
+                TicketCount = 1,
                 StartFloorLevel = boundary.StartFloorLevel,
                 DifficultyLevel = boundary.DifficultyLevel,
                 Detail = "mode-derived-native-start",

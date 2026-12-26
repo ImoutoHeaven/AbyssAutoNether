@@ -1323,6 +1323,97 @@ public class NetherActionReconcilePolicyTests
     }
 
     [Fact]
+    public void Erosion_heal_clamped_to_zero_floor_reconciles_as_applied()
+    {
+        NetherSnapshot before = Snapshot(floorId: 10) with { CurrentNodeId = 1, ErosionPoint = 5 };
+        NetherSnapshot after = Snapshot(floorId: 11, floorLevel: 11) with { CurrentNodeId = 1, ErosionPoint = 0 };
+        NetherEffect[] effects = [new(NetherEffectKind.ErosionHeal, 15)];
+        var commitment = new NetherEventCommitment(
+            EventId: 1200,
+            EventPartId: 1201,
+            OptionNumber: 1,
+            Effects: effects,
+            ProjectedErosion: 0,
+            HpDelta: 0
+        )
+        {
+            FloorId = 10,
+            NodeId = 1,
+            ProjectedNetherGold = before.NetherGold,
+            ProjectedTreasureKeys = before.TreasureKeyCount,
+        };
+        NetherPlannedAction action = ComposedFloor(
+            NetherRuntimePopupKind.Event,
+            NetherActionKind.SelectEventOption
+        ) with
+        {
+            OptionNumber = 1,
+            ExpectedEffects = effects,
+            EventId = 1200,
+            EventPartId = 1201,
+            EventFloorId = 10,
+            EventNodeId = 1,
+            ProjectedErosion = 0,
+            ProjectedNetherGold = before.NetherGold,
+            ProjectedTreasureKeys = before.TreasureKeyCount,
+            EventCommitment = commitment,
+        };
+
+        Assert.Equal(
+            NetherActionOutcome.Applied,
+            NetherActionReconcilePolicy.Evaluate(action, before, after)
+        );
+    }
+
+    [Fact]
+    public void Erosion_heal_alternate_optional_modifier_clamped_to_zero_floor_reconciles_as_applied()
+    {
+        NetherSnapshot before = Snapshot(floorId: 10) with { CurrentNodeId = 1, ErosionPoint = 12 };
+        NetherSnapshot after = Snapshot(floorId: 11, floorLevel: 11) with { CurrentNodeId = 1, ErosionPoint = 0 };
+        NetherEffect[] effects = [new(NetherEffectKind.ErosionHeal, 10)];
+        var commitment = new NetherEventCommitment(
+            EventId: 1202,
+            EventPartId: 1203,
+            OptionNumber: 1,
+            Effects: effects,
+            ProjectedErosion: 2,
+            HpDelta: 0
+        )
+        {
+            FloorId = 10,
+            NodeId = 1,
+            ProjectedNetherGold = before.NetherGold,
+            ProjectedTreasureKeys = before.TreasureKeyCount,
+            AlternateProjectedErosion = 0,
+        };
+        NetherPlannedAction action = ComposedFloor(
+            NetherRuntimePopupKind.Event,
+            NetherActionKind.SelectEventOption
+        ) with
+        {
+            OptionNumber = 1,
+            ExpectedEffects = effects,
+            EventId = 1202,
+            EventPartId = 1203,
+            EventFloorId = 10,
+            EventNodeId = 1,
+            ProjectedErosion = 2,
+            AlternateProjectedErosion = 0,
+            HasExpectedErosionDelta = true,
+            ExpectedErosionDelta = -10,
+            AlternateExpectedErosionDelta = -15,
+            ProjectedNetherGold = before.NetherGold,
+            ProjectedTreasureKeys = before.TreasureKeyCount,
+            EventCommitment = commitment,
+        };
+
+        Assert.Equal(
+            NetherActionOutcome.Applied,
+            NetherActionReconcilePolicy.Evaluate(action, before, after)
+        );
+    }
+
+    [Fact]
     public void Multi_stage_event_then_code_parent_requires_both_effect_contracts_from_one_get()
     {
         NetherSnapshot before = Snapshot(floorId: 10, gold: 20, codeHash: "codes:none") with

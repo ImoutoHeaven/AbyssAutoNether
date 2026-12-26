@@ -262,7 +262,7 @@ public sealed class NetherStrategyEvidenceMapperTests
         // NetherPartyCharacterModel. Optional ability rows are a separate evidence component and
         // cannot erase those fields when their graph fails validation.
         NetherSnapshot snapshot = Snapshot();
-        const long duplicateEffectId = 78_001;
+        const long invalidEffectId = 0;
         NetherStrategyPartyMember member = new(
             11,
             0,
@@ -279,8 +279,8 @@ public sealed class NetherStrategyEvidenceMapperTests
             AbilityMechanicsUnknownReason = "native-party-ability-graph-incomplete",
             EquipmentAbilityEffects =
             [
-                new NetherStrategyAbilityEffect(duplicateEffectId, 1, 0, 0),
-                new NetherStrategyAbilityEffect(duplicateEffectId, 2, 0, 0),
+                new NetherStrategyAbilityEffect(invalidEffectId, 1, 0, 0),
+                new NetherStrategyAbilityEffect(78_002, 2, 0, 0),
             ],
         };
 
@@ -302,6 +302,123 @@ public sealed class NetherStrategyEvidenceMapperTests
         Assert.Empty(copied.CharacterAbilityEffects);
         Assert.Empty(copied.EquipmentAbilityEffects);
         Assert.Empty(copied.GeneralAbilityEffects);
+    }
+
+    [Fact]
+    public void Duplicate_equipment_effect_ids_are_preserved_when_valid()
+    {
+        NetherSnapshot snapshot = Snapshot();
+        const long sharedEffectId = 78_001;
+        var unknownMechanic = new NetherStrategyPartyAbilityMechanic(
+            Array.Empty<NetherStrategyTriggerEvidence>(),
+            new NetherStrategyTargetEvidence(NetherStrategyTargetKind.Unknown),
+            new NetherStrategyAbilityEffectEvidence(NetherStrategyAbilityEffectKind.Unknown)
+            {
+                UnknownReason = "effect-unknown-for-test",
+            },
+            Array.Empty<NetherStrategyBuffEvidence>()
+        )
+        {
+            IsKnown = false,
+            UnknownReason = "mechanic-unknown-for-test",
+        };
+        NetherStrategyPartyMember member = new(
+            11,
+            0,
+            NetherPartyPosition.Back,
+            3,
+            NetherCrestIdentity.Impact,
+            875,
+            true,
+            90,
+            5
+        )
+        {
+            AbilityMechanicsKnown = true,
+            EquipmentAbilityEffects =
+            [
+                new NetherStrategyAbilityEffect(sharedEffectId, 1, 0, 0)
+                {
+                    Mechanic = unknownMechanic,
+                },
+                new NetherStrategyAbilityEffect(sharedEffectId, 2, 0, 0)
+                {
+                    Mechanic = unknownMechanic,
+                },
+            ],
+        };
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(Identity(snapshot), snapshot)
+            {
+                Party = [member],
+            }
+        );
+
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        Assert.True(mapped.Package!.Party.IsKnown, mapped.Package.Party.UnknownReason);
+        NetherStrategyPartyMember copied = Assert.Single(mapped.Package.Party.Value!.Members);
+        Assert.True(copied.AbilityMechanicsKnown, copied.AbilityMechanicsUnknownReason);
+        Assert.Equal(2, copied.EquipmentAbilityEffects.Count);
+        Assert.Equal(sharedEffectId, copied.EquipmentAbilityEffects[0].EffectId);
+        Assert.Equal(1, copied.EquipmentAbilityEffects[0].Level);
+        Assert.Equal(sharedEffectId, copied.EquipmentAbilityEffects[1].EffectId);
+        Assert.Equal(2, copied.EquipmentAbilityEffects[1].Level);
+    }
+
+    [Fact]
+    public void Invalid_ability_effect_preserves_member_list_and_predicate_diagnostic()
+    {
+        NetherSnapshot snapshot = Snapshot();
+        var unknownMechanic = new NetherStrategyPartyAbilityMechanic(
+            Array.Empty<NetherStrategyTriggerEvidence>(),
+            new NetherStrategyTargetEvidence(NetherStrategyTargetKind.Unknown),
+            new NetherStrategyAbilityEffectEvidence(NetherStrategyAbilityEffectKind.Unknown)
+            {
+                UnknownReason = "effect-unknown-for-test",
+            },
+            Array.Empty<NetherStrategyBuffEvidence>()
+        )
+        {
+            IsKnown = false,
+            UnknownReason = "mechanic-unknown-for-test",
+        };
+        NetherStrategyPartyMember member = new(
+            11,
+            0,
+            NetherPartyPosition.Back,
+            3,
+            NetherCrestIdentity.Impact,
+            875,
+            true,
+            90,
+            5
+        )
+        {
+            AbilityMechanicsKnown = true,
+            EquipmentAbilityEffects =
+            [
+                new NetherStrategyAbilityEffect(78_001, -1, 0, 0)
+                {
+                    Mechanic = unknownMechanic,
+                },
+            ],
+        };
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(Identity(snapshot), snapshot)
+            {
+                Party = [member],
+            }
+        );
+
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        NetherStrategyPartyMember copied = Assert.Single(mapped.Package!.Party.Value!.Members);
+        Assert.False(copied.AbilityMechanicsKnown);
+        Assert.StartsWith(
+            "invalid-party-ability-evidence-native-input:11:EquipmentAbilityEffects[0]:level-negative:78001:-1",
+            copied.AbilityMechanicsUnknownReason
+        );
     }
 
     [Fact]

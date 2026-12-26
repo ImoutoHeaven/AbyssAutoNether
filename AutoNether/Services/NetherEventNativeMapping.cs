@@ -228,4 +228,12 @@ internal static class NetherEventNativeMapping
 
     public static bool IsKnownRewardRarity(NetherRewardRarity rarity) =>
         TryMapRewardRarity((int)rarity, out _);
+
+    public static bool IsBattleTargetKind(NetherEffectKind kind) =>
+        kind is NetherEffectKind.Battle
+            or NetherEffectKind.ToDamageCheckBattle
+            or NetherEffectKind.ToTimeAttackBattle;
+
+    public static bool IsBattleTargetRawType(int rawType) =>
+        rawType is 8 or 16 or 17;
 }

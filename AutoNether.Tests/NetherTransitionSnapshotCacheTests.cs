@@ -515,6 +515,58 @@ public sealed class NetherTransitionSnapshotCacheTests
         MapHash = "cached-map-1",
     };
 
+    [Fact]
+    public void Sleep_coordinate_fallback_resolves_continuation_target_when_current_floor_id_is_zero()
+    {
+        var cache = new NetherTransitionSnapshotCache();
+        cache.ObserveFullSnapshot(Snapshot(NetherSessionStatus.Play, floorId: 30, floorLevel: 7, apiFloorIndex: 1));
+        Assert.True(cache.ObserveBattleResultCharacters(new[]
+        {
+            new NetherCharacterState(1001, 850, true),
+            new NetherCharacterState(1002, 920, true),
+        }));
+
+        long? observedResolvedFloorId = null;
+        var expectedTarget = new NetherContinuationTarget(2, 777, 7);
+        NetherRuntimeSnapshotResult result = cache.TryCompose(
+            TransitionState(NetherSessionStatus.Sleep, floorId: 0, floorLevel: 7, apiFloorIndex: 1) with
+            {
+                ContinuationTarget = null,
+            },
+            requireFreshBattleCharacters: true,
+            resolveContinuationTarget: floorId =>
+            {
+                observedResolvedFloorId = floorId;
+                return expectedTarget;
+            }
+        );
+
+        Assert.True(result.IsSuccess, result.Detail);
+        Assert.Equal(30, result.Snapshot!.CurrentFloorId);
+        Assert.Equal(30, observedResolvedFloorId);
+        Assert.Equal(expectedTarget, result.Snapshot.ContinuationTarget);
+
+        // When ContinuationTarget is already populated, the fallback callback is not invoked.
+        bool fallbackCalled = false;
+        var presetTarget = new NetherContinuationTarget(3, 888, 7);
+        NetherRuntimeSnapshotResult presetResult = cache.TryCompose(
+            TransitionState(NetherSessionStatus.Sleep, floorId: 30, floorLevel: 7, apiFloorIndex: 1) with
+            {
+                ContinuationTarget = presetTarget,
+            },
+            requireFreshBattleCharacters: true,
+            resolveContinuationTarget: _ =>
+            {
+                fallbackCalled = true;
+                return expectedTarget;
+            }
+        );
+
+        Assert.True(presetResult.IsSuccess, presetResult.Detail);
+        Assert.False(fallbackCalled);
+        Assert.Equal(presetTarget, presetResult.Snapshot!.ContinuationTarget);
+    }
+
     private static readonly int[] BossFloorLevels =
         [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
 }

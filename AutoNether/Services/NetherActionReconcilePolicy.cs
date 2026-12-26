@@ -667,11 +667,11 @@ internal static class NetherActionReconcilePolicy
 
             int expectedGold = checked(before.NetherGold + goldDelta);
             int expectedKeys = checked(before.TreasureKeyCount + keyDelta);
-            bool primaryErosionMatches = after.ErosionPoint == checked(effectiveBeforeErosion + erosionDelta)
+            bool primaryErosionMatches = after.ErosionPoint == Math.Max(0, checked(effectiveBeforeErosion + erosionDelta))
                 && (eventCommitment == null || after.ErosionPoint == eventCommitment.ProjectedErosion);
             bool alternateErosionMatches = hasExpectedErosionDelta
                 && alternateExpectedErosionDelta.HasValue
-                && after.ErosionPoint == checked(effectiveBeforeErosion + alternateExpectedErosionDelta.Value)
+                && after.ErosionPoint == Math.Max(0, checked(effectiveBeforeErosion + alternateExpectedErosionDelta.Value))
                 && (eventCommitment == null
                     || (eventCommitment.AlternateProjectedErosion.HasValue
                         && after.ErosionPoint == eventCommitment.AlternateProjectedErosion.Value));

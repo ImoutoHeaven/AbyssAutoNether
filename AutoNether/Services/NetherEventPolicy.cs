@@ -1775,8 +1775,9 @@ internal sealed class NetherEventPolicy
         }
 
         int erosionDelta = erosion.ProjectedErosion - snapshot.ErosionPoint;
-        bool startsBattle = option.Effects.Any(effect => effect.Kind == NetherEffectKind.Battle);
-        bool optionalBattle = option.Effects.Any(effect => effect.Kind == NetherEffectKind.Battle && effect.IsOptionalBattle);
+        bool startsBattle = option.Effects.Any(effect => NetherEventNativeMapping.IsBattleTargetKind(effect.Kind));
+        bool optionalBattle = option.Effects.Any(effect =>
+            NetherEventNativeMapping.IsBattleTargetKind(effect.Kind) && effect.IsOptionalBattle);
         int benefit = option.Effects.Count(effect => effect.Kind is NetherEffectKind.Item
             or NetherEffectKind.NetherGoldGain
             or NetherEffectKind.TreasureKeyGain
