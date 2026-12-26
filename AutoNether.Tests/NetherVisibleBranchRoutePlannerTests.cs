@@ -925,7 +925,7 @@ public class NetherVisibleBranchRoutePlannerTests
                 {
                     id = 8002,
                     target_type_1 = (int)NetherEffectKind.Battle,
-                    select_parameter_1 = 8101,
+                    select_parameter_1 = eventFloor.FloorId,
                 },
             },
             itemRows: null,
@@ -962,7 +962,7 @@ public class NetherVisibleBranchRoutePlannerTests
                     [new NetherStrategyBattleMasterRow(8101, eventFloor.FloorId, 7, 8102, 1000)],
                     [],
                     [new NetherFloorEventMasterRow(8001, eventFloor.FloorId, 1, 8002, 0, 0, 0)],
-                    [new NetherFloorEventPartMasterRow(8002, 8, 8101, 0, 0, 0, 0, 0, 0, 0)],
+                    [new NetherFloorEventPartMasterRow(8002, 8, eventFloor.FloorId, 0, 0, 0, 0, 0, 0, 0)],
                     []
                 )
             )

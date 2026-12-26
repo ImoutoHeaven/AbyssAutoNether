@@ -1047,7 +1047,7 @@ public sealed class NetherRuntimePopupProductionTests
                 ),
             ],
             Battles:
-            [new NetherRuntimeNativeBattle(8201, Type: 9, BattleStageId: 8202, CodeDropRatio: 100)],
+            [new NetherRuntimeNativeBattle(8201, MapFloorId: 8201, Type: 9, BattleStageId: 8202, CodeDropRatio: 100)],
             Items: []
         )
         {

@@ -866,7 +866,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         HashSet<long> ambiguousBattleIds = new();
         Dictionary<long, NetherStrategyBattleMasterRow>? battleById = null;
         if (battleRows != null)
-            battleById = BuildOptionRows(battleRows, value => value.Id, out ambiguousBattleIds);
+            battleById = BuildOptionRows(battleRows, value => value.MapFloorMasterId, out ambiguousBattleIds);
         for (int index = 0; index < ids.Length; index++)
         {
             long id = ids[index];
@@ -1305,8 +1305,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 return false;
             }
             NetherEventBattleEvidence battleEvidence;
-            if (semanticTiers.TryGetEventBattleTier(
+            if (semanticTiers.TryResolveEventBattleTier(
                     battle.Id,
+                    battle.BattleType,
                     out NetherEventBattleTier semanticTier
                 ))
             {

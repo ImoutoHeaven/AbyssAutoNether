@@ -12553,7 +12553,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         );
         Dictionary<long, NetherRuntimeNativeBattle> battleById = BuildRuntimeRows(
             capture.Battles,
-            battle => battle.Id,
+            battle => battle.MapFloorId,
             out HashSet<long> ambiguousBattleIds
         );
         Dictionary<long, NetherRuntimeNativeItem> itemById = BuildRuntimeRows(
@@ -12887,7 +12887,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 return false;
             }
             NetherEventBattleEvidence battleEvidence;
-            if (semanticTiers.TryGetEventBattleTier(battle.Id, out NetherEventBattleTier tier))
+            if (semanticTiers.TryResolveEventBattleTier(battle.Id, battle.Type, out NetherEventBattleTier tier))
             {
                 battleEvidence = new NetherEventBattleEvidence(
                     battle.Id,
@@ -12982,7 +12982,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         );
         Dictionary<long, MNetherFloorBattles> battleById = BuildRuntimeRows(
             masterDataStore?.GetCache<MNetherFloorBattles>(),
-            battle => battle.id,
+            battle => battle.m_nether_map_floor_id,
             out HashSet<long> ambiguousBattleIds
         );
         var rawById = new Dictionary<long, MNetherFloorEventParts>();
@@ -13205,9 +13205,9 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
 
         var mapped = new List<NetherEffect>();
-        if (!TryMapTargetEffect(part.target_type_1, part.select_parameter_1, battleById, ambiguousBattleIds, mapped, out detail)
-            || !TryMapTargetEffect(part.target_type_2, part.select_parameter_2, battleById, ambiguousBattleIds, mapped, out detail)
-            || !TryMapTargetEffect(part.target_type_3, part.select_parameter_3, battleById, ambiguousBattleIds, mapped, out detail))
+        if (!TryMapTargetEffect(part.target_type_1, part.select_parameter_1, battleById, ambiguousBattleIds, semanticTiers, mapped, out detail)
+            || !TryMapTargetEffect(part.target_type_2, part.select_parameter_2, battleById, ambiguousBattleIds, semanticTiers, mapped, out detail)
+            || !TryMapTargetEffect(part.target_type_3, part.select_parameter_3, battleById, ambiguousBattleIds, semanticTiers, mapped, out detail))
         {
             effects =
             [
@@ -13355,6 +13355,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         long parameter,
         IReadOnlyDictionary<long, MNetherFloorBattles> battleById,
         IReadOnlySet<long> ambiguousBattleIds,
+        NetherStrategySemanticTierLookup semanticTiers,
         ICollection<NetherEffect> effects,
         out string detail
     )
@@ -13383,13 +13384,20 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 detail = "event-battle-master-row-unavailable:" + parameter;
                 return false;
             }
-            // Selecting this event option, rather than the map floor itself, starts the
-            // battle.  The current native client exposes the raw battle type but no local
-            // semantic enum; leave that tier unknown until a typed route provider proves it.
-            effect = new NetherEffect(kind, mappedAmount)
+            NetherEventBattleEvidence battleEvidence;
+            if (semanticTiers.TryResolveEventBattleTier(battle.id, battle.type, out NetherEventBattleTier tier))
             {
-                IsOptionalBattle = true,
-                BattleEvidence = NetherEventBattleEvidence.Unknown(
+                battleEvidence = new NetherEventBattleEvidence(
+                    battle.id,
+                    battle.m_nether_battle_stage_id,
+                    battle.type,
+                    battle.code_drop_ratio,
+                    tier
+                );
+            }
+            else
+            {
+                battleEvidence = NetherEventBattleEvidence.Unknown(
                     battle.id,
                     "event-battle-semantic-tier-unavailable-for-raw-type:" + battle.type
                 ) with
@@ -13397,7 +13405,12 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     BattleStageId = battle.m_nether_battle_stage_id,
                     BattleType = battle.type,
                     CodeDropRatio = battle.code_drop_ratio,
-                },
+                };
+            }
+            effect = new NetherEffect(kind, mappedAmount)
+            {
+                IsOptionalBattle = true,
+                BattleEvidence = battleEvidence,
             };
         }
         else

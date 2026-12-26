@@ -129,7 +129,7 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
             ],
             [
                 new NetherFloorEventPartMasterRow(601, 0, 0, 0, 0, 0, 0, 30, 701, 2),
-                new NetherFloorEventPartMasterRow(602, 8, 902, 2, 123, 3, 7, 165, 0, 40),
+                new NetherFloorEventPartMasterRow(602, 8, 999, 2, 123, 3, 7, 165, 0, 40),
             ],
             [new NetherStrategyItemMasterRow(701, 77, 5, 888, 9)]
         )
@@ -199,8 +199,8 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
             {
                 Assert.Equal(NetherStrategyVisibleEventEffectSource.Target1, effect.Source);
                 Assert.Equal(8, effect.RawType);
-                Assert.Equal(902, effect.RawParameter);
-                Assert.False(effect.IsKnown);
+                Assert.Equal(999, effect.RawParameter);
+                Assert.True(effect.IsKnown, effect.UnknownReason);
                 Assert.Equal(NetherEffectKind.Battle, effect.EffectKind);
             },
             effect =>
@@ -432,7 +432,7 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
             [new NetherStrategyBattleMasterRow(902, 999, 3, 1902, 654)],
             [],
             [new NetherFloorEventMasterRow(502, 103, 20, 602, 0, 0, 0)],
-            [new NetherFloorEventPartMasterRow(602, 8, 902, 0, 0, 0, 0, 0, 0, 0)],
+            [new NetherFloorEventPartMasterRow(602, 8, 999, 0, 0, 0, 0, 0, 0, 0)],
             []
         );
 
@@ -507,8 +507,7 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
                     ],
                     [],
                     [new NetherFloorEventMasterRow(502, 103, 20, 602, 603, 0, 0)],
-                    [
-                        new NetherFloorEventPartMasterRow(602, 8, 901, 0, 0, 0, 0, 0, 0, 0),
+                    [new NetherFloorEventPartMasterRow(602, 8, 999, 0, 0, 0, 0, 0, 0, 0),
                         new NetherFloorEventPartMasterRow(603, 0, 0, 0, 0, 0, 0, 165, 0, 40),
                     ],
                     []
@@ -530,15 +529,97 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
     }
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
+    [InlineData(1, "NormalBattle")]
+    [InlineData(2, "Boss")]
+    [InlineData(3, "MiniBoss")]
+    public void Native_battle_type_resolves_event_semantic_tier_without_provider(
+        int rawBattleType,
+        string expectedTierName
+    )
+    {
+        NetherEventBattleTier expectedTier = Enum.Parse<NetherEventBattleTier>(expectedTierName);
+        NetherFloorNode floor = Floor(103, 10003, NetherFloorNodeType.Event);
+        NetherStrategyVisibleEvidenceCaptureResult result =
+            NetherStrategyVisibleEvidenceMapper.Map(
+                new NetherStrategyVisibleEvidenceCaptureRequest(
+                    [floor],
+                    [new NetherStrategyBattleMasterRow(901, 999, rawBattleType, 1901, 321)],
+                    [],
+                    [new NetherFloorEventMasterRow(502, 103, 20, 602, 0, 0, 0)],
+                    [new NetherFloorEventPartMasterRow(602, 8, 999, 0, 0, 0, 0, 0, 0, 0)],
+                    []
+                )
+                {
+                    ExtendIdByNodeId = new Dictionary<long, long> { [floor.NodeId] = 502 },
+                }
+            );
+
+        Assert.True(result.IsSuccess, result.Detail);
+        NetherStrategyVisibleContentRow battle = Assert.Single(
+            result.Evidence!.ContentRows,
+            row => row.Kind == NetherStrategyVisibleContentKind.Battle
+        );
+        Assert.Equal(901, battle.MasterRowId);
+        Assert.Equal(999, battle.MapFloorMasterId);
+        Assert.Equal(1901, battle.BattleStageId);
+        Assert.Equal(rawBattleType, battle.BattleType);
+        Assert.True(battle.IsKnown, battle.UnknownReason);
+        Assert.Equal(expectedTier, battle.EventBattleTier);
+
+        NetherStrategyVisibleContentRow option = Assert.Single(
+            result.Evidence.ContentRows,
+            row => row.Kind == NetherStrategyVisibleContentKind.Event
+        );
+        NetherStrategyVisibleEventEffectEvidence effect = Assert.Single(option.EventOptions).Effects[0];
+        Assert.Equal(NetherEffectKind.Battle, effect.EffectKind);
+        Assert.True(effect.IsKnown, effect.UnknownReason);
+    }
+
+    [Fact]
+    public void Event_battle_lookup_uses_map_floor_id_instead_of_primary_id()
+    {
+        NetherFloorNode floor = Floor(783, 10783, NetherFloorNodeType.Event);
+        NetherStrategyVisibleEvidenceCaptureResult result =
+            NetherStrategyVisibleEvidenceMapper.Map(
+                new NetherStrategyVisibleEvidenceCaptureRequest(
+                    [floor],
+                    [
+                        // Wrong row whose primary id collides with select_parameter=794
+                        new NetherStrategyBattleMasterRow(794, 1999, 1, 999, 0),
+                        // Real Floor 11 Event 665 part 21101 battle row
+                        new NetherStrategyBattleMasterRow(313, 794, 3, 184, 1000),
+                    ],
+                    [],
+                    [new NetherFloorEventMasterRow(665, 783, 1, 21101, 0, 0, 0)],
+                    [new NetherFloorEventPartMasterRow(21101, 8, 794, 0, 0, 0, 0, 0, 0, 0)],
+                    []
+                )
+                {
+                    ExtendIdByNodeId = new Dictionary<long, long> { [floor.NodeId] = 665 },
+                }
+            );
+
+        Assert.True(result.IsSuccess, result.Detail);
+        NetherStrategyVisibleContentRow battle = Assert.Single(
+            result.Evidence!.ContentRows,
+            row => row.Kind == NetherStrategyVisibleContentKind.Battle
+        );
+        Assert.True(battle.IsKnown, battle.UnknownReason);
+        Assert.Equal(313, battle.MasterRowId);
+        Assert.Equal(794, battle.MapFloorMasterId);
+        Assert.Equal(184, battle.BattleStageId);
+        Assert.Equal(NetherEventBattleTier.MiniBoss, battle.EventBattleTier);
+    }
+
+    [Theory]
+    [InlineData(0)]
     [InlineData(4)]
     [InlineData(5)]
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
-    public void Raw_native_battle_type_does_not_prove_event_semantic_tier(int rawBattleType)
+    [InlineData(99)]
+    public void Invalid_raw_native_battle_type_fails_closed(int rawBattleType)
     {
         NetherFloorNode floor = Floor(103, 10003, NetherFloorNodeType.Event);
         NetherStrategyVisibleEvidenceCaptureResult result =
@@ -548,7 +629,7 @@ public sealed class NetherStrategyVisibleEvidenceMapperTests
                     [new NetherStrategyBattleMasterRow(901, 999, rawBattleType, 1901, 321)],
                     [],
                     [new NetherFloorEventMasterRow(502, 103, 20, 602, 0, 0, 0)],
-                    [new NetherFloorEventPartMasterRow(602, 8, 901, 0, 0, 0, 0, 0, 0, 0)],
+                    [new NetherFloorEventPartMasterRow(602, 8, 999, 0, 0, 0, 0, 0, 0, 0)],
                     []
                 )
                 {

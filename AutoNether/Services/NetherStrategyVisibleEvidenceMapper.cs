@@ -181,6 +181,23 @@ internal sealed class NetherStrategySemanticTierLookup
             && _canonicalRewardEvidence.TryGetValue(itemId, out evidence);
     }
 
+    public static bool TryResolveNativeBattleTier(
+        int rawBattleType,
+        out NetherEventBattleTier tier
+    )
+    {
+        // Project.Master.NetherFloorType verified against all 350 MNetherFloorBattles rows:
+        // 1=Battle, 2=BattleBoss, 3=BattleMiniBoss.
+        tier = rawBattleType switch
+        {
+            1 => NetherEventBattleTier.NormalBattle,
+            2 => NetherEventBattleTier.Boss,
+            3 => NetherEventBattleTier.MiniBoss,
+            _ => NetherEventBattleTier.Unknown,
+        };
+        return tier != NetherEventBattleTier.Unknown;
+    }
+
     public bool TryGetEventBattleTier(
         long battleId,
         out NetherEventBattleTier tier
@@ -190,6 +207,20 @@ internal sealed class NetherStrategySemanticTierLookup
         return battleId > 0
             && !_ambiguousEventBattleIds.Contains(battleId)
             && _eventBattleTiers.TryGetValue(battleId, out tier);
+    }
+
+    public bool TryResolveEventBattleTier(
+        long battleId,
+        int rawBattleType,
+        out NetherEventBattleTier tier
+    )
+    {
+        tier = NetherEventBattleTier.Unknown;
+        if (battleId <= 0 || _ambiguousEventBattleIds.Contains(battleId))
+            return false;
+        if (_eventBattleTiers.TryGetValue(battleId, out tier))
+            return tier != NetherEventBattleTier.Unknown;
+        return TryResolveNativeBattleTier(rawBattleType, out tier);
     }
 
     public bool TryGetEventBattleRouteSafety(
@@ -405,7 +436,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                 "invalid-visible-evidence-capture-contract"
             );
         }
-        if (!TryUniqueOptionMaster(request.BattleRows, row => row.Id, row => row.HasRequiredFields, out Dictionary<long, NetherStrategyBattleMasterRow> battleById)
+        if (!TryUniqueOptionMaster(request.BattleRows, row => row.MapFloorMasterId, row => row.HasRequiredFields, out Dictionary<long, NetherStrategyBattleMasterRow> battleById)
             || !TryUnique(request.TreasureRows, row => row.Id, out Dictionary<long, NetherStrategyTreasureMasterRow> treasureById)
             || !TryUniqueOptionMaster(request.EventRows, row => row.EventId, row => row.HasRequiredFields, out Dictionary<long, NetherFloorEventMasterRow> eventById)
             || !TryUniqueEventPartRows(request.EventPartRows, out Dictionary<long, NetherFloorEventPartMasterRow> partById)
@@ -706,7 +737,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
                     new NetherStrategyVisibleEventOptionEvidence(
                         index + 1,
                         part.PartId,
-                        MapEventEffects(part, semanticTiers)
+                        MapEventEffects(part, battleById, semanticTiers)
                     )
                     {
                         ConditionType = part.ConditionType,
@@ -755,6 +786,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
 
     private static IReadOnlyList<NetherStrategyVisibleEventEffectEvidence> MapEventEffects(
         NetherFloorEventPartMasterRow part,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleById,
         NetherStrategySemanticTierLookup semanticTiers
     ) =>
     [
@@ -763,6 +795,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
             part.TargetType1,
             part.SelectParameter1,
             part.PartId,
+            battleById,
             semanticTiers
         ),
         MapTargetEffect(
@@ -770,6 +803,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
             part.TargetType2,
             part.SelectParameter2,
             part.PartId,
+            battleById,
             semanticTiers
         ),
         MapTargetEffect(
@@ -777,6 +811,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
             part.TargetType3,
             part.SelectParameter3,
             part.PartId,
+            battleById,
             semanticTiers
         ),
         MapContentEffect(part),
@@ -787,6 +822,7 @@ internal static class NetherStrategyVisibleEvidenceMapper
         int rawType,
         long parameter,
         long partId,
+        IReadOnlyDictionary<long, NetherStrategyBattleMasterRow> battleById,
         NetherStrategySemanticTierLookup semanticTiers
     )
     {
@@ -812,7 +848,12 @@ internal static class NetherStrategyVisibleEvidenceMapper
         if (mapped && rawType == (int)NetherEffectKind.Battle)
         {
             battleSemanticKnown = parameter == 0
-                || semanticTiers.TryGetEventBattleTier(parameter, out _);
+                || (battleById.TryGetValue(parameter, out NetherStrategyBattleMasterRow battle)
+                    && battle.HasRequiredFields
+                    && battle.Id > 0
+                    && battle.BattleStageId > 0
+                    && battle.CodeDropRatio >= 0
+                    && semanticTiers.TryResolveEventBattleTier(battle.Id, battle.BattleType, out _));
         }
         return new NetherStrategyVisibleEventEffectEvidence(source, rawType, parameter)
         {
@@ -1013,11 +1054,11 @@ internal static class NetherStrategyVisibleEvidenceMapper
         BattleStageId = battle.BattleStageId,
         CodeDropRatio = battle.CodeDropRatio,
         EventBattleTier = semanticTiers != null
-            && semanticTiers.TryGetEventBattleTier(battle.Id, out NetherEventBattleTier tier)
             && battle.HasRequiredFields
             && battle.Id > 0
             && battle.BattleStageId > 0
             && battle.CodeDropRatio >= 0
+            && semanticTiers.TryResolveEventBattleTier(battle.Id, battle.BattleType, out NetherEventBattleTier tier)
             ? tier
             : NetherEventBattleTier.Unknown,
         IsKnown = battle.HasRequiredFields
@@ -1025,13 +1066,13 @@ internal static class NetherStrategyVisibleEvidenceMapper
             && battle.BattleStageId > 0
             && battle.CodeDropRatio >= 0
             && semanticTiers != null
-            && semanticTiers.TryGetEventBattleTier(battle.Id, out _),
+            && semanticTiers.TryResolveEventBattleTier(battle.Id, battle.BattleType, out _),
         UnknownReason = battle.HasRequiredFields
                 && battle.Id > 0
                 && battle.BattleStageId > 0
                 && battle.CodeDropRatio >= 0
             ? semanticTiers != null
-                && semanticTiers.TryGetEventBattleTier(battle.Id, out _)
+                && semanticTiers.TryResolveEventBattleTier(battle.Id, battle.BattleType, out _)
                 ? string.Empty
                 : "event-battle-semantic-tier-unavailable-for-raw-type:" + battle.BattleType
             : "invalid-battle-master-row:" + battle.Id,

@@ -516,7 +516,7 @@ internal static class NetherRouteEncounterVectorPolicy
             return false;
         }
         NetherStrategySemanticTierLookup semantic = NetherStrategySemanticTierLookup.Create(inputProvider);
-        if (!semantic.TryGetEventBattleTier(battle.BattleId, out NetherEventBattleTier tier)
+        if (!semantic.TryResolveEventBattleTier(battle.BattleId, battle.BattleType, out NetherEventBattleTier tier)
             || tier != battle.SemanticTier
             || !semantic.TryGetEventBattleRouteSafety(
                 selected.EventId,

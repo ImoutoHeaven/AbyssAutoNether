@@ -42,6 +42,7 @@ internal sealed record NetherRuntimeNativeEventPart(
 
 internal sealed record NetherRuntimeNativeBattle(
     long Id,
+    long MapFloorId,
     int Type,
     long BattleStageId,
     int CodeDropRatio

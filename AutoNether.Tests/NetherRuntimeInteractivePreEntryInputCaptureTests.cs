@@ -122,7 +122,7 @@ public class NetherRuntimeInteractivePreEntryInputCaptureTests
             events: new object[] { Event(42, 900, 1, 4, 1001, 1002) },
             parts: new object[]
             {
-                Part(1001, target1: (int)NetherEffectKind.Battle, parameter1: 8201),
+                Part(1001, target1: (int)NetherEffectKind.Battle, parameter1: 900),
                 Part(1002, target1: (int)NetherEffectKind.Heal, parameter1: 1),
             },
             battleRows: new object[] { Battle(8201) },
@@ -159,7 +159,7 @@ public class NetherRuntimeInteractivePreEntryInputCaptureTests
                     [],
                     [new NetherFloorEventMasterRow(42, 900, 1, 1001, 1002, 0, 0)],
                     [
-                        new NetherFloorEventPartMasterRow(1001, 8, 8201, 0, 0, 0, 0, 0, 0, 0),
+                        new NetherFloorEventPartMasterRow(1001, 8, 900, 0, 0, 0, 0, 0, 0, 0),
                         new NetherFloorEventPartMasterRow(1002, (int)NetherEffectKind.Heal, 1, 0, 0, 0, 0, 0, 0, 0),
                     ],
                     []
@@ -247,7 +247,7 @@ public class NetherRuntimeInteractivePreEntryInputCaptureTests
                 eventRows: new object[] { Event(42, 900, 1, 4, 1001) },
                 eventPartRows: new object[]
                 {
-                    Part(1001, target1: (int)NetherEffectKind.Battle, parameter1: 8201),
+                    Part(1001, target1: (int)NetherEffectKind.Battle, parameter1: 900),
                 },
                 itemRows: null,
                 battleRows: new object[] { Battle(8201) },
@@ -275,7 +275,7 @@ public class NetherRuntimeInteractivePreEntryInputCaptureTests
                     [new NetherStrategyBattleMasterRow(8201, 900, 7, 8202, 100)],
                     [],
                     [new NetherFloorEventMasterRow(42, 900, 1, 1001, 0, 0, 0)],
-                    [new NetherFloorEventPartMasterRow(1001, 8, 8201, 0, 0, 0, 0, 0, 0, 0)],
+                    [new NetherFloorEventPartMasterRow(1001, 8, 900, 0, 0, 0, 0, 0, 0, 0)],
                     []
                 )
             )
