@@ -371,6 +371,59 @@ public sealed class NetherNativeCompatibilityPreflightTests
         throw new DirectoryNotFoundException("repository root not found");
     }
 
+    [Fact]
+    public void Buff_strategy_enum_contracts_match_packaged_Project_dll()
+    {
+        using var packaged = PackagedInteropAssemblies.Load();
+        Assembly project = packaged.Assemblies.Single(assembly => assembly.GetName().Name == "Project");
+
+        AssertEnumExact(
+            project,
+            "Project.Ingame.StatusPriorityType",
+            ("Invalid", -1),
+            ("Gimmick", 0),
+            ("Crest", 1),
+            ("Abnormal", 2),
+            ("Unique", 3),
+            ("Debuff", 4),
+            ("Buff", 5)
+        );
+        AssertEnumExact(
+            project,
+            "Project.Ingame.BuffEffectType",
+            ("Buff", 0),
+            ("DeBuff", 1),
+            ("Unique", 2)
+        );
+        AssertEnumExact(
+            project,
+            "Project.Ingame.BuffCoexistenceType",
+            ("Allow", 0),
+            ("HigherValue", 1),
+            ("LongerRemainTime", 2),
+            ("Latest", 3),
+            ("Oldest", 4),
+            ("Stack", 5),
+            ("ExclusiveCrest", 6)
+        );
+
+        NetherNativeCompatibilityReport report =
+            NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
+        Assert.True(report.IsCompatible, string.Join(Environment.NewLine, report.Failures));
+
+        static void AssertEnumExact(Assembly assembly, string typeName, params (string Name, int Value)[] expected)
+        {
+            Type enumType = assembly.GetType(typeName)!;
+            Assert.NotNull(enumType);
+            Assert.True(enumType.IsEnum);
+            var actual = Enum.GetNames(enumType)
+                .OrderBy(name => Convert.ToInt32(Enum.Parse(enumType, name), System.Globalization.CultureInfo.InvariantCulture))
+                .Select(name => (name, Convert.ToInt32(Enum.Parse(enumType, name), System.Globalization.CultureInfo.InvariantCulture)))
+                .ToArray();
+            Assert.Equal(expected, actual);
+        }
+    }
+
     private sealed class PackagedInteropAssemblies : IDisposable
     {
         private readonly AssemblyLoadContext _context;

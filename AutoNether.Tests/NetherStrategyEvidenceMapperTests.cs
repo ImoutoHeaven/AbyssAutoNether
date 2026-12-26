@@ -391,6 +391,82 @@ public sealed class NetherStrategyEvidenceMapperTests
     }
 
     [Fact]
+    public void Status_priority_kind_matches_current_native_enum_values_including_gimmick_and_buff()
+    {
+        Assert.Equal(-1, (int)NetherStrategyStatusPriorityKind.Invalid);
+        Assert.Equal(0, (int)NetherStrategyStatusPriorityKind.Gimmick);
+        Assert.Equal(1, (int)NetherStrategyStatusPriorityKind.Crest);
+        Assert.Equal(2, (int)NetherStrategyStatusPriorityKind.Abnormal);
+        Assert.Equal(3, (int)NetherStrategyStatusPriorityKind.Unique);
+        Assert.Equal(4, (int)NetherStrategyStatusPriorityKind.Debuff);
+        Assert.Equal(5, (int)NetherStrategyStatusPriorityKind.Buff);
+    }
+
+    [Fact]
+    public void Mapper_preserves_known_party_ability_mechanic_with_gimmick_and_buff_status_priorities()
+    {
+        NetherSnapshot snapshot = Snapshot();
+        var member = new NetherStrategyPartyMember(
+            1300011,
+            0,
+            NetherPartyPosition.Forward,
+            1,
+            NetherCrestIdentity.Passion,
+            1000,
+            true,
+            100,
+            0
+        )
+        {
+            AbilityMechanicsKnown = true,
+            CharacterAbilityEffects =
+            [
+                new NetherStrategyAbilityEffect(5001, 1, 1, 100)
+                {
+                    Mechanic = new NetherStrategyPartyAbilityMechanic(
+                        [KnownTrigger(NetherStrategyTriggerKind.StartBattle)],
+                        new NetherStrategyTargetEvidence(NetherStrategyTargetKind.Friend)
+                        {
+                            ParametersKnown = true,
+                            NativeTypeIdentity = "Project.AbilityTargets.AbilityTargetAllAllies",
+                        },
+                        new NetherStrategyAbilityEffectEvidence(NetherStrategyAbilityEffectKind.ParameterBuff),
+                        [
+                            new NetherStrategyBuffEvidence(
+                                new NetherStrategyBuffType(10),
+                                NetherStrategyBuffEffectKind.Buff,
+                                NetherStrategyStatusPriorityKind.Buff,
+                                NetherStrategyBuffCoexistenceKind.HigherValue
+                            ),
+                            new NetherStrategyBuffEvidence(
+                                new NetherStrategyBuffType(20),
+                                NetherStrategyBuffEffectKind.Unique,
+                                NetherStrategyStatusPriorityKind.Gimmick,
+                                NetherStrategyBuffCoexistenceKind.Allow
+                            ),
+                        ]
+                    ),
+                },
+            ],
+        };
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(Identity(snapshot), snapshot)
+            {
+                Party = [member],
+            }
+        );
+
+        Assert.True(mapped.IsMapped, mapped.Detail);
+        NetherStrategyPartyMember mappedMember = Assert.Single(mapped.Package!.Party.Value!.Members);
+        Assert.True(mappedMember.AbilityMechanicsKnown, mappedMember.AbilityMechanicsUnknownReason);
+        NetherStrategyBuffEvidence[] strategies = Assert.Single(mappedMember.CharacterAbilityEffects)
+            .Mechanic!.BuffStrategies.ToArray();
+        Assert.Equal(NetherStrategyStatusPriorityKind.Buff, strategies[0].StatusPriority);
+        Assert.Equal(NetherStrategyStatusPriorityKind.Gimmick, strategies[1].StatusPriority);
+    }
+
+    [Fact]
     public void Production_trigger_capture_accepts_an_all_known_native_trigger_list()
     {
         // Fresh Project.dll SHA-256 53806a5b...1300: IAbilityEffectData.Situations is the

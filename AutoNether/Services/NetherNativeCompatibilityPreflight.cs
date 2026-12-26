@@ -765,6 +765,7 @@ internal static class NetherNativeCompatibilityPreflight
 
         ValidateTypes(loaded, failures);
         ValidateMembers(loaded, failures);
+        ValidateEnumContracts(loaded, failures);
         int checkedClosureTasks = 0;
         checkedClosureTasks += ValidateCodeOfferClosureTask(
             loaded,
@@ -823,6 +824,91 @@ internal static class NetherNativeCompatibilityPreflight
             {
                 if (NetherLifecycleInteropBindings.ResolveType(loaded, typeName) == null)
                     failures.Add(typeName + " => missing-type");
+            }
+            catch (Exception ex)
+            {
+                failures.Add(typeName + " => precheck-exception:" + ex.GetType().Name + ":" + ex.Message);
+            }
+        }
+    }
+
+    private static readonly (string TypeName, (string Name, int Value)[] Members)[] RequiredEnumContracts =
+    {
+        (
+            "Project.Ingame.StatusPriorityType",
+            new[]
+            {
+                ("Invalid", -1),
+                ("Gimmick", 0),
+                ("Crest", 1),
+                ("Abnormal", 2),
+                ("Unique", 3),
+                ("Debuff", 4),
+                ("Buff", 5),
+            }
+        ),
+        (
+            "Project.Ingame.BuffEffectType",
+            new[]
+            {
+                ("Buff", 0),
+                ("DeBuff", 1),
+                ("Unique", 2),
+            }
+        ),
+        (
+            "Project.Ingame.BuffCoexistenceType",
+            new[]
+            {
+                ("Allow", 0),
+                ("HigherValue", 1),
+                ("LongerRemainTime", 2),
+                ("Latest", 3),
+                ("Oldest", 4),
+                ("Stack", 5),
+                ("ExclusiveCrest", 6),
+            }
+        ),
+    };
+
+    private static void ValidateEnumContracts(Assembly[] loaded, List<string> failures)
+    {
+        foreach (var (typeName, expectedMembers) in RequiredEnumContracts)
+        {
+            try
+            {
+                Type? type = NetherLifecycleInteropBindings.ResolveType(loaded, typeName);
+                if (type == null || !type.IsEnum)
+                {
+                    failures.Add(typeName + " => missing-enum-type");
+                    continue;
+                }
+
+                Dictionary<string, int> actual = Enum.GetNames(type)
+                    .ToDictionary(
+                        name => name,
+                        name => Convert.ToInt32(Enum.Parse(type, name), System.Globalization.CultureInfo.InvariantCulture),
+                        StringComparer.Ordinal
+                    );
+                bool matches = actual.Count == expectedMembers.Length;
+                if (matches)
+                {
+                    foreach (var (name, value) in expectedMembers)
+                    {
+                        if (!actual.TryGetValue(name, out int actualValue) || actualValue != value)
+                        {
+                            matches = false;
+                            break;
+                        }
+                    }
+                }
+                if (!matches)
+                {
+                    string expectedText = string.Join(",", expectedMembers.Select(m => m.Name + "=" + m.Value));
+                    string actualText = string.Join(",", actual.OrderBy(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal)
+                        .Select(p => p.Key + "=" + p.Value));
+                    failures.Add(typeName + " => enum-contract-mismatch:expected[" + expectedText + "]:actual[" + actualText + "]");
+                }
             }
             catch (Exception ex)
             {

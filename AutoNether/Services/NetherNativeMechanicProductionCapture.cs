@@ -2223,14 +2223,15 @@ internal static class NetherNativeMechanicProductionCapture
             2 => NetherStrategyBuffEffectKind.Unique,
             _ => NetherStrategyBuffEffectKind.Unknown,
         };
-        NetherStrategyStatusPriorityKind priority = (int)strategy.StatusPriorityType switch
+        NetherStrategyStatusPriorityKind priority = strategy.StatusPriorityType switch
         {
-            -1 => NetherStrategyStatusPriorityKind.Invalid,
-            0 => NetherStrategyStatusPriorityKind.Crest,
-            1 => NetherStrategyStatusPriorityKind.Abnormal,
-            2 => NetherStrategyStatusPriorityKind.Unique,
-            3 => NetherStrategyStatusPriorityKind.Debuff,
-            4 => NetherStrategyStatusPriorityKind.Buff,
+            Project.Ingame.StatusPriorityType.Invalid => NetherStrategyStatusPriorityKind.Invalid,
+            Project.Ingame.StatusPriorityType.Gimmick => NetherStrategyStatusPriorityKind.Gimmick,
+            Project.Ingame.StatusPriorityType.Crest => NetherStrategyStatusPriorityKind.Crest,
+            Project.Ingame.StatusPriorityType.Abnormal => NetherStrategyStatusPriorityKind.Abnormal,
+            Project.Ingame.StatusPriorityType.Unique => NetherStrategyStatusPriorityKind.Unique,
+            Project.Ingame.StatusPriorityType.Debuff => NetherStrategyStatusPriorityKind.Debuff,
+            Project.Ingame.StatusPriorityType.Buff => NetherStrategyStatusPriorityKind.Buff,
             _ => NetherStrategyStatusPriorityKind.Unknown,
         };
         NetherStrategyBuffCoexistenceKind coexistence = (int)strategy.Coexistence switch

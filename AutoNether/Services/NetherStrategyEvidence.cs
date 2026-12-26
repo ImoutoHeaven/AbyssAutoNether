@@ -1065,11 +1065,12 @@ internal enum NetherStrategyStatusPriorityKind
 {
     Unknown = int.MinValue,
     Invalid = -1,
-    Crest = 0,
-    Abnormal = 1,
-    Unique = 2,
-    Debuff = 3,
-    Buff = 4,
+    Gimmick = 0,
+    Crest = 1,
+    Abnormal = 2,
+    Unique = 3,
+    Debuff = 4,
+    Buff = 5,
 }
 
 internal enum NetherStrategyBuffCoexistenceKind
