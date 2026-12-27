@@ -632,6 +632,7 @@ public sealed class NetherEventProductionEvidenceBindingTests
                         {
                             EventId = 711,
                             EventPartId = 712,
+                            MapFloorMasterId = 1,
                             IsKnown = true,
                             BattleStageId = 713,
                             BattleType = 9,
@@ -713,6 +714,7 @@ public sealed class NetherEventProductionEvidenceBindingTests
                         {
                             EventId = 711,
                             EventPartId = 712,
+                            MapFloorMasterId = 1,
                             IsKnown = true,
                             BattleStageId = 713,
                             BattleType = 9,
@@ -729,7 +731,10 @@ public sealed class NetherEventProductionEvidenceBindingTests
             9,
             1000,
             NetherEventBattleTier.Boss
-        );
+        )
+        {
+            MapFloorMasterId = 1,
+        };
         NetherRuntimeInteractivePreEntryInputsResult interactive = Interactive(
             snapshot,
             popup,
@@ -777,7 +782,10 @@ public sealed class NetherEventProductionEvidenceBindingTests
                         9,
                         1000,
                         NetherEventBattleTier.Boss
-                    ),
+                    )
+                    {
+                        MapFloorMasterId = 1,
+                    },
                 },
             ],
         };
@@ -2246,5 +2254,113 @@ public sealed class NetherEventProductionEvidenceBindingTests
     private sealed class RuntimeMalformedBattleFixture
     {
         public long id;
+    }
+
+    [Fact]
+    public void EventBattleEvidence_DistinctBattleIdAndMapFloorMasterId_MatchesSelectParameter()
+    {
+        var evidence = new NetherEventBattleEvidence(
+            BattleId: 312,
+            BattleStageId: 9101,
+            BattleType: 1,
+            CodeDropRatio: 100,
+            SemanticTier: NetherEventBattleTier.NormalBattle
+        )
+        {
+            MapFloorMasterId = 793,
+        };
+
+        Assert.True(evidence.MatchesEventEffectParameter(793));
+        Assert.False(evidence.MatchesEventEffectParameter(312));
+
+        var synthetic = new NetherEventBattleEvidence(
+            BattleId: 312,
+            BattleStageId: 9101,
+            BattleType: 1,
+            CodeDropRatio: 100,
+            SemanticTier: NetherEventBattleTier.NormalBattle
+        );
+        Assert.False(synthetic.MatchesEventEffectParameter(312));
+    }
+
+    [Fact]
+    public void ProductionBinding_FailsClosed_WhenBattleRowMapFloorMasterIdIsZero()
+    {
+        NetherEffect battle = new(NetherEffectKind.Battle, 312);
+        NetherRuntimePopupContext popup = Popup(711, 712, battle);
+        NetherSnapshot snapshot = Snapshot();
+        NetherStrategyEvidencePackage package = Package(
+            snapshot,
+            research: null,
+            battle,
+            new NetherAutoClimbSettings()
+        );
+        NetherStrategyVisibleMapEvidence visible = package.VisibleMap.Value!;
+        package = package with
+        {
+            VisibleMap = NetherStrategyEvidenceComponent<NetherStrategyVisibleMapEvidence>.Known(
+                visible with
+                {
+                    ContentRows = visible.ContentRows
+                        .Append(new NetherStrategyVisibleContentRow(
+                            NetherStrategyVisibleContentKind.Battle,
+                            snapshot.CurrentNodeId,
+                            312,
+                            0
+                        )
+                        {
+                            EventId = 711,
+                            EventPartId = 712,
+                            MapFloorMasterId = 0,
+                            IsKnown = true,
+                            BattleStageId = 9101,
+                            BattleType = 1,
+                            CodeDropRatio = 100,
+                            EventBattleTier = NetherEventBattleTier.NormalBattle,
+                        })
+                        .ToArray(),
+                }
+            ),
+        };
+        NetherRuntimeInteractivePreEntryInputsResult interactive = Interactive(
+            snapshot,
+            popup,
+            battle,
+            reward: null
+        );
+
+        NetherRuntimePopupContext bound = NetherEventProductionEvidenceBinding.Bind(
+            popup,
+            package,
+            interactive,
+            new NetherAutoClimbSettings { StrategyMode = NetherStrategyMode.Equipment }
+        );
+
+        Assert.False(bound.Options[0].StrategyEvidence!.IsKnown);
+        Assert.Empty(bound.ExpectedEventCommitments);
+    }
+
+    [Fact]
+    public void EventCommitment_RequiresExactMapFloorMasterIdMatch()
+    {
+        var effects = new[] { new NetherEffect(NetherEffectKind.Battle, 793) };
+        var expectedBattle = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var missingFloorBattle = expectedBattle with { MapFloorMasterId = 0 };
+        var expectedCommitment = new NetherEventCommitment(700, 7001, 1, effects, 35, 0)
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = expectedBattle,
+            ProjectedNetherGold = 100,
+            ProjectedTreasureKeys = 1,
+        };
+        var actualCommitment = expectedCommitment with { Battle = missingFloorBattle };
+
+        Assert.True(expectedCommitment.Matches(expectedCommitment));
+        Assert.False(expectedCommitment.Matches(actualCommitment));
+        Assert.False(actualCommitment.Matches(expectedCommitment));
     }
 }

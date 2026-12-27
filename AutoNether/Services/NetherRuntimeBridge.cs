@@ -65,6 +65,8 @@ internal interface INetherRuntimeBridge : INetherRuntimeParentDriver, INetherRea
 
     bool HasObservedNetherBattleResult { get; }
 
+    void ExpectBattleStart();
+
     bool IsBattleActive { get; }
 
     bool IsResultObserved { get; }
@@ -5493,6 +5495,16 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         }
     }
 
+    public void ExpectBattleStart()
+    {
+        lock (_gate)
+        {
+            _battleStartExpected = true;
+            if (_battleStartTask != null)
+                _battleStartTaskWait.ObserveRegistration();
+        }
+    }
+
     public void CancelBattleStartObservation()
     {
         lock (_gate)
@@ -6066,6 +6078,8 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     _checkpointStartStatusOwnerTerminated = true;
                     checkpointParentOwnerTerminated = true;
                 }
+                if (_battleStartExpected)
+                    TryRefreshTransitionCachePreBattleCharacters(controller);
                 // FloorSelection is not the Result owner.  Normal Finish tears this scene
                 // down before Result's CreateNetherResultModelAsync task is registered; clear
                 // only floor-owned callbacks/tasks and retain Result evidence for the global
@@ -6155,6 +6169,31 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 new("action", "floor-selection-unregister-ignored"),
                 new("reason", "stale-owner"),
                 new("type", controller.GetType().FullName ?? controller.GetType().Name)
+            );
+        }
+    }
+
+    private void TryRefreshTransitionCachePreBattleCharacters(object controller)
+    {
+        try
+        {
+            if (!TryReadMember(controller, "_netherModel", out object? model) || model == null)
+                return;
+            if (!TryReadInt(model, "MNetherId", out long netherId)
+                || !TryReadInt(model, "MNetherMapId", out long mapId))
+            {
+                return;
+            }
+            if (!TryMapCharacters(model, out IReadOnlyList<NetherCharacterState>? characters, out _))
+                return;
+            _transitionSnapshotCache.ObservePreBattleCharacters(netherId, mapId, characters);
+        }
+        catch (Exception ex)
+        {
+            NetherAutoClimbController.LogDiagnostic(
+                "runtime-lifecycle",
+                new("action", "pre-battle-character-cache-refresh-failed"),
+                new("error", ex.GetType().Name + ":" + ex.Message)
             );
         }
     }
@@ -12912,7 +12951,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     battle.Type,
                     battle.CodeDropRatio,
                     tier
-                );
+                )
+                {
+                    MapFloorMasterId = battle.MapFloorId,
+                };
             }
             else
             {
@@ -12924,6 +12966,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     BattleStageId = battle.BattleStageId,
                     BattleType = battle.Type,
                     CodeDropRatio = battle.CodeDropRatio,
+                    MapFloorMasterId = battle.MapFloorId,
                 };
             }
             effects.Add(new NetherEffect(kind, mappedAmount)
@@ -13416,7 +13459,10 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     battle.type,
                     battle.code_drop_ratio,
                     tier
-                );
+                )
+                {
+                    MapFloorMasterId = battle.m_nether_map_floor_id,
+                };
             }
             else
             {
@@ -13428,6 +13474,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     BattleStageId = battle.m_nether_battle_stage_id,
                     BattleType = battle.type,
                     CodeDropRatio = battle.code_drop_ratio,
+                    MapFloorMasterId = battle.m_nether_map_floor_id,
                 };
             }
             effect = new NetherEffect(kind, mappedAmount)

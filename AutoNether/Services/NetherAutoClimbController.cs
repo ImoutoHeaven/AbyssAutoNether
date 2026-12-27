@@ -532,12 +532,16 @@ internal static class NetherAutoClimbController
         // terminal.  Keep polling the captured parent/StartQuest evidence ahead of the generic
         // floor-controller gate; neither absence is proof that the player left Nether.
         if (State.PendingAction is NetherPlannedAction combatSelection
-            && combatSelection.Kind == NetherActionKind.SelectFloor
             && combatSelection.BattleProjection != null
-            && State.Phase is (
-                NetherAutoClimbPhase.ExecutingNativeAction
-                or NetherAutoClimbPhase.AwaitingBattleSceneHandoff
-            ))
+            && (combatSelection.Kind == NetherActionKind.SelectFloor
+                    && State.Phase is (
+                        NetherAutoClimbPhase.ExecutingNativeAction
+                        or NetherAutoClimbPhase.AwaitingBattleSceneHandoff
+                    )
+                || IsEventOptionBattleAction(combatSelection)
+                    && (State.Phase == NetherAutoClimbPhase.AwaitingBattleSceneHandoff
+                        || State.Phase == NetherAutoClimbPhase.ExecutingNativeAction
+                            && BattleIngressFlow.IsActive)))
         {
             if (State.Phase == NetherAutoClimbPhase.ExecutingNativeAction)
                 PollFloorParentNativeAction();
@@ -755,7 +759,8 @@ internal static class NetherAutoClimbController
         bool expectedBattleSceneTransition = State.Phase == NetherAutoClimbPhase.AwaitingBattleSceneHandoff
             || State.PendingAction is NetherPlannedAction pending
                 && (pending.Kind == NetherActionKind.BattleSettlement
-                    || pending.Kind == NetherActionKind.SelectFloor && pending.BattleProjection != null);
+                    || (pending.Kind is NetherActionKind.SelectFloor or NetherActionKind.SelectEventOption)
+                        && pending.BattleProjection != null);
         if (expectedBattleSceneTransition)
         {
             LogDiagnostic(
@@ -830,6 +835,14 @@ internal static class NetherAutoClimbController
                 if (State.PendingAction?.Kind == NetherActionKind.FinishAtCheckpoint)
                 {
                     BeginFinishResultHandoff(native.Detail);
+                    return;
+                }
+                if (State.PendingAction is NetherPlannedAction pendingBattleEvent
+                    && pendingBattleEvent.Kind == NetherActionKind.SelectEventOption
+                    && pendingBattleEvent.BattleProjection != null
+                    && pendingBattleEvent.ExpectedAfterStatus == NetherSessionStatus.Battle)
+                {
+                    TryBeginBattleSceneHandoff(pendingBattleEvent, native.Detail);
                     return;
                 }
                 // Most native controller methods return UniTask but do not expose that task to
@@ -924,36 +937,9 @@ internal static class NetherAutoClimbController
                     return;
                 }
                 if (settlement.BattleProjection != null
-                    && (settlement.OwnedPopupStages?.Count ?? 0) == 0)
+                    && settlement.ExpectedAfterStatus == NetherSessionStatus.Battle)
                 {
-                    if (State.PreActionSnapshot is not NetherSnapshot before
-                        || !BattleIngressFlow.Begin(settlement, before)
-                        || !State.BeginBattleSceneHandoff())
-                    {
-                        BattleIngressFlow.Reset();
-                        FailClosedTerminal(
-                            NetherPauseReason.BattleLifecycleFault,
-                            "could-not-begin-battle-scene-handoff"
-                        );
-                        return;
-                    }
-                    Audit(
-                        NetherDetailedAuditKind.Battle,
-                        "ingress:parent-terminal:" + settlement.FloorId,
-                        new NetherDetailedAuditField("step", "ParentTerminal"),
-                        new NetherDetailedAuditField("mapId", before.MapId.ToString()),
-                        new NetherDetailedAuditField("floorId", settlement.FloorId.ToString()),
-                        new NetherDetailedAuditField("floorRegistered", _bridge.HasRegisteredFloorSelection.ToString()),
-                        new NetherDetailedAuditField("detail", result.Detail)
-                    );
-                    LogDiagnostic(
-                        "battle-ingress",
-                        new("action", "floor-parent-terminal"),
-                        new("mapId", before.MapId.ToString()),
-                        new("floorId", settlement.FloorId.ToString()),
-                        new("floorRegistered", _bridge.HasRegisteredFloorSelection.ToString()),
-                        new("phase", State.Phase.ToString())
-                    );
+                    TryBeginBattleSceneHandoff(settlement, result.Detail);
                     return;
                 }
                 // The parent task is the only proof that Event/Treasure's internal void flow
@@ -1016,11 +1002,12 @@ internal static class NetherAutoClimbController
         popup = ResolveCodeOverflowReplacePopup(snapshot, popup, settings);
         NetherCodeTransformHardExclusionEvidence transformHardExclusions =
             CaptureCodeTransformHardExclusions(snapshot, settings, popup.Kind);
+        NetherActiveCodeErosionProjection activeCodeErosion = _bridge.TryCaptureActiveCodeErosionProjection();
         NetherPopupDispatchDecision decision = NetherPopupDispatchPolicy.Decide(
             snapshot,
             popup,
             settings,
-            _bridge.TryCaptureActiveCodeErosionProjection(),
+            activeCodeErosion,
             transformHardExclusions
         );
         AuditPopupOptionAudits(snapshot, popup, decision);
@@ -1039,8 +1026,7 @@ internal static class NetherAutoClimbController
                 popup,
                 decision.Action,
                 out NetherPlannedAction composed
-            )
-            || !State.TryReplacePendingFloorTransaction(ownerParent, composed))
+            ))
         {
             return NetherNativeActionResult.BindingUnavailable(
                 "owned-popup-transaction-compose:"
@@ -1050,7 +1036,60 @@ internal static class NetherAutoClimbController
             );
         }
 
+        NetherBattleProjectionPayload? battlePayload = null;
+        if (decision.Action.Kind == NetherActionKind.SelectEventOption
+            && composed.ExpectedAfterStatus == NetherSessionStatus.Battle)
+        {
+            if (!TryAttachEventOptionBattleProjection(
+                    composed,
+                    new PopupBattleProjectionRequest(
+                        snapshot,
+                        ownerParent.FloorId,
+                        decision.ProjectedErosion,
+                        decision.AlternateProjectedErosion,
+                        decision.HpDelta,
+                        decision.Action.EventCommitment?.Battle,
+                        activeCodeErosion,
+                        settings
+                    ),
+                    out composed,
+                    out battlePayload,
+                    out NetherPauseReason battleProjPauseReason,
+                    out string battleProjError
+                ))
+            {
+                return NetherNativeActionResult.BindingUnavailable(
+                    "owned-popup-battle-projection:" + battleProjPauseReason + ":" + battleProjError
+                );
+            }
+        }
+
+        if (!State.TryReplacePendingFloorTransaction(ownerParent, composed))
+        {
+            return NetherNativeActionResult.BindingUnavailable(
+                "owned-popup-transaction-compose:"
+                    + popup.Kind + ":"
+                    + decision.Action.Kind + ":"
+                    + settlement.FloorId
+            );
+        }
+
+        if (battlePayload != null)
+        {
+            _pendingBattleProjection = battlePayload;
+            _bridge.ExpectBattleStart();
+        }
         NetherNativeActionResult native = _bridge.InvokeOwnedPopup(ownerParent, popup, decision.Action);
+        if (native.Kind is not (NetherNativeActionResultKind.Started or NetherNativeActionResultKind.Completed))
+        {
+            // Restore settlement (not ownerParent) so prior committed owned-popup stages are preserved.
+            State.TryRevertPendingFloorTransaction(composed, settlement);
+            if (battlePayload != null)
+            {
+                _pendingBattleProjection = null;
+                _bridge.CancelBattleStartObservation();
+            }
+        }
         if (native.Kind is NetherNativeActionResultKind.Started or NetherNativeActionResultKind.Completed)
         {
             if (decision.HasEffectProjection)
@@ -1086,6 +1125,176 @@ internal static class NetherAutoClimbController
             );
         }
         return native;
+    }
+
+    private static void TryBeginBattleSceneHandoff(NetherPlannedAction settlement, string detail)
+    {
+        if (State.PreActionSnapshot is not NetherSnapshot before
+            || !BattleIngressFlow.Begin(settlement, before)
+            || !State.BeginBattleSceneHandoff())
+        {
+            BattleIngressFlow.Reset();
+            FailClosedTerminal(
+                NetherPauseReason.BattleLifecycleFault,
+                "could-not-begin-battle-scene-handoff"
+            );
+            return;
+        }
+        Audit(
+            NetherDetailedAuditKind.Battle,
+            "ingress:parent-terminal:" + settlement.FloorId,
+            new NetherDetailedAuditField("step", "ParentTerminal"),
+            new NetherDetailedAuditField("mapId", before.MapId.ToString()),
+            new NetherDetailedAuditField("floorId", settlement.FloorId.ToString()),
+            new NetherDetailedAuditField("floorRegistered", _bridge.HasRegisteredFloorSelection.ToString()),
+            new NetherDetailedAuditField("detail", detail)
+        );
+        LogDiagnostic(
+            "battle-ingress",
+            new("action", "floor-parent-terminal"),
+            new("mapId", before.MapId.ToString()),
+            new("floorId", settlement.FloorId.ToString()),
+            new("floorRegistered", _bridge.HasRegisteredFloorSelection.ToString()),
+            new("phase", State.Phase.ToString())
+        );
+    }
+
+    private readonly record struct PopupBattleProjectionRequest(
+        NetherSnapshot PopupSnapshot,
+        long TargetFloorId,
+        int ProjectedErosion,
+        int? AlternateProjectedErosion,
+        int HpDelta,
+        NetherEventBattleEvidence? BattleEvidence,
+        NetherActiveCodeErosionProjection? ActiveCodeErosion,
+        NetherAutoClimbSettings Settings
+    );
+
+    private static bool IsEventOptionBattleAction(NetherPlannedAction? action) =>
+        action is { Kind: NetherActionKind.SelectEventOption, ExpectedAfterStatus: NetherSessionStatus.Battle };
+
+    private static bool EffectsMayMutateCodePortfolio(IReadOnlyList<NetherEffect>? effects) =>
+        effects != null
+        && effects.Any(effect =>
+            effect.Kind is NetherEffectKind.AddRandomCode
+                or NetherEffectKind.AddHappeningCode
+                or NetherEffectKind.SubHappeningCode
+                or NetherEffectKind.SellCode
+                or NetherEffectKind.AbyssCodeOffer
+                or NetherEffectKind.AbyssCodeTransform);
+
+    private static bool StageMayMutateCodePortfolio(NetherFloorPopupStage? stage)
+    {
+        if (stage == null)
+            return false;
+        if (stage.ActionKind is NetherActionKind.SelectCode
+            or NetherActionKind.TransformCode
+            or NetherActionKind.CodeOverflowReplace)
+        {
+            return true;
+        }
+        return stage.ActionKind == NetherActionKind.SelectEventOption
+            && EffectsMayMutateCodePortfolio(stage.ExpectedEffects);
+    }
+
+    private static bool ActionMayMutateCodePortfolio(NetherPlannedAction action) =>
+        (action.OwnedPopupStages ?? Array.Empty<NetherFloorPopupStage>()).Any(StageMayMutateCodePortfolio)
+        || (action.Kind == NetherActionKind.SelectEventOption && EffectsMayMutateCodePortfolio(action.ExpectedEffects));
+
+    private static bool TryAttachEventOptionBattleProjection(
+        NetherPlannedAction action,
+        PopupBattleProjectionRequest request,
+        out NetherPlannedAction updatedAction,
+        out NetherBattleProjectionPayload? battlePayload,
+        out NetherPauseReason pauseReason,
+        out string error
+    )
+    {
+        updatedAction = action;
+        if (!TryBuildPopupBattleProjection(request, out battlePayload, out pauseReason, out error))
+            return false;
+        updatedAction = action with { BattleProjection = battlePayload };
+        return true;
+    }
+
+    private static bool TryBuildPopupBattleProjection(
+        PopupBattleProjectionRequest request,
+        out NetherBattleProjectionPayload? payload,
+        out NetherPauseReason pauseReason,
+        out string error
+    )
+    {
+        payload = null;
+        pauseReason = NetherPauseReason.None;
+        error = string.Empty;
+        if (request.PopupSnapshot == null || request.TargetFloorId <= 0 || request.PopupSnapshot.MapId <= 0)
+        {
+            pauseReason = NetherPauseReason.UnknownMasterData;
+            error = "invalid-popup-battle-target";
+            return false;
+        }
+        if (request.BattleEvidence is not { IsKnown: true, MapFloorMasterId: > 0 })
+        {
+            pauseReason = NetherPauseReason.UnknownMasterData;
+            error = "unknown-event-battle-evidence";
+            return false;
+        }
+        if (request.ActiveCodeErosion == null
+            || !request.ActiveCodeErosion.ErosionProjectionKnown
+            || string.IsNullOrEmpty(request.ActiveCodeErosion.CodeHash))
+        {
+            pauseReason = NetherPauseReason.UnknownEffect;
+            error = "event-battle-code-erosion-unknown";
+            return false;
+        }
+
+        var postEventHp = new List<int>();
+        foreach (NetherCharacterState character in request.PopupSnapshot.Characters)
+        {
+            if (!character.IsActive)
+                continue;
+            postEventHp.Add(Math.Max(0, Math.Min(1000, character.HpPermille + request.HpDelta)));
+        }
+        if (postEventHp.Count == 0)
+        {
+            pauseReason = NetherPauseReason.UnsafeHp;
+            error = "no-active-characters";
+            return false;
+        }
+
+        NetherBattleRouteProjection projection = new NetherBattleRouteProjectionBuilder().BuildEventBattle(
+            request.TargetFloorId,
+            request.BattleEvidence,
+            request.ProjectedErosion,
+            request.AlternateProjectedErosion,
+            postEventHp,
+            request.ActiveCodeErosion,
+            request.Settings,
+            request.PopupSnapshot.RunKind,
+            request.PopupSnapshot.DifficultyErosionBonus
+        );
+        if (!projection.IsSafe)
+        {
+            pauseReason = projection.PauseReason;
+            error = projection.Detail;
+            return false;
+        }
+
+        if (!NetherBattleRouteProjectionBuilder.TryCreateEventBattlePayload(
+                request.PopupSnapshot.MapId,
+                request.TargetFloorId,
+                projection,
+                request.BattleEvidence,
+                request.ActiveCodeErosion.CodeHash,
+                out payload,
+                out string payloadError
+            ))
+        {
+            pauseReason = NetherPauseReason.UnknownMasterData;
+            error = payloadError;
+            return false;
+        }
+        return true;
     }
 
     private static NetherNativeActionResult DispatchOwnedCodePopup(
@@ -1164,6 +1373,11 @@ internal static class NetherAutoClimbController
         }
 
         NetherNativeActionResult native = _bridge.InvokeOwnedPopup(ownerParent, popup, action);
+        if (native.Kind is not (NetherNativeActionResultKind.Started or NetherNativeActionResultKind.Completed))
+        {
+            // Restore settlement so prior committed owned-popup stages are preserved without a dangling stage.
+            State.TryRevertPendingFloorTransaction(composed, settlement);
+        }
         if (native.Kind is NetherNativeActionResultKind.Started or NetherNativeActionResultKind.Completed)
         {
             Audit(
@@ -1875,7 +2089,7 @@ internal static class NetherAutoClimbController
     private static void ObserveBattleIngress()
     {
         if (State.PendingAction is not NetherPlannedAction action
-            || action.Kind != NetherActionKind.SelectFloor
+            || action.Kind is not (NetherActionKind.SelectFloor or NetherActionKind.SelectEventOption)
             || action.BattleProjection == null
             || State.Phase != NetherAutoClimbPhase.AwaitingBattleSceneHandoff)
         {
@@ -1913,6 +2127,35 @@ internal static class NetherAutoClimbController
                     return;
                 }
 
+                bool stageMayMutateCodePortfolio = ActionMayMutateCodePortfolio(action);
+                if (stageMayMutateCodePortfolio)
+                {
+                    // Authorized pre-battle CodeOffer/CodeTransform stage may legitimately mutate
+                    // the active Abyss Code portfolio before battle entry; clear the pre-stage
+                    // fingerprint expectation and re-validate strictly via TryBuildPopupBattleProjection below.
+                    ProjectionCalibration.Clear();
+                }
+                else
+                {
+                    NetherProjectionObservation eventCalibration = ProjectionCalibration.Observe(step.Snapshot);
+                    Audit(
+                        NetherDetailedAuditKind.Battle,
+                        "calibration:" + eventCalibration.IsDrift + ":" + eventCalibration.RequiresRebaseline + ":" + eventCalibration.Detail,
+                        new NetherDetailedAuditField("step", "EventCalibration"),
+                        new NetherDetailedAuditField("drift", eventCalibration.IsDrift.ToString()),
+                        new NetherDetailedAuditField("rebaseline", eventCalibration.RequiresRebaseline.ToString()),
+                        new NetherDetailedAuditField("detail", eventCalibration.Detail)
+                    );
+                    if (eventCalibration.IsDrift)
+                    {
+                        FailClosedTerminal(
+                            NetherPauseReason.BattleProjectionDrift,
+                            "battle-ingress-event-calibration:" + eventCalibration.Detail
+                        );
+                        return;
+                    }
+                }
+
                 LogDiagnostic(
                     "battle-ingress",
                     new("action", "authoritative-battle-entered"),
@@ -1935,6 +2178,52 @@ internal static class NetherAutoClimbController
                         "battle-ingress-did-not-reach-stable-boundary"
                     );
                     return;
+                }
+                if (stageMayMutateCodePortfolio)
+                {
+                    if (!SettingsGate.TryCapture(
+                            BuildSettings(),
+                            State.Phase,
+                            out NetherAutoClimbSettings postStageSettings,
+                            out NetherPauseReason postStageReason,
+                            out string postStageDetail
+                        ))
+                    {
+                        FailClosedTerminal(
+                            postStageReason,
+                            "battle-ingress-post-stage-settings:" + postStageDetail
+                        );
+                        return;
+                    }
+                    NetherActiveCodeErosionProjection postStageCodeErosion =
+                        _bridge.TryCaptureActiveCodeErosionProjection();
+                    NetherEventBattleEvidence? postStageBattleEvidence =
+                        action.BattleProjection?.EventBattleEvidence ?? action.EventCommitment?.Battle;
+                    if (!TryBuildPopupBattleProjection(
+                            new PopupBattleProjectionRequest(
+                                step.Snapshot,
+                                step.Snapshot.CurrentFloorId,
+                                step.Snapshot.ErosionPoint,
+                                null,
+                                0,
+                                postStageBattleEvidence,
+                                postStageCodeErosion,
+                                postStageSettings
+                            ),
+                            out NetherBattleProjectionPayload? refreshedPayload,
+                            out NetherPauseReason refreshedPauseReason,
+                            out string refreshedError
+                        ))
+                    {
+                        FailClosedTerminal(
+                            refreshedPauseReason == NetherPauseReason.None
+                                ? NetherPauseReason.BattleProjectionDrift
+                                : refreshedPauseReason,
+                            "battle-ingress-post-stage-projection:" + refreshedError
+                        );
+                        return;
+                    }
+                    _pendingBattleProjection = refreshedPayload;
                 }
                 BeginBattleWait(step.Snapshot);
                 return;
@@ -2370,11 +2659,12 @@ internal static class NetherAutoClimbController
         );
 
         popup = ResolveCodeOverflowReplacePopup(snapshot, popup, settings);
+        NetherActiveCodeErosionProjection activeCodeErosion = _bridge.TryCaptureActiveCodeErosionProjection();
         NetherPopupDispatchDecision decision = NetherPopupDispatchPolicy.Decide(
             snapshot,
             popup,
             settings,
-            _bridge.TryCaptureActiveCodeErosionProjection(),
+            activeCodeErosion,
             CaptureCodeTransformHardExclusions(snapshot, settings, popup.Kind)
         );
         AuditPopupOptionAudits(snapshot, popup, decision);
@@ -2384,9 +2674,39 @@ internal static class NetherAutoClimbController
                 PlanCodeSelection(snapshot, settings, popup.DecisionEpoch);
                 return;
             case NetherPopupDispatchKind.NativeAction:
+                NetherPlannedAction action = decision.Action;
+                if (IsEventOptionBattleAction(action))
+                {
+                    if (!TryAttachEventOptionBattleProjection(
+                            action,
+                            new PopupBattleProjectionRequest(
+                                snapshot,
+                                snapshot.CurrentFloorId,
+                                decision.ProjectedErosion,
+                                decision.AlternateProjectedErosion,
+                                decision.HpDelta,
+                                action.EventCommitment?.Battle,
+                                activeCodeErosion,
+                                settings
+                            ),
+                            out action,
+                            out _,
+                            out NetherPauseReason battleProjPauseReason,
+                            out string battleProjError
+                        ))
+                    {
+                        FailClosed(
+                            battleProjPauseReason == NetherPauseReason.None
+                                ? NetherPauseReason.UnknownMasterData
+                                : battleProjPauseReason,
+                            "popup-battle-projection:" + battleProjError
+                        );
+                        return;
+                    }
+                }
                 ExecuteNativeAction(
                     snapshot,
-                    decision.Action,
+                    action,
                     "popup:" + popup.Kind + ":" + decision.Detail,
                     decision.HasEffectProjection
                         ? native =>
@@ -3187,6 +3507,11 @@ internal static class NetherAutoClimbController
                 return;
             }
         }
+        else if (IsEventOptionBattleAction(action) && action.BattleProjection != null)
+        {
+            _pendingBattleProjection = action.BattleProjection;
+            _bridge.ExpectBattleStart();
+        }
         NetherNativeActionResult native = _bridge.Invoke(action);
         if (action.Kind == NetherActionKind.SelectFloor
             && native.Kind is not (NetherNativeActionResultKind.Started or NetherNativeActionResultKind.Completed))
@@ -3194,6 +3519,13 @@ internal static class NetherAutoClimbController
             _bridge.TerminateFloorParent();
             RuntimeFlow.TerminateParent();
             _pendingBattleProjection = null;
+        }
+        else if (IsEventOptionBattleAction(action)
+            && action.BattleProjection != null
+            && native.Kind is not (NetherNativeActionResultKind.Started or NetherNativeActionResultKind.Completed))
+        {
+            _pendingBattleProjection = null;
+            _bridge.CancelBattleStartObservation();
         }
         afterInvoke?.Invoke(native);
         HandleInvocationResult(snapshot, action, native, boundary);
@@ -3295,6 +3627,11 @@ internal static class NetherAutoClimbController
                 if (action.Kind == NetherActionKind.FinishAtCheckpoint)
                 {
                     BeginFinishResultHandoff(native.Detail);
+                    return;
+                }
+                if (IsEventOptionBattleAction(action) && action.BattleProjection != null)
+                {
+                    TryBeginBattleSceneHandoff(action, native.Detail);
                     return;
                 }
                 State.ObserveUnknownOutcome();

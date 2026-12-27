@@ -680,7 +680,10 @@ public class NetherEventPolicyTests
             BattleType: 1,
             CodeDropRatio: 300,
             SemanticTier: NetherEventBattleTier.NormalBattle
-        );
+        )
+        {
+            MapFloorMasterId = 9301,
+        };
         NetherEventOption exactBattle = Option(1, new NetherEffect(NetherEffectKind.Battle, 9301)) with
         {
             EventId = 9300,

@@ -639,6 +639,7 @@ public class NetherVisibleBranchRoutePlannerTests
         {
             EventId = eventId,
             EventPartId = partId,
+            MapFloorMasterId = 9501,
             IsKnown = true,
             BattleStageId = 9511,
             BattleType = 7,
@@ -1180,6 +1181,7 @@ public class NetherVisibleBranchRoutePlannerTests
         {
             EventId = eventId,
             EventPartId = partId,
+            MapFloorMasterId = battleId,
             IsKnown = true,
             BattleStageId = 9702,
             BattleType = 3,
@@ -2191,4 +2193,141 @@ public class NetherVisibleBranchRoutePlannerTests
         IsUnlocked = true,
         PreviousFloorIds = previous,
     };
+
+    [Fact]
+    public void VisibleBranch_StandaloneEventBattle_WithActiveCodeErosion_SelectsBattleVector()
+    {
+        NetherFloorNode start = Node(10, 1, NetherFloorNodeType.Battle);
+        NetherFloorNode eventNode = Node(20, 2, NetherFloorNodeType.Event, 10);
+        NetherFloorNode boss = Node(30, 3, NetherFloorNodeType.Boss, 20);
+        var floors = new[] { start, eventNode, boss };
+        NetherSnapshot snapshot = Snapshot(start, floors);
+        var activeCodeErosion = new NetherActiveCodeErosionProjection
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "codes:standalone-eb",
+            ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            OptionalCategoryErosionEffects = Array.Empty<NetherCodeEffect>(),
+        };
+        var settings = new NetherAutoClimbSettings
+        {
+            StrategyMode = NetherStrategyMode.Equipment,
+            SoftErosionLimit = 90,
+            MinimumCharacterHpPermille = 300,
+        };
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            FloorKind: NetherFloorNodeType.Event,
+            FloorMasterId: 793,
+            MapFloorRows: [new NetherFloorMasterBoundsRow(793, 0, 0)],
+            EventRows: [new NetherFloorEventMasterRow(5001, 793, 1, 6001, 0, 0, 0)],
+            EventPartRows: [new NetherFloorEventPartMasterRow(6001, 8, 793, 0, 0, 0, 0, 0, 0, 0)],
+            CurrentErosion: snapshot.ErosionPoint,
+            ActiveHpPermille: [900],
+            CurrentNetherGold: 0,
+            CurrentTreasureKeys: 0,
+            Settings: settings
+        )
+        {
+            FloorNodeId = eventNode.NodeId,
+            BattleRows = [new NetherStrategyBattleMasterRow(312, 793, 3, 9101, 100)],
+            ActiveCodeErosion = activeCodeErosion,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult safety = new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(safety.IsSafe);
+
+        var capture = new NetherRuntimeInteractivePreEntryCaptureResult
+        {
+            Input = preEntryInput,
+            Safety = safety,
+        };
+        var context = new NetherRouteSafetyContext
+        {
+            InteractivePreEntry = new NetherRuntimeInteractivePreEntryInputsResult
+            {
+                IsSuccess = true,
+                ByFloorNodeId = new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [eventNode.NodeId] = capture,
+                },
+            },
+        };
+        var visibleRows = new[]
+        {
+            new NetherStrategyVisibleContentRow(
+                NetherStrategyVisibleContentKind.Battle,
+                eventNode.NodeId,
+                MasterRowId: 312,
+                ContentId: 9101
+            )
+            {
+                MapFloorMasterId = 793,
+                BattleStageId = 9101,
+                BattleType = 3,
+                CodeDropRatio = 100,
+                EventBattleTier = NetherEventBattleTier.MiniBoss,
+                EventId = 5001,
+                EventPartId = 6001,
+            },
+        };
+
+        // Verify standalone proof accepted via OptionProjectionByKey + ActiveCodeErosion in Nether1.
+        NetherInteractiveOptionProjection selected = Assert.Single(safety.SafeOptionProjectionByEventId!.Values);
+        Assert.True(selected.StartsBattleAfterSelection);
+        Assert.Equal(312, selected.Battle?.BattleId);
+        Assert.Equal(793, selected.Battle?.MapFloorMasterId);
+        Assert.Equal(NetherEventBattleTier.MiniBoss, selected.Battle?.SemanticTier);
+        Assert.Equal(25, selected.PostBattleMinimumErosion);
+        Assert.Equal(25, selected.PostBattleMaximumErosion);
+        Assert.NotNull(context.InteractivePreEntry);
+        Assert.Single(visibleRows);
+    }
+
+    [Fact]
+    public void VisibleBranch_StandaloneNether2EventBattle_WithActiveCodeErosion_ProjectsDifficultyRange()
+    {
+        var activeCodeErosion = new NetherActiveCodeErosionProjection
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "codes:standalone-eb-n2",
+            ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            OptionalCategoryErosionEffects = Array.Empty<NetherCodeEffect>(),
+        };
+        var settings = new NetherAutoClimbSettings
+        {
+            StrategyMode = NetherStrategyMode.Equipment,
+            Nether2MaxErosionLimit = 200,
+            MinimumCharacterHpPermille = 300,
+        };
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            FloorKind: NetherFloorNodeType.Event,
+            FloorMasterId: 793,
+            MapFloorRows: [new NetherFloorMasterBoundsRow(793, 0, 0)],
+            EventRows: [new NetherFloorEventMasterRow(5002, 793, 1, 6002, 0, 0, 0)],
+            EventPartRows: [new NetherFloorEventPartMasterRow(6002, 8, 793, 0, 0, 0, 0, 0, 0, 0)],
+            CurrentErosion: 30,
+            ActiveHpPermille: [900],
+            CurrentNetherGold: 0,
+            CurrentTreasureKeys: 0,
+            Settings: settings
+        )
+        {
+            FloorNodeId = 21,
+            RunKind = NetherRunKind.Nether2,
+            DifficultyErosionBonus = 6,
+            BattleRows = [new NetherStrategyBattleMasterRow(312, 793, 1, 9101, 100)],
+            ActiveCodeErosion = activeCodeErosion,
+        };
+
+        NetherInteractiveFloorPreEntrySafetyResult safety = new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+
+        Assert.True(safety.IsSafe);
+        NetherInteractiveOptionProjection selected = Assert.Single(safety.SafeOptionProjectionByEventId!.Values);
+        Assert.True(selected.StartsBattleAfterSelection);
+        Assert.Equal(312, selected.Battle?.BattleId);
+        Assert.Equal(793, selected.Battle?.MapFloorMasterId);
+        Assert.Equal(NetherEventBattleTier.NormalBattle, selected.Battle?.SemanticTier);
+        // Conservative entry erosion is 30 + 6 = 36; battle base range is [5, 11] => post-battle [41, 47].
+        Assert.Equal(41, selected.PostBattleMinimumErosion);
+        Assert.Equal(47, selected.PostBattleMaximumErosion);
+    }
 }

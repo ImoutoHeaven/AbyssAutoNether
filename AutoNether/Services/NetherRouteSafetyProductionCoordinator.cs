@@ -521,6 +521,112 @@ internal sealed record NetherProductionRouteSafetyPlan
 /// </summary>
 internal sealed class NetherRouteSafetyProductionCoordinator
 {
+    private readonly record struct PostSelectionErosionCollapseRequest(
+        IReadOnlyDictionary<long, NetherInteractiveOptionProjection>? SafeOptions,
+        int MinEntryErosion,
+        int MaxEntryErosion,
+        int CurrentMaxErosionPoint,
+        int PeakAtEntry,
+        IReadOnlyList<NetherErosionModifier> ErosionModifiers,
+        IReadOnlyList<NetherErosionModifier> OptimisticLowerModifiers,
+        int ErosionLimit,
+        // Nether1 ends the run at 100 (evaluated downstream by NetherFloorSafetyEvaluator against HardErosionLimit = 100).
+        // Nether2 crosses 100% into Happening Codes and enforces N2MaxErosionLimit (1..999) directly during range collapse.
+        bool EnforceNether2MaxLimit,
+        NetherRunKind RunKind,
+        int DifficultyErosionBonus
+    );
+
+    private bool TryCollapsePostSelectionErosionRange(
+        PostSelectionErosionCollapseRequest request,
+        out int minFinalErosion,
+        out int maxFinalErosion
+    )
+    {
+        minFinalErosion = int.MaxValue;
+        maxFinalErosion = int.MinValue;
+        if (request.SafeOptions == null || request.SafeOptions.Count == 0)
+            return false;
+
+        foreach (NetherInteractiveOptionProjection option in request.SafeOptions.Values)
+        {
+            int optionMin;
+            int optionMax;
+            if (option.StartsBattleAfterSelection
+                && option.PostBattleMinimumErosion.HasValue
+                && option.PostBattleMaximumErosion.HasValue)
+            {
+                optionMin = option.PostBattleMinimumErosion.Value;
+                optionMax = option.PostBattleMaximumErosion.Value;
+                if (request.EnforceNether2MaxLimit && optionMax > request.ErosionLimit)
+                    return false;
+            }
+            else
+            {
+                NetherErosionProjection stepMax = _erosionPolicy.ProjectEffects(
+                    request.MaxEntryErosion,
+                    option.ExpectedEffects,
+                    request.ErosionModifiers,
+                    request.ErosionLimit,
+                    isMandatoryBoss: false,
+                    request.RunKind,
+                    request.PeakAtEntry
+                );
+                if (!stepMax.IsAllowed || (request.EnforceNether2MaxLimit && stepMax.ProjectedErosion > request.ErosionLimit))
+                    return false;
+
+                NetherErosionProjection stepMin = _erosionPolicy.ProjectEffects(
+                    request.MinEntryErosion,
+                    option.ExpectedEffects,
+                    request.OptimisticLowerModifiers,
+                    request.ErosionLimit,
+                    isMandatoryBoss: false,
+                    request.RunKind,
+                    Math.Max(request.CurrentMaxErosionPoint, request.MinEntryErosion)
+                );
+                if (stepMin.PauseReason is NetherPauseReason.UnknownEffect or NetherPauseReason.InvalidConfiguration)
+                    return false;
+
+                optionMax = stepMax.ProjectedErosion;
+                optionMin = stepMin.ProjectedErosion;
+                if (option.StartsBattleAfterSelection)
+                {
+                    (int minBattleBase, int maxBattleBase) = request.RunKind == NetherRunKind.Nether2
+                        ? NetherBattleRouteProjectionBuilder.ResolveNether2BattleErosionRange(request.DifficultyErosionBonus)
+                        : (5, 5);
+                    NetherErosionProjection battleMax = _erosionPolicy.ProjectBattle(
+                        optionMax,
+                        maxBattleBase,
+                        request.ErosionModifiers,
+                        request.ErosionLimit,
+                        isMandatoryBoss: false,
+                        request.RunKind,
+                        Math.Max(request.PeakAtEntry, optionMax)
+                    );
+                    if (!battleMax.IsAllowed || (request.EnforceNether2MaxLimit && battleMax.ProjectedErosion > request.ErosionLimit))
+                        return false;
+                    NetherErosionProjection battleMin = _erosionPolicy.ProjectBattle(
+                        optionMin,
+                        minBattleBase,
+                        request.OptimisticLowerModifiers,
+                        request.ErosionLimit,
+                        isMandatoryBoss: false,
+                        request.RunKind,
+                        Math.Max(request.CurrentMaxErosionPoint, optionMin)
+                    );
+                    if (battleMin.PauseReason is NetherPauseReason.UnknownEffect or NetherPauseReason.InvalidConfiguration)
+                        return false;
+                    optionMax = battleMax.ProjectedErosion;
+                    optionMin = battleMin.ProjectedErosion;
+                }
+            }
+
+            minFinalErosion = Math.Min(minFinalErosion, optionMin);
+            maxFinalErosion = Math.Max(maxFinalErosion, optionMax);
+        }
+
+        return minFinalErosion != int.MaxValue && maxFinalErosion != int.MinValue;
+    }
     private const int HardErosionLimit = 100;
     // Server battle settlement currently starts from +5 erosion. Active Nether-code
     // addition/rate effects are applied by NetherErosionPolicy, so the effective result can
@@ -588,7 +694,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                         runtime.ActiveCodeErosion,
                         out NetherFloorSafetyInput interactiveInput,
                         out NetherInteractiveWorstCaseProjection interactiveProjection,
-                        out NetherRouteHpRule hpRule
+                        out NetherRouteHpRule hpRule,
+                        out bool startsBattleAfterSelection
                     ))
                 {
                     floorInputs.Add(new NetherRouteSafetyFloorInput(
@@ -603,6 +710,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     {
                         Detail = "interactive:known",
                         HpRule = hpRule,
+                        StartsBattleAfterSelection = startsBattleAfterSelection,
                     });
                     safeExitKnown[floor.NodeId] = true;
                 }
@@ -1684,12 +1792,14 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherActiveCodeErosionProjection? activeCodeErosion,
         out NetherFloorSafetyInput safetyInput,
         out NetherInteractiveWorstCaseProjection worstCaseProjection,
-        out NetherRouteHpRule hpRule
+        out NetherRouteHpRule hpRule,
+        out bool startsBattleAfterSelection
     )
     {
         safetyInput = default;
         worstCaseProjection = default;
         hpRule = NetherRouteHpRule.OrdinaryAllLivingSurvive;
+        startsBattleAfterSelection = false;
         if (!IsInteractive(floor.NodeType)
             || interactivePreEntry == null
             || !interactivePreEntry.IsSuccess
@@ -1769,6 +1879,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             capture.Safety.SafeOptionProjectionByEventId?.Values,
             worstCaseProjection
         );
+        startsBattleAfterSelection = capture.Safety.SafeOptionProjectionByEventId?.Values
+            .Any(option => option.StartsBattleAfterSelection) == true;
 
         bool isNether2 = snapshot.RunKind == NetherRunKind.Nether2;
         int floorEntryErosion = isNether2 ? Math.Max(0, snapshot.DifficultyErosionBonus) : 0;
@@ -1841,41 +1953,26 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 int peakAtEntry = Math.Max(snapshot.MaxErosionPoint, maxEntryErosion);
                 IReadOnlyDictionary<long, NetherInteractiveOptionProjection>? safeOptions =
                     capture.Safety.SafeOptionProjectionByEventId;
-                if (safeOptions == null || safeOptions.Count == 0)
-                    return false;
-                foreach (NetherInteractiveOptionProjection option in safeOptions.Values)
+                if (!TryCollapsePostSelectionErosionRange(
+                        new PostSelectionErosionCollapseRequest(
+                            safeOptions,
+                            minEntryErosion,
+                            maxEntryErosion,
+                            snapshot.MaxErosionPoint,
+                            peakAtEntry,
+                            erosionModifiers,
+                            optimisticLowerModifiers,
+                            nether2Limit,
+                            EnforceNether2MaxLimit: true,
+                            snapshot.RunKind,
+                            snapshot.DifficultyErosionBonus
+                        ),
+                        out minFinalErosion,
+                        out maxFinalErosion
+                    ))
                 {
-                    NetherErosionProjection step2Max = _erosionPolicy.ProjectEffects(
-                        maxEntryErosion,
-                        option.ExpectedEffects,
-                        erosionModifiers,
-                        nether2Limit,
-                        isMandatoryBoss: false,
-                        snapshot.RunKind,
-                        peakAtEntry
-                    );
-                    if (!step2Max.IsAllowed)
-                        return false;
-                    if (step2Max.ProjectedErosion > nether2Limit)
-                        return false;
-
-                    NetherErosionProjection step2Min = _erosionPolicy.ProjectEffects(
-                        minEntryErosion,
-                        option.ExpectedEffects,
-                        optimisticLowerModifiers,
-                        nether2Limit,
-                        isMandatoryBoss: false,
-                        snapshot.RunKind,
-                        Math.Max(snapshot.MaxErosionPoint, minEntryErosion)
-                    );
-                    if (step2Min.PauseReason is NetherPauseReason.UnknownEffect or NetherPauseReason.InvalidConfiguration)
-                        return false;
-
-                    maxFinalErosion = Math.Max(maxFinalErosion, step2Max.ProjectedErosion);
-                    minFinalErosion = Math.Min(minFinalErosion, step2Min.ProjectedErosion);
-                }
-                if (maxFinalErosion == int.MinValue || minFinalErosion == int.MaxValue)
                     return false;
+                }
             }
 
             int minDelta;
@@ -1900,13 +1997,76 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 Kind: NetherFloorSafetyKind.Optional,
                 NodeType: floor.NodeType,
                 CurrentHpPermille: expectedActiveHp,
-                MinimumHpPermille: 1,
+                MinimumHpPermille: startsBattleAfterSelection
+                    ? Math.Max(1, settings.MinimumCharacterHpPermille)
+                    : 1,
                 SoftErosionLimit: effectiveSoft,
                 HardErosionLimit: effectiveHard,
                 AllInputsKnown: true
             )
             {
                 // Both floor-entry and option modifiers are already collapsed conservatively above.
+                ErosionModifiers = Array.Empty<NetherErosionModifier>(),
+                RunKind = snapshot.RunKind,
+            };
+            return true;
+        }
+
+        if (startsBattleAfterSelection)
+        {
+            IReadOnlyDictionary<long, NetherInteractiveOptionProjection>? safeOptions =
+                capture.Safety.SafeOptionProjectionByEventId;
+            int nether1Limit = settings.EffectiveErosionLimit(NetherRunKind.Nether1);
+            if (!TryCollapsePostSelectionErosionRange(
+                    new PostSelectionErosionCollapseRequest(
+                        safeOptions,
+                        snapshot.ErosionPoint,
+                        snapshot.ErosionPoint,
+                        snapshot.MaxErosionPoint,
+                        snapshot.MaxErosionPoint,
+                        erosionModifiers,
+                        optimisticLowerModifiers,
+                        nether1Limit,
+                        EnforceNether2MaxLimit: false,
+                        snapshot.RunKind,
+                        snapshot.DifficultyErosionBonus
+                    ),
+                    out int minFinalErosion,
+                    out int maxFinalErosion
+                ))
+            {
+                return false;
+            }
+
+            int minDelta;
+            int maxDelta;
+            int spread;
+            try
+            {
+                minDelta = checked(minFinalErosion - snapshot.ErosionPoint);
+                maxDelta = checked(maxFinalErosion - snapshot.ErosionPoint);
+                spread = Math.Max(0, checked(maxDelta - minDelta));
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+
+            safetyInput = new NetherFloorSafetyInput(
+                CurrentErosion: snapshot.ErosionPoint,
+                FloorMinimumErosion: 0,
+                FloorMaximumErosion: spread,
+                KnownModifierDelta: minDelta,
+                Kind: NetherFloorSafetyKind.Optional,
+                NodeType: floor.NodeType,
+                CurrentHpPermille: expectedActiveHp,
+                MinimumHpPermille: Math.Max(1, settings.MinimumCharacterHpPermille),
+                SoftErosionLimit: effectiveSoft,
+                HardErosionLimit: effectiveHard,
+                AllInputsKnown: true
+            )
+            {
+                // Battle +5 and active code modifiers are already collapsed above to prevent double-application.
                 ErosionModifiers = Array.Empty<NetherErosionModifier>(),
                 RunKind = snapshot.RunKind,
             };

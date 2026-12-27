@@ -100,7 +100,192 @@ public sealed class NetherBattleIngressCoordinatorTests
         Assert.Equal(NetherBattleIngressStepKind.BindingUnavailable, coordinator.Pump().Kind);
     }
 
-    private static NetherPlannedAction Action() => new(NetherActionKind.SelectFloor)
+    [Theory]
+    [InlineData((int)NetherRunKind.Nether1, 5)]
+    [InlineData((int)NetherRunKind.Nether2, 5)]
+    public void Owned_popup_parent_select_floor_with_event_battle_enters_battle(
+        int runKindRaw,
+        int floorErosion
+    )
+    {
+        NetherRunKind runKind = (NetherRunKind)runKindRaw;
+        var eventStage = new NetherFloorPopupStage(
+            PopupKind: NetherRuntimePopupKind.Event,
+            ActionKind: NetherActionKind.SelectEventOption,
+            OwnerGeneration: 1,
+            Sequence: 1,
+            ExpectedAfterStatus: NetherSessionStatus.Battle,
+            OptionNumber: 1,
+            ExpectedEffects: new[] { new NetherEffect(NetherEffectKind.Battle, 1) },
+            ContentId: 0,
+            ContentAmount: 0,
+            GoldCost: 0,
+            CodeId: 0,
+            ReplaceCodeId: 0
+        );
+        NetherPlannedAction action = Action(floorErosion) with
+        {
+            OwnedPopupStages = new[] { eventStage },
+        };
+        NetherSnapshot before = Snapshot(NetherSessionStatus.Play, floorId: 46) with { RunKind = runKind };
+        NetherSnapshot after = Snapshot(NetherSessionStatus.Battle, floorId: 2) with
+        {
+            RunKind = runKind,
+            ErosionPoint = 0,
+        };
+        var driver = new Driver(
+            start: new[] { NetherNativeActionResult.Completed("start-task-succeeded") },
+            getBegin: NetherNativeActionResult.Started("get-begin"),
+            getPoll: new[] { NetherNativeActionResult.Completed("get-complete") },
+            after: after
+        );
+        var coordinator = new NetherBattleIngressCoordinator(driver, driver);
+
+        Assert.True(coordinator.Begin(action, before));
+        Assert.Equal(NetherBattleIngressStepKind.Reconciling, coordinator.Pump().Kind);
+        NetherBattleIngressStep terminal = coordinator.Pump();
+        Assert.Equal(NetherBattleIngressStepKind.Entered, terminal.Kind);
+        Assert.Equal(NetherSessionStatus.Battle, terminal.Snapshot!.Status);
+        Assert.Equal(2, terminal.Snapshot.CurrentFloorId);
+    }
+
+    [Fact]
+    public void Owned_popup_parent_select_floor_with_code_offer_then_select_code_enters_battle()
+    {
+        var eventStage = new NetherFloorPopupStage(
+            PopupKind: NetherRuntimePopupKind.Event,
+            ActionKind: NetherActionKind.SelectEventOption,
+            OwnerGeneration: 1,
+            Sequence: 1,
+            ExpectedAfterStatus: NetherSessionStatus.Battle,
+            OptionNumber: 1,
+            ExpectedEffects: new[]
+            {
+                new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1),
+                new NetherEffect(NetherEffectKind.Battle, 1),
+            },
+            ContentId: 0,
+            ContentAmount: 0,
+            GoldCost: 0,
+            CodeId: 0,
+            ReplaceCodeId: 0
+        );
+        var codeStage = new NetherFloorPopupStage(
+            PopupKind: NetherRuntimePopupKind.CodeOffer,
+            ActionKind: NetherActionKind.SelectCode,
+            OwnerGeneration: 1,
+            Sequence: 2,
+            ExpectedAfterStatus: NetherSessionStatus.Battle,
+            OptionNumber: 0,
+            ExpectedEffects: Array.Empty<NetherEffect>(),
+            ContentId: 0,
+            ContentAmount: 0,
+            GoldCost: 0,
+            CodeId: 1001,
+            ReplaceCodeId: 0
+        );
+        NetherPlannedAction action = Action() with
+        {
+            OwnedPopupStages = new[] { eventStage, codeStage },
+        };
+        NetherSnapshot before = Snapshot(NetherSessionStatus.Play, floorId: 46);
+        NetherSnapshot after = Snapshot(NetherSessionStatus.Battle, floorId: 2) with
+        {
+            CodeHash = "codes:1001",
+            Codes = new[] { new NetherCodeState(1001, NetherCodeFamily.Safe, 1) },
+        };
+        var driver = new Driver(
+            start: new[] { NetherNativeActionResult.Completed("start-task-succeeded") },
+            getBegin: NetherNativeActionResult.Started("get-begin"),
+            getPoll: new[] { NetherNativeActionResult.Completed("get-complete") },
+            after: after
+        );
+        var coordinator = new NetherBattleIngressCoordinator(driver, driver);
+
+        Assert.True(coordinator.Begin(action, before));
+        Assert.Equal(NetherBattleIngressStepKind.Reconciling, coordinator.Pump().Kind);
+        NetherBattleIngressStep terminal = coordinator.Pump();
+        Assert.Equal(NetherBattleIngressStepKind.Entered, terminal.Kind);
+    }
+
+    [Fact]
+    public void Owned_popup_parent_with_incomplete_code_offer_stage_is_rejected()
+    {
+        var eventStage = new NetherFloorPopupStage(
+            PopupKind: NetherRuntimePopupKind.Event,
+            ActionKind: NetherActionKind.SelectEventOption,
+            OwnerGeneration: 1,
+            Sequence: 1,
+            ExpectedAfterStatus: NetherSessionStatus.Battle,
+            OptionNumber: 1,
+            ExpectedEffects: new[]
+            {
+                new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1),
+                new NetherEffect(NetherEffectKind.Battle, 1),
+            },
+            ContentId: 0,
+            ContentAmount: 0,
+            GoldCost: 0,
+            CodeId: 0,
+            ReplaceCodeId: 0
+        );
+        NetherPlannedAction action = Action() with
+        {
+            OwnedPopupStages = new[] { eventStage },
+        };
+        var driver = new Driver(
+            start: Array.Empty<NetherNativeActionResult>(),
+            getBegin: NetherNativeActionResult.Started("get-begin"),
+            getPoll: Array.Empty<NetherNativeActionResult>(),
+            after: Snapshot(NetherSessionStatus.Battle, floorId: 2)
+        );
+        var coordinator = new NetherBattleIngressCoordinator(driver, driver);
+
+        Assert.False(coordinator.Begin(action, Snapshot(NetherSessionStatus.Play, floorId: 46)));
+        Assert.False(coordinator.IsActive);
+    }
+
+    [Fact]
+    public void Recovered_wait_select_event_option_battle_enters_battle()
+    {
+        var action = new NetherPlannedAction(NetherActionKind.SelectEventOption)
+        {
+            FloorId = 2,
+            OptionNumber = 1,
+            ExpectedBeforeStatus = NetherSessionStatus.Wait,
+            ExpectedAfterStatus = NetherSessionStatus.Battle,
+            ExpectedEffects = new[] { new NetherEffect(NetherEffectKind.Battle, 1) },
+            BattleProjection = new NetherBattleProjectionPayload(
+                MapId: 1,
+                FloorId: 2,
+                PreBattleErosion: 0,
+                FloorMinimumErosion: 5,
+                FloorMaximumErosion: 5,
+                ProjectedMinimumErosion: 5,
+                ProjectedMaximumErosion: 5,
+                CodeHash: "codes:none",
+                ProjectionIdentity: "popup-battle:1:2:0:5:5:codes:none"
+            ),
+        };
+        NetherSnapshot before = Snapshot(NetherSessionStatus.Wait, floorId: 2);
+        NetherSnapshot after = Snapshot(NetherSessionStatus.Battle, floorId: 2);
+        var driver = new Driver(
+            start: new[] { NetherNativeActionResult.Completed("start-task-succeeded") },
+            getBegin: NetherNativeActionResult.Started("get-begin"),
+            getPoll: new[] { NetherNativeActionResult.Completed("get-complete") },
+            after: after
+        );
+        var coordinator = new NetherBattleIngressCoordinator(driver, driver);
+
+        Assert.True(coordinator.Begin(action, before));
+        Assert.Equal(NetherBattleIngressStepKind.Reconciling, coordinator.Pump().Kind);
+        NetherBattleIngressStep terminal = coordinator.Pump();
+        Assert.Equal(NetherBattleIngressStepKind.Entered, terminal.Kind);
+        Assert.Equal(NetherSessionStatus.Battle, terminal.Snapshot!.Status);
+        Assert.Equal(2, terminal.Snapshot.CurrentFloorId);
+    }
+
+    private static NetherPlannedAction Action(int floorErosion = 5) => new(NetherActionKind.SelectFloor)
     {
         FloorId = 2,
         FloorLevel = 1,
@@ -111,12 +296,12 @@ public sealed class NetherBattleIngressCoordinatorTests
             MapId: 1,
             FloorId: 2,
             PreBattleErosion: 0,
-            FloorMinimumErosion: 5,
-            FloorMaximumErosion: 5,
-            ProjectedMinimumErosion: 5,
-            ProjectedMaximumErosion: 5,
+            FloorMinimumErosion: floorErosion,
+            FloorMaximumErosion: floorErosion,
+            ProjectedMinimumErosion: floorErosion,
+            ProjectedMaximumErosion: floorErosion,
             CodeHash: "codes:none",
-            ProjectionIdentity: "battle:1:2:0:5:5:codes:none"
+            ProjectionIdentity: "battle:1:2:0:" + floorErosion + ":" + floorErosion + ":codes:none"
         ),
     };
 

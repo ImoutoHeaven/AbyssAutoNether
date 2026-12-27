@@ -218,6 +218,9 @@ internal sealed record NetherInteractiveOptionProjection(
     public string RouteSafetyUnknownReason { get; init; } = string.Empty;
     public NetherEventBattleEvidence? Battle { get; init; }
     public NetherEventRewardEvidence? Reward { get; init; }
+    public bool StartsBattleAfterSelection { get; init; }
+    public int? PostBattleMinimumErosion { get; init; }
+    public int? PostBattleMaximumErosion { get; init; }
     public bool AllowsPartialActiveDeaths { get; init; }
     public NetherInteractivePartialDeathEligibility? PartialDeathEligibility { get; init; }
     public bool IsMandatoryRankFiveKeyObjective { get; init; }
@@ -402,6 +405,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
     private readonly NetherFloorMasterBoundsMapper _boundsMapper = new();
     private readonly NetherEventPolicy _eventPolicy = new();
     private readonly NetherCodeTransformPolicy _transformPolicy = new();
+    private readonly NetherBattleRouteProjectionBuilder _battleRouteProjectionBuilder = new();
 
     public NetherInteractiveFloorPreEntrySafetyResult Evaluate(NetherInteractiveFloorPreEntrySafetyInput? input)
     {
@@ -651,6 +655,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 input.CommittedProcurementByOption
             );
             if (!TrySelectSafeOption(
+                    input,
                     snapshot,
                     optionsWithBudget,
                     input.Settings!,
@@ -1317,7 +1322,10 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                     battle.BattleType,
                     battle.CodeDropRatio,
                     semanticTier
-                );
+                )
+                {
+                    MapFloorMasterId = battle.MapFloorMasterId,
+                };
             }
             else
             {
@@ -1326,6 +1334,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                     "event-battle-semantic-tier-unavailable-for-raw-type:" + battle.BattleType
                 ) with
                 {
+                    MapFloorMasterId = battle.MapFloorMasterId,
                     BattleStageId = battle.BattleStageId,
                     BattleType = battle.BattleType,
                     CodeDropRatio = battle.CodeDropRatio,
@@ -1379,6 +1388,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
     }
 
     private bool TrySelectSafeOption(
+        NetherInteractiveFloorPreEntrySafetyInput input,
         NetherSnapshot snapshot,
         IReadOnlyList<NetherEventOption> options,
         NetherAutoClimbSettings settings,
@@ -1567,23 +1577,31 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             }
             if (decision.StartsBattleAfterSelection)
             {
-                // A floor selected as interactive cannot prove a later battle's route/lease
-                // safety.  It is not an exit unless a non-battle option from this same row exists.
-                optionProjections[OptionKey(option)] = CreateProjection(
-                    decision,
-                    floorId,
-                    nodeId,
-                    isKnown: true,
-                    hasRouteSafetyEvidence: true,
-                    routeSafetyAllowed: false,
-                    routeSafetyUnknownReason: "event-battle-route-requires-post-selection-proof",
-                    firstFailingHardGate: NetherInteractiveOptionHardGate.BattleRouteSafety,
-                    unknownReasonCode: NetherStrategyUnknownReasonCode.NativeBattleRouteSafetyUnknown,
-                    comparisonRationale: "excluded:first-failing-gate=BattleRouteSafety"
-                ) with
+                if (TryEvaluateEventBattleOptionSafety(
+                        input,
+                        snapshot,
+                        option,
+                        decision,
+                        floorId,
+                        nodeId,
+                        settings,
+                        out NetherInteractiveOptionProjection battleOptionProjection,
+                        out NetherPauseReason battleRejection,
+                        out string battleDetail
+                    ))
                 {
-                    IsSelected = false,
-                };
+                    optionProjections[OptionKey(option)] = battleOptionProjection;
+                    safeOptions.Add(option);
+                }
+                else
+                {
+                    optionProjections[OptionKey(option)] = battleOptionProjection;
+                    if (battleRejection != NetherPauseReason.None)
+                    {
+                        rejection = battleRejection;
+                        detail = battleDetail;
+                    }
+                }
                 continue;
             }
             NetherRouteHpRule hpRule = MapOptionHpRule(floorKind, decision);
@@ -1640,7 +1658,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             erosionModifiers,
             alternateErosionModifiers
         );
-        if (selected.Kind != NetherEventDecisionKind.Select || selected.StartsBattleAfterSelection)
+        if (selected.Kind != NetherEventDecisionKind.Select)
         {
             rejection = selected.Kind == NetherEventDecisionKind.Pause ? selected.PauseReason : NetherPauseReason.NoSafeRoute;
             detail = selected.Detail.Length == 0 ? "safe-option-selection-unavailable" : selected.Detail;
@@ -2058,6 +2076,197 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 hardExclusions,
                 alternateModifiers: alternateErosionModifiers
             );
+    }
+
+    private bool TryEvaluateEventBattleOptionSafety(
+        NetherInteractiveFloorPreEntrySafetyInput input,
+        NetherSnapshot snapshot,
+        NetherEventOption option,
+        NetherEventDecision decision,
+        long floorId,
+        long nodeId,
+        NetherAutoClimbSettings settings,
+        out NetherInteractiveOptionProjection optionProjection,
+        out NetherPauseReason rejection,
+        out string detail
+    )
+    {
+        rejection = NetherPauseReason.None;
+        detail = string.Empty;
+        NetherInteractiveOptionProjection UnprovenBattleProjection() => CreateProjection(
+            decision,
+            floorId,
+            nodeId,
+            isKnown: true,
+            hasRouteSafetyEvidence: true,
+            routeSafetyAllowed: false,
+            routeSafetyUnknownReason: "event-battle-route-requires-post-selection-proof",
+            firstFailingHardGate: NetherInteractiveOptionHardGate.BattleRouteSafety,
+            unknownReasonCode: NetherStrategyUnknownReasonCode.NativeBattleRouteSafetyUnknown,
+            comparisonRationale: "excluded:first-failing-gate=BattleRouteSafety"
+        ) with
+        {
+            IsSelected = false,
+            StartsBattleAfterSelection = true,
+        };
+        bool hasOnlyMatchedTargetType8Battles = option.Effects
+            .Where(effect => effect.IsOptionalBattle || NetherEventNativeMapping.IsBattleTargetKind(effect.Kind))
+            .All(effect =>
+                effect.Kind == NetherEffectKind.Battle
+                && effect.Amount > 0
+                && decision.Battle is { IsKnown: true } matchedBattle
+                && matchedBattle.MatchesEventEffectParameter(effect.Amount));
+        if (decision.Battle is not { IsKnown: true } battle || !hasOnlyMatchedTargetType8Battles)
+        {
+            optionProjection = UnprovenBattleProjection();
+            return false;
+        }
+
+        NetherCharacterState[] activeCharacters = snapshot.Characters
+            .Where(character => character.IsActive)
+            .OrderBy(character => character.CharacterId)
+            .ToArray();
+        int[] postEventActiveHp = new int[activeCharacters.Length];
+        bool anyPostEventDead = activeCharacters.Length == 0;
+        for (int i = 0; i < activeCharacters.Length; i++)
+        {
+            int updatedHp = Math.Clamp(activeCharacters[i].HpPermille + decision.HpDelta, 0, 1000);
+            postEventActiveHp[i] = updatedHp;
+            if (updatedHp <= 0)
+                anyPostEventDead = true;
+        }
+        if (anyPostEventDead)
+        {
+            rejection = NetherPauseReason.UnsafeHp;
+            detail = "event-battle-post-event-hp-non-positive";
+            optionProjection = CreateProjection(
+                decision,
+                floorId,
+                nodeId,
+                isKnown: true,
+                hasRouteSafetyEvidence: true,
+                routeSafetyAllowed: false,
+                routeSafetyUnknownReason: detail,
+                firstFailingHardGate: NetherInteractiveOptionHardGate.HpSafety,
+                comparisonRationale: "excluded:first-failing-gate=HpSafety"
+            ) with
+            {
+                IsSelected = false,
+                StartsBattleAfterSelection = true,
+            };
+            return false;
+        }
+
+        if (input.ActiveCodeErosion is { ErosionProjectionKnown: true } activeCodeErosion
+            && !string.IsNullOrEmpty(activeCodeErosion.CodeHash))
+        {
+            NetherBattleRouteProjection battleRouteProjection = _battleRouteProjectionBuilder.BuildEventBattle(
+                floorId,
+                battle,
+                decision.ProjectedErosion,
+                decision.AlternateProjectedErosion,
+                postEventActiveHp,
+                activeCodeErosion,
+                settings,
+                input.RunKind,
+                input.DifficultyErosionBonus
+            );
+            if (!battleRouteProjection.IsSafe)
+            {
+                NetherInteractiveOptionHardGate failingGate =
+                    battleRouteProjection.PauseReason == NetherPauseReason.UnsafeHp
+                        ? NetherInteractiveOptionHardGate.HpSafety
+                        : battleRouteProjection.PauseReason == NetherPauseReason.UnsafeErosion
+                            ? NetherInteractiveOptionHardGate.ErosionSafety
+                            : NetherInteractiveOptionHardGate.BattleRouteSafety;
+                rejection = battleRouteProjection.PauseReason;
+                detail = string.IsNullOrWhiteSpace(battleRouteProjection.Detail)
+                    ? "event-battle-route-projection-unsafe"
+                    : battleRouteProjection.Detail;
+                optionProjection = CreateProjection(
+                    decision,
+                    floorId,
+                    nodeId,
+                    isKnown: true,
+                    hasRouteSafetyEvidence: true,
+                    routeSafetyAllowed: false,
+                    routeSafetyUnknownReason: detail,
+                    firstFailingHardGate: failingGate,
+                    unknownReasonCode: failingGate == NetherInteractiveOptionHardGate.BattleRouteSafety
+                        ? NetherStrategyUnknownReasonCode.NativeBattleRouteSafetyUnknown
+                        : NetherStrategyUnknownReasonCode.None,
+                    comparisonRationale: "excluded:first-failing-gate=" + failingGate
+                ) with
+                {
+                    IsSelected = false,
+                    StartsBattleAfterSelection = true,
+                };
+                return false;
+            }
+
+            optionProjection = CreateProjection(
+                decision,
+                floorId,
+                nodeId,
+                isKnown: true,
+                hasRouteSafetyEvidence: true,
+                routeSafetyAllowed: true,
+                routeSafetyUnknownReason: string.Empty,
+                selectionTier: NetherInteractiveOptionSelectionTier.Battle,
+                comparisonRationale: "eligible-for-comparison"
+            ) with
+            {
+                IsSelected = false,
+                StartsBattleAfterSelection = true,
+                PostBattleMinimumErosion = battleRouteProjection.ProjectedMinimumErosion,
+                PostBattleMaximumErosion = battleRouteProjection.ProjectedMaximumErosion,
+            };
+            return true;
+        }
+
+        if (input.TypedSemanticProvider != null)
+        {
+            NetherStrategySemanticTierLookup semantic = NetherStrategySemanticTierLookup.Create(input.TypedSemanticProvider);
+            bool hpAboveCombatFloor = postEventActiveHp.All(hp => hp >= settings.MinimumCharacterHpPermille);
+            if (hpAboveCombatFloor
+                && semantic.TryResolveEventBattleTier(battle.BattleId, battle.BattleType, out NetherEventBattleTier tier)
+                && tier == battle.SemanticTier
+                && semantic.TryGetEventBattleRouteSafety(
+                    option.EventId,
+                    option.EventPartId,
+                    option.OptionNumber,
+                    floorId,
+                    nodeId,
+                    battle.BattleId,
+                    out NetherEventBattleRouteSafetyProviderEvidence proof
+                )
+                && proof.ProjectedErosion == decision.ProjectedErosion
+                && proof.ProjectedHpDelta == decision.HpDelta
+                && proof.CurrentCombatCharacterIds
+                    .OrderBy(characterId => characterId)
+                    .SequenceEqual(activeCharacters.Select(character => character.CharacterId)))
+            {
+                optionProjection = CreateProjection(
+                    decision,
+                    floorId,
+                    nodeId,
+                    isKnown: true,
+                    hasRouteSafetyEvidence: true,
+                    routeSafetyAllowed: true,
+                    routeSafetyUnknownReason: string.Empty,
+                    selectionTier: NetherInteractiveOptionSelectionTier.Battle,
+                    comparisonRationale: "eligible-for-comparison"
+                ) with
+                {
+                    IsSelected = false,
+                    StartsBattleAfterSelection = true,
+                };
+                return true;
+            }
+        }
+
+        optionProjection = UnprovenBattleProjection();
+        return false;
     }
 
     private static NetherRouteHpRule MapOptionHpRule(

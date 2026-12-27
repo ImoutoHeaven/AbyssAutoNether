@@ -37,6 +37,7 @@ internal sealed record NetherRouteHorizonStep(
     public bool IsTerminalBoss { get; init; }
     public int MinimumCombatEntryHpPermille { get; init; }
     public NetherRouteHpRule HpRule { get; init; } = NetherRouteHpRule.OrdinaryAllLivingSurvive;
+    public bool StartsBattleAfterSelection { get; init; }
 }
 
 internal sealed record NetherRouteHorizonSafetyInput(
@@ -197,6 +198,49 @@ internal sealed class NetherRouteHorizonSafetyPolicy
                 );
             }
 
+            if (step.StartsBattleAfterSelection && !requiresPostBattleReplan)
+            {
+                int[]? postEventHp = null;
+                string postEventHpFailure = string.Empty;
+                if (!TryApplyHp(step, hp, out postEventHp, out postEventHpFailure))
+                {
+                    return RejectWithState(
+                        step.NodeId,
+                        postEventHpFailure + ":" + step.NodeId,
+                        false,
+                        erosion,
+                        peak,
+                        minimumHp,
+                        audits
+                    );
+                }
+                if (!step.HasExactPreEntryHpEvidence)
+                {
+                    return RejectWithState(
+                        step.NodeId,
+                        "combat-preentry-hp-unavailable:" + step.NodeId,
+                        true,
+                        erosion,
+                        peak,
+                        minimumHp,
+                        audits
+                    );
+                }
+                if (step.MinimumCombatEntryHpPermille is < 0 or > 1000
+                    || postEventHp!.Where(value => value > 0)
+                        .Any(value => value < step.MinimumCombatEntryHpPermille))
+                {
+                    return RejectWithState(
+                        step.NodeId,
+                        "combat-preentry-hp-below-safety-floor:" + step.NodeId,
+                        false,
+                        erosion,
+                        peak,
+                        minimumHp,
+                        audits
+                    );
+                }
+            }
             int startErosion = erosion;
             int stepSoftLimit = isNether2
                 ? Math.Max(1, input.SoftErosionLimit - 1)
@@ -269,7 +313,7 @@ internal sealed class NetherRouteHorizonSafetyPolicy
             {
                 recoveryIndexes.Add(index);
             }
-            if (IsCombat(step.NodeType))
+            if (IsCombat(step.NodeType) || step.StartsBattleAfterSelection)
                 requiresPostBattleReplan = true;
         }
 

@@ -751,11 +751,13 @@ internal static class NetherEventProductionEvidenceBinding
                     || rows[0].Amount != reward.Amount)
                     return false;
             }
-            if (kind == NetherStrategyVisibleContentKind.Battle && rows[0].MasterRowId != effect.Amount)
-                return false;
             if (kind == NetherStrategyVisibleContentKind.Battle)
             {
                 NetherEventBattleEvidence? battle = option.BattleEvidence ?? effect.BattleEvidence;
+                if (rows[0].MapFloorMasterId <= 0
+                    || rows[0].MapFloorMasterId != effect.Amount
+                    || (battle != null && rows[0].MasterRowId != battle.BattleId))
+                    return false;
                 if (battle != null
                     && (rows[0].BattleStageId != battle.BattleStageId
                         || rows[0].BattleType != battle.BattleType
@@ -803,7 +805,7 @@ internal static class NetherEventProductionEvidenceBinding
 
         bool IsExactKnown(NetherEventBattleEvidence? evidence) =>
             evidence?.IsKnown == true
-            && evidence.BattleId == battleEffect.Amount;
+            && evidence.MatchesEventEffectParameter(battleEffect.Amount);
 
         if (IsExactKnown(projection?.Battle))
             return projection!.Battle;
@@ -1082,6 +1084,7 @@ internal static class NetherEventProductionEvidenceBinding
                 "event-battle-semantic-tier-unavailable-for-raw-type:" + exact.BattleType
             ) with
             {
+                MapFloorMasterId = exact.MapFloorMasterId,
                 BattleStageId = exact.BattleStageId,
                 BattleType = exact.BattleType,
                 CodeDropRatio = exact.CodeDropRatio,
@@ -1093,7 +1096,10 @@ internal static class NetherEventProductionEvidenceBinding
             exact.BattleType,
             exact.CodeDropRatio,
             exact.EventBattleTier
-        );
+        )
+        {
+            MapFloorMasterId = exact.MapFloorMasterId,
+        };
     }
 
 }

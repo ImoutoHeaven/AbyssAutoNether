@@ -725,6 +725,13 @@ internal sealed record NetherBattleProjectionPayload(
     /// minibosses return to Play; a segment Boss enters Sleep and the final Boss enters Clear.
     /// </summary>
     public NetherSessionStatus ExpectedSettlementStatus { get; init; } = NetherSessionStatus.Play;
+
+    /// <summary>
+    /// Exact event-battle master evidence bound when this payload originated from an event popup
+    /// option. Retained so post-stage portfolio refresh in battle ingress never synthesizes or
+    /// drops battle identity across multi-stage owned popups.
+    /// </summary>
+    public NetherEventBattleEvidence? EventBattleEvidence { get; init; }
 }
 
 /// <summary>

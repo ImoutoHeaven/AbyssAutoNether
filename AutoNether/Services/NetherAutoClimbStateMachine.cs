@@ -306,6 +306,32 @@ internal sealed class NetherAutoClimbStateMachine
         return true;
     }
 
+    /// <summary>
+    /// Reverts a pending floor transaction back to its original owner parent when an owned popup
+    /// invocation fails before dispatching a started/completed native task, preventing a dangling
+    /// BattleProjection or unexecuted popup stage from remaining on PendingAction.
+    /// </summary>
+    public bool TryRevertPendingFloorTransaction(
+        NetherPlannedAction expectedCurrent,
+        NetherPlannedAction originalOwnerParent
+    )
+    {
+        if (_pendingAction is not NetherPlannedAction pending
+            || !Equals(pending, expectedCurrent)
+            || originalOwnerParent.Kind != NetherActionKind.SelectFloor
+            || pending.Kind != NetherActionKind.SelectFloor
+            || pending.FloorId != originalOwnerParent.FloorId
+            || pending.FloorLevel != originalOwnerParent.FloorLevel
+            || pending.FloorIndex != originalOwnerParent.FloorIndex
+            || pending.ExpectedBeforeStatus != originalOwnerParent.ExpectedBeforeStatus)
+        {
+            return false;
+        }
+
+        _pendingAction = originalOwnerParent;
+        return true;
+    }
+
     private static bool IsAppendOnlyFloorPopupComposition(
         NetherPlannedAction pending,
         NetherPlannedAction composed
@@ -537,7 +563,7 @@ internal sealed class NetherAutoClimbStateMachine
     public bool BeginBattleSceneHandoff()
     {
         if (_pendingAction is not NetherPlannedAction action
-            || action.Kind != NetherActionKind.SelectFloor
+            || action.Kind is not (NetherActionKind.SelectFloor or NetherActionKind.SelectEventOption)
             || action.BattleProjection == null
             || action.ExpectedAfterStatus != NetherSessionStatus.Battle
             || Phase is not (

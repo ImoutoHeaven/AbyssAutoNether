@@ -37,7 +37,7 @@ Popup readiness is polled only while its owner remains current. Candidate-local 
 
 ### Typed semantic evidence
 
-`Plugin.Load()` supplies no semantic-provider factory. The controller can use a registered factory, and the bridge accepts its evidence only for the current snapshot fingerprint. The standalone build ships no native-backed provider; `MNetherFloorBattles.type` (`1/2/3`, matching `Project.Master.NetherFloorType`) resolves event battle tiers natively, while other non-native item/rank semantics without a typed provider remain unknown and their actions stop safely. Binding compatibility alone does not establish semantic completeness.
+`Plugin.Load()` supplies no semantic-provider factory. The controller can use a registered factory, and the bridge accepts its evidence only for the current snapshot fingerprint. The standalone build ships no native-backed provider; `MNetherFloorBattles.type` (`1/2/3`, matching `Project.Master.NetherFloorType`) resolves event battle tiers natively, and `NetherBattleRouteProjectionBuilder.BuildEventBattle` proves standalone `target_type=8` event-battle options in both `Nether1` and `Nether2` from `ActiveCodeErosion`, post-event HP, combat-entry HP floor, and post-battle erosion bounds (with popup-parent battle ingress), while other non-native item/rank semantics without a typed provider remain unknown and their actions stop safely. Binding compatibility alone does not establish semantic completeness.
 
 ## Battle tasks and settings
 

@@ -22,11 +22,19 @@ internal sealed record NetherEventBattleEvidence(
     NetherEventBattleTier SemanticTier
 )
 {
+    public long MapFloorMasterId { get; init; }
+
     public bool IsKnown => BattleId > 0
+        && MapFloorMasterId > 0
         && BattleStageId > 0
         && BattleType >= 0
         && CodeDropRatio >= 0
         && SemanticTier != NetherEventBattleTier.Unknown;
+
+    public bool MatchesEventEffectParameter(int effectAmount) =>
+        effectAmount > 0
+        && MapFloorMasterId > 0
+        && MapFloorMasterId == effectAmount;
 
     public string UnknownReason { get; init; } = string.Empty;
 
@@ -222,7 +230,8 @@ internal sealed record NetherEventCommitment(
             && expected.BattleType == actual.BattleType
             && expected.CodeDropRatio == actual.CodeDropRatio
             && expected.SemanticTier == actual.SemanticTier
-            && expected.UnknownReason == actual.UnknownReason;
+            && expected.UnknownReason == actual.UnknownReason
+            && expected.MapFloorMasterId == actual.MapFloorMasterId;
 
     private static bool EvidenceMatches(
         NetherEventRewardEvidence? expected,
@@ -1578,7 +1587,7 @@ internal sealed class NetherEventPolicy
         NetherEventBattleEvidence? battleEvidence = option.BattleEvidence;
         if (battleEvidence?.IsKnown != true
             && battleEffect?.BattleEvidence?.IsKnown == true
-            && battleEffect.BattleEvidence.BattleId == battleEffect.Amount)
+            && battleEffect.BattleEvidence.MatchesEventEffectParameter(battleEffect.Amount))
         {
             // Runtime mapping keeps a non-null raw BattleEvidence.Unknown record. A precise
             // option projection may replace only that unknown record; an identity mismatch stays

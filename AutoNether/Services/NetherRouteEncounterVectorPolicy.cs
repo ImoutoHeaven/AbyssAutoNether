@@ -613,12 +613,11 @@ internal static class NetherRouteEncounterVectorPolicy
     )
     {
         if (!TryGetCapturedInteractivePreEntry(snapshot, context, floor.NodeId, out NetherRuntimeInteractivePreEntryCaptureResult capture)
-            || context.InteractivePreEntry?.TypedSemanticProvider == null
             || capture.Input == null)
         {
             return false;
         }
-        NetherRuntimeInteractivePreEntryInputsResult interactive = context.InteractivePreEntry;
+        NetherRuntimeInteractivePreEntryInputsResult? interactive = context.InteractivePreEntry;
 
         NetherInteractiveFloorPreEntrySafetyInput input = capture.Input;
         if (input.FloorNodeId != floor.NodeId
@@ -642,6 +641,25 @@ internal static class NetherRouteEncounterVectorPolicy
             return false;
         }
 
+        if (capture.Safety?.OptionProjectionByKey != null
+            && capture.Safety.OptionProjectionByKey.TryGetValue(
+                new NetherInteractiveEventOptionKey(selected.EventId, selected.EventPartId, selected.OptionNumber),
+                out NetherInteractiveOptionProjection? projection
+            )
+            && projection is { IsKnown: true, HasRouteSafetyEvidence: true, RouteSafetyAllowed: true, StartsBattleAfterSelection: true }
+            && projection.Battle is { IsKnown: true } provenBattle
+            && provenBattle.BattleId == battle.BattleId
+            && provenBattle.MapFloorMasterId > 0
+            && provenBattle.MapFloorMasterId == battle.MapFloorMasterId
+            && provenBattle.SemanticTier == battle.SemanticTier
+            && input.ActiveCodeErosion is { ErosionProjectionKnown: true } code
+            && !string.IsNullOrEmpty(code.CodeHash))
+        {
+            return true;
+        }
+
+        if (interactive?.TypedSemanticProvider == null)
+            return false;
         NetherStrategyTypedSemanticProviderEvidence? inputProvider = input.TypedSemanticProvider;
         if (inputProvider == null
             || !ProvidersEquivalent(inputProvider, interactive.TypedSemanticProvider))
@@ -835,7 +853,10 @@ internal static class NetherRouteEncounterVectorPolicy
                     battle.BattleType,
                     battle.CodeDropRatio,
                     battle.EventBattleTier
-                ),
+                )
+                {
+                    MapFloorMasterId = battle.MapFloorMasterId,
+                },
             };
         }
         else if (evidence.EffectKind == NetherEffectKind.Item)

@@ -844,4 +844,127 @@ public class NetherInteractiveFloorPreEntrySafetyTests
         ContentId: contentId,
         Amount: amount
     );
+
+    [Fact]
+    public void EventBattle_WithActiveCodeErosion_SafeBattleIsSelectedWithPostBattleBounds()
+    {
+        var activeCodeErosion = new NetherActiveCodeErosionProjection
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "codes:safe-battle",
+            ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            OptionalCategoryErosionEffects = Array.Empty<NetherCodeEffect>(),
+        };
+        var input = new NetherInteractiveFloorPreEntrySafetyInput(
+            FloorKind: NetherFloorNodeType.Event,
+            FloorMasterId: 900,
+            MapFloorRows: [new NetherFloorMasterBoundsRow(900, 0, 0)],
+            EventRows: [Event(1001, 2001)],
+            EventPartRows: [Part(2001, targetType1: 8, parameter1: 793)],
+            CurrentErosion: 30,
+            ActiveHpPermille: [700],
+            CurrentNetherGold: 100,
+            CurrentTreasureKeys: 0,
+            Settings: new NetherAutoClimbSettings
+            {
+                SoftErosionLimit = 90,
+                MinimumCharacterHpPermille = 300,
+            }
+        )
+        {
+            FloorNodeId = 9001,
+            BattleRows = [new NetherStrategyBattleMasterRow(312, 793, 1, 9101, 100)],
+            ActiveCodeErosion = activeCodeErosion,
+        };
+
+        NetherInteractiveFloorPreEntrySafetyResult result = new NetherInteractiveFloorPreEntrySafety().Evaluate(input);
+
+        Assert.True(result.IsSafe);
+        NetherInteractiveOptionProjection selected = Assert.Single(result.SafeOptionProjectionByEventId!.Values);
+        Assert.True(selected.StartsBattleAfterSelection);
+        Assert.Equal(35, selected.PostBattleMinimumErosion);
+        Assert.Equal(35, selected.PostBattleMaximumErosion);
+        Assert.Equal(312, selected.Battle?.BattleId);
+        Assert.Equal(793, selected.Battle?.MapFloorMasterId);
+    }
+
+    [Fact]
+    public void EventBattle_WithActiveCodeErosion_UnsafeErosionFallsBackToSafeSibling()
+    {
+        var activeCodeErosion = new NetherActiveCodeErosionProjection
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "codes:unsafe-erosion",
+            ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            OptionalCategoryErosionEffects = Array.Empty<NetherCodeEffect>(),
+        };
+        var input = new NetherInteractiveFloorPreEntrySafetyInput(
+            FloorKind: NetherFloorNodeType.Event,
+            FloorMasterId: 900,
+            MapFloorRows: [new NetherFloorMasterBoundsRow(900, 0, 0)],
+            EventRows: [Event(1002, 2002, 2003)],
+            EventPartRows:
+            [
+                Part(2002, targetType1: 8, parameter1: 793),
+                Part(2003, targetType1: 0, parameter1: 0),
+            ],
+            CurrentErosion: 86,
+            ActiveHpPermille: [700],
+            CurrentNetherGold: 100,
+            CurrentTreasureKeys: 0,
+            Settings: new NetherAutoClimbSettings
+            {
+                SoftErosionLimit = 90,
+                MinimumCharacterHpPermille = 300,
+            }
+        )
+        {
+            FloorNodeId = 9002,
+            BattleRows = [new NetherStrategyBattleMasterRow(312, 793, 1, 9101, 100)],
+            ActiveCodeErosion = activeCodeErosion,
+        };
+
+        NetherInteractiveFloorPreEntrySafetyResult result = new NetherInteractiveFloorPreEntrySafety().Evaluate(input);
+
+        Assert.True(result.IsSafe);
+        NetherInteractiveOptionProjection selected = Assert.Single(result.SafeOptionProjectionByEventId!.Values);
+        Assert.Equal(2, selected.OptionNumber);
+        Assert.False(selected.StartsBattleAfterSelection);
+    }
+
+    [Fact]
+    public void EventBattle_WithoutActiveCodeErosion_FallsBackToSafeSibling()
+    {
+        var input = new NetherInteractiveFloorPreEntrySafetyInput(
+            FloorKind: NetherFloorNodeType.Event,
+            FloorMasterId: 900,
+            MapFloorRows: [new NetherFloorMasterBoundsRow(900, 0, 0)],
+            EventRows: [Event(1003, 2004, 2005)],
+            EventPartRows:
+            [
+                Part(2004, targetType1: 8, parameter1: 793),
+                Part(2005, targetType1: 0, parameter1: 0),
+            ],
+            CurrentErosion: 30,
+            ActiveHpPermille: [700],
+            CurrentNetherGold: 100,
+            CurrentTreasureKeys: 0,
+            Settings: new NetherAutoClimbSettings
+            {
+                SoftErosionLimit = 90,
+                MinimumCharacterHpPermille = 300,
+            }
+        )
+        {
+            FloorNodeId = 9003,
+            BattleRows = [new NetherStrategyBattleMasterRow(312, 793, 1, 9101, 100)],
+        };
+
+        NetherInteractiveFloorPreEntrySafetyResult result = new NetherInteractiveFloorPreEntrySafety().Evaluate(input);
+
+        Assert.True(result.IsSafe);
+        NetherInteractiveOptionProjection selected = Assert.Single(result.SafeOptionProjectionByEventId!.Values);
+        Assert.Equal(2, selected.OptionNumber);
+        Assert.False(selected.StartsBattleAfterSelection);
+    }
 }

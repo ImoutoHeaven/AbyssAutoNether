@@ -79,6 +79,31 @@ internal sealed class NetherTransitionSnapshotCache
             _battleResultCharacters = null;
     }
 
+    public bool ObservePreBattleCharacters(
+        long netherId,
+        long mapId,
+        IReadOnlyList<NetherCharacterState>? characters
+    )
+    {
+        if (!TryValidateCharacters(characters, out NetherCharacterState[]? copied))
+            return false;
+        lock (_gate)
+        {
+            if (_lastFullSnapshot == null
+                || _lastFullSnapshot.NetherId != netherId
+                || _lastFullSnapshot.MapId != mapId)
+            {
+                return false;
+            }
+            _lastFullSnapshot = _lastFullSnapshot with
+            {
+                Characters = copied!,
+                CharacterHpHash = CreateCharacterHash(copied!),
+            };
+            return true;
+        }
+    }
+
     public bool ObserveBattleResultCharacters(IReadOnlyList<NetherCharacterState>? characters)
     {
         if (!TryValidateCharacters(characters, out NetherCharacterState[]? copied))

@@ -345,6 +345,7 @@ internal static class NetherPopupDispatchPolicy
                         eventStrategyEvidence,
                         alternateModifiers
                     ),
+                    snapshot,
                     popup.TargetCharacterId,
                     popup.ExpectedEventCommitment,
                     popup.ExpectedEventCommitments,
@@ -364,6 +365,7 @@ internal static class NetherPopupDispatchPolicy
                     popup.RequireCompleteRecoveryBranchSafety,
                     alternateModifiers
                 ),
+                snapshot,
                 0,
                 popup.ExpectedEventCommitment,
                 popup.ExpectedEventCommitments,
@@ -374,6 +376,7 @@ internal static class NetherPopupDispatchPolicy
             ),
             NetherRuntimePopupKind.Treasure => FromEventDecision(
                 EventPolicy.DecideTreasure(snapshot, popup.Options, settings, modifiers, alternateModifiers),
+                snapshot,
                 0,
                 popup.ExpectedEventCommitment,
                 popup.ExpectedEventCommitments,
@@ -457,6 +460,7 @@ internal static class NetherPopupDispatchPolicy
 
     private static NetherPopupDispatchDecision FromEventDecision(
         NetherEventDecision decision,
+        NetherSnapshot snapshot,
         long presentationCharacterId,
         NetherEventCommitment? expectedCommitment,
         IReadOnlyDictionary<NetherEventCommitmentKey, NetherEventCommitment>? expectedCommitments,
@@ -526,6 +530,11 @@ internal static class NetherPopupDispatchPolicy
             Kind = NetherPopupDispatchKind.NativeAction,
             Action = new NetherPlannedAction(NetherActionKind.SelectEventOption)
             {
+                FloorId = decision.Commitment?.FloorId > 0 ? decision.Commitment.FloorId : snapshot.CurrentFloorId,
+                ExpectedBeforeStatus = snapshot.Status,
+                ExpectedAfterStatus = decision.StartsBattleAfterSelection
+                    ? NetherSessionStatus.Battle
+                    : NetherSessionStatus.Play,
                 OptionNumber = decision.OptionNumber,
                 CodeId = decision.ReplacementCodeId,
                 TargetCharacterId = presentationCharacterId,

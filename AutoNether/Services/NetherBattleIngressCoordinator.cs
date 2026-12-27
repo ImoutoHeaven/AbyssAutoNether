@@ -67,20 +67,76 @@ internal sealed class NetherBattleIngressCoordinator
 
     public bool IsActive => _action != null;
 
+    private static bool HasBattleEffect(System.Collections.Generic.IReadOnlyList<NetherEffect>? effects)
+    {
+        if (effects == null)
+            return false;
+        foreach (NetherEffect effect in effects)
+        {
+            if (NetherEventNativeMapping.IsBattleTargetKind(effect.Kind))
+                return true;
+        }
+        return false;
+    }
+
     public bool Begin(NetherPlannedAction action, NetherSnapshot before)
     {
         NetherBattleProjectionPayload? projection = action.BattleProjection;
         if (_action != null
             || before == null
-            || action.Kind != NetherActionKind.SelectFloor
-            || action.FloorId <= 0
-            || action.ExpectedBeforeStatus != NetherSessionStatus.Play
-            || action.ExpectedAfterStatus != NetherSessionStatus.Battle
-            || before.Status != NetherSessionStatus.Play
             || projection == null
             || projection.MapId != before.MapId
-            || projection.FloorId != action.FloorId
             || string.IsNullOrEmpty(projection.ProjectionIdentity))
+        {
+            return false;
+        }
+
+        if (action.Kind == NetherActionKind.SelectFloor)
+        {
+            int stageCount = action.OwnedPopupStages?.Count ?? 0;
+            bool validFloorBase = action.FloorId > 0
+                && action.ExpectedBeforeStatus == NetherSessionStatus.Play
+                && action.ExpectedAfterStatus == NetherSessionStatus.Battle
+                && before.Status == NetherSessionStatus.Play
+                && projection.FloorId == action.FloorId;
+            if (!validFloorBase)
+                return false;
+
+            if (stageCount > 0)
+            {
+                bool hasBattleEventStage = false;
+                foreach (NetherFloorPopupStage stage in action.OwnedPopupStages!)
+                {
+                    if (stage != null
+                        && stage.ActionKind == NetherActionKind.SelectEventOption
+                        && HasBattleEffect(stage.ExpectedEffects))
+                    {
+                        hasBattleEventStage = true;
+                        break;
+                    }
+                }
+
+                if (!NetherFloorActionTransactionComposer.IsCompleteForParentTerminal(action)
+                    || !hasBattleEventStage)
+                {
+                    return false;
+                }
+            }
+        }
+        else if (action.Kind == NetherActionKind.SelectEventOption)
+        {
+            long targetFloorId = action.FloorId > 0 ? action.FloorId : before.CurrentFloorId;
+            if (before.Status is not (NetherSessionStatus.Play or NetherSessionStatus.Wait)
+                || action.ExpectedBeforeStatus != before.Status
+                || action.ExpectedAfterStatus != NetherSessionStatus.Battle
+                || !HasBattleEffect(action.ExpectedEffects)
+                || targetFloorId <= 0
+                || projection.FloorId != targetFloorId)
+            {
+                return false;
+            }
+        }
+        else
         {
             return false;
         }
@@ -151,11 +207,12 @@ internal sealed class NetherBattleIngressCoordinator
         }
 
         NetherSnapshot after = refresh.Snapshot;
+        long expectedFloorId = action.FloorId > 0 ? action.FloorId : action.BattleProjection!.FloorId;
         NetherActionOutcome outcome = NetherActionReconcilePolicy.Evaluate(action, _before, after);
         if (outcome != NetherActionOutcome.Applied
             || after.Status != NetherSessionStatus.Battle
             || after.MapId != action.BattleProjection!.MapId
-            || after.CurrentFloorId != action.FloorId)
+            || after.CurrentFloorId != expectedFloorId)
         {
             return Terminate(
                 NetherBattleIngressStepKind.WrongTarget,

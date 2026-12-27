@@ -41,6 +41,11 @@ internal sealed record NetherRouteSafetyFloorInput(
     /// of the two narrow group-survival exceptions.
     /// </summary>
     public NetherRouteHpRule HpRule { get; init; } = NetherRouteHpRule.OrdinaryAllLivingSurvive;
+
+    /// <summary>
+    /// True when the selected option on this interactive floor initiates a battle after selection.
+    /// </summary>
+    public bool StartsBattleAfterSelection { get; init; }
 }
 
 /// <summary>
@@ -286,7 +291,7 @@ internal sealed class NetherRouteSafetyContextBuilder
             {
                 IsOutcomeCertain = floor.SafeCodeOpportunity.HasValue
                     && evaluation.AllInputsKnown
-                    && (floor.ProjectedHpDelta.HasValue || IsCombat(floor.ServerNode.NodeType)),
+                    && (floor.ProjectedHpDelta.HasValue || IsCombat(floor.ServerNode.NodeType) || floor.StartsBattleAfterSelection),
                 HasExactPreEntryHpEvidence = floor.HasExactPreEntryHpEvidence
                     && evaluation.CurrentHpPermille != null
                     && evaluation.CurrentHpPermille.Count > 0,
@@ -296,6 +301,7 @@ internal sealed class NetherRouteSafetyContextBuilder
                     && path[^1] == nodeId,
                 MinimumCombatEntryHpPermille = evaluation.MinimumHpPermille,
                 HpRule = floor.HpRule,
+                StartsBattleAfterSelection = floor.StartsBattleAfterSelection,
             });
         }
         return _horizonPolicy.Evaluate(new NetherRouteHorizonSafetyInput(

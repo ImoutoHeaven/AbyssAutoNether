@@ -3914,11 +3914,35 @@ public class NetherAutoClimbControllerEndToEndTests
             CodeHash = "code:30024",
             MapHash = "event-code-battle-terminal",
         };
+        NetherEffect[] composedEventEffects =
+        [
+            new(NetherEffectKind.NetherGoldGain, 5),
+            new(NetherEffectKind.AbyssCodeOffer, 1),
+            new(NetherEffectKind.Battle, 793),
+        ];
+        var composedBattle = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var composedCommitment = new NetherEventCommitment(700, 7001, 1, composedEventEffects, 20, 0)
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = composedBattle,
+            ProjectedNetherGold = 15,
+            ProjectedTreasureKeys = 1,
+        };
         var bridge = new ScriptedRuntimeBridge
         {
             CurrentSnapshot = routeStart,
             FloorSelectionDispatchSnapshot = popupWait,
             OwnedPopupAfterSnapshot = afterEvent,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
             OwnedPopup = new NetherRuntimePopupContext
             {
                 Kind = NetherRuntimePopupKind.Event,
@@ -3926,14 +3950,24 @@ public class NetherAutoClimbControllerEndToEndTests
                 OwnerGeneration = 1,
                 Sequence = 1,
                 RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 2,
+                NodeId = 2,
+                ExpectedEventCommitment = composedCommitment,
                 Options = new[]
                 {
-                    new NetherEventOption(1, new NetherEffect[]
+                    new NetherEventOption(1, composedEventEffects)
                     {
-                        new(NetherEffectKind.NetherGoldGain, 5),
-                        new(NetherEffectKind.AbyssCodeOffer, 1),
-                        new(NetherEffectKind.Battle, 0),
-                    }),
+                        EventId = 700,
+                        EventPartId = 7001,
+                        FloorId = 2,
+                        NodeId = 2,
+                        RequiresExactBinding = true,
+                        BattleEvidence = composedBattle,
+                        ProjectedErosion = 20,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = 15,
+                        ProjectedTreasureKeys = 1,
+                    },
                 },
             },
             CodeCandidates = SafeCodeCandidates(30024),
@@ -3974,7 +4008,7 @@ public class NetherAutoClimbControllerEndToEndTests
             // Reconcile establishes the authoritative Battle state; the next frame is the
             // separate battle-lifecycle boundary.  The composition contract must not infer
             // either a Play terminal or a second child mutation while doing so.
-            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattle, NetherAutoClimbController.Phase);
             Assert.Equal(NetherSessionStatus.Battle, bridge.CurrentSnapshot.Status);
             Assert.Equal(1, bridge.FloorParentTerminalCount);
             Assert.Equal(1, bridge.GetOnlyBeginCount);
@@ -5256,6 +5290,1026 @@ public class NetherAutoClimbControllerEndToEndTests
         }
     }
 
+    [Theory]
+    [InlineData((int)NetherRunKind.Nether1, 5, 5)]
+    [InlineData((int)NetherRunKind.Nether2, 5, 5)]
+    public void Production_controller_drives_event_battle_ingress_and_settlement_without_leaking_calibration(
+        int runKindRaw,
+        int floorErosion,
+        int expectedBattleErosion
+    )
+    {
+        NetherRunKind runKind = (NetherRunKind)runKindRaw;
+        NetherSnapshot routeStart = ScriptedRuntimeBridge.InteractiveRouteSnapshot(
+            NetherSessionStatus.Play,
+            floorId: 1,
+            gold: 10
+        ) with
+        {
+            RunKind = runKind,
+            MasterMaxFloorLevel = runKind == NetherRunKind.Nether2 ? 30 : 130,
+            MaxFloorLevel = runKind == NetherRunKind.Nether2 ? 30 : 130,
+            AuthoritativeBossFloorLevels = runKind == NetherRunKind.Nether2
+                ? [3, 10, 20, 30]
+                : [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130],
+            DifficultyLevel = runKind == NetherRunKind.Nether2 ? 1 : 0,
+            DifficultyErosionBonus = runKind == NetherRunKind.Nether2 ? 5 : 0,
+            AvailableDifficultyLevels = runKind == NetherRunKind.Nether2 ? [1] : Array.Empty<int>(),
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+        };
+        NetherSnapshot popupWait = routeStart with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            MapHash = "event-battle-wait",
+        };
+        NetherSnapshot battleEntered = routeStart with
+        {
+            Status = NetherSessionStatus.Battle,
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+            MapHash = "event-battle-active",
+        };
+        NetherSnapshot settled = routeStart with
+        {
+            Status = NetherSessionStatus.Play,
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            ErosionPoint = expectedBattleErosion,
+            MaxErosionPoint = expectedBattleErosion,
+            MapHash = "event-battle-settled",
+        };
+        NetherEffect[] battleEffects = [new NetherEffect(NetherEffectKind.Battle, 793)];
+        var battleEvidence = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var battleCommitment = new NetherEventCommitment(701, 7011, 1, battleEffects, 0, 0)
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = battleEvidence,
+            ProjectedNetherGold = 10,
+            ProjectedTreasureKeys = 1,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = routeStart,
+            FloorSelectionDispatchSnapshot = popupWait,
+            OwnedPopupAfterSnapshot = battleEntered,
+            BattleSettlementSnapshotOverride = settled,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            OwnedPopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.SelectFloor,
+                OwnerGeneration = 1,
+                Sequence = 1,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 2,
+                NodeId = 2,
+                ExpectedEventCommitment = battleCommitment,
+                Options = new[]
+                {
+                    new NetherEventOption(1, battleEffects)
+                    {
+                        EventId = 701,
+                        EventPartId = 7011,
+                        FloorId = 2,
+                        NodeId = 2,
+                        RequiresExactBinding = true,
+                        BattleEvidence = battleEvidence,
+                        ProjectedErosion = 0,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = 10,
+                        ProjectedTreasureKeys = 1,
+                    },
+                },
+            },
+            RouteSafetyOverride = ScriptedRuntimeBridge.InteractiveRouteSafety(),
+            InteractivePreEntryFactory = (snapshot, settings) =>
+            {
+                if (snapshot.RunKind != NetherRunKind.Nether2)
+                    return ScriptedRuntimeBridge.InteractivePreEntry(snapshot, settings);
+                var input = new NetherInteractiveFloorPreEntrySafetyInput(
+                    NetherFloorNodeType.Event,
+                    FloorMasterId: 2,
+                    MapFloorRows: new[] { new NetherFloorMasterBoundsRow(2, 0, 0) },
+                    EventRows: new[] { new NetherFloorEventMasterRow(42, 2, 1, 1001, 0, 0, 0) },
+                    EventPartRows: new[]
+                    {
+                        new NetherFloorEventPartMasterRow(1001, 0, 0, 0, 0, 0, 0, 165, 1, 1),
+                    },
+                    CurrentErosion: snapshot.ErosionPoint,
+                    ActiveHpPermille: new[] { 500 },
+                    CurrentNetherGold: snapshot.NetherGold,
+                    CurrentTreasureKeys: snapshot.TreasureKeyCount,
+                    Settings: settings
+                )
+                {
+                    RunKind = NetherRunKind.Nether2,
+                    DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
+                };
+                NetherInteractiveFloorPreEntrySafetyResult safety =
+                    new NetherInteractiveFloorPreEntrySafety().Evaluate(input);
+                return ScriptedRuntimeBridge.MergeInteractiveCapture(snapshot, settings, 2, input, safety);
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectFloor(Event) parent.
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                "after-select-floor:" + NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            NetherAutoClimbController.Update(); // Owned Event popup -> SelectEventOption(Battle).
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                "after-owned-popup:" + NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.Equal(new[] { NetherActionKind.SelectEventOption }, bridge.OwnedPopupActions.Select(a => a.Kind));
+            Assert.True(bridge.BattleStartExpectCount >= 1);
+
+            bridge.FloorSelectionDispatchSnapshot = battleEntered;
+            NetherAutoClimbController.Update(); // Parent terminal -> BattleIngress.
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattleSceneHandoff, NetherAutoClimbController.Phase);
+
+            // Simulate FloorSelection teardown before battle ingress completes.
+            bridge.HasRegisteredFloorSelection = false;
+            NetherAutoClimbController.OnNetherFloorSelectionTerminated();
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattleSceneHandoff, NetherAutoClimbController.Phase);
+
+            Pump(8); // BattleStart completed -> GET reconcile -> Entered -> BeginBattleWait -> BattleSettlement.
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.NotEqual(NetherPauseReason.BattleProjectionDrift, NetherAutoClimbController.PauseReason);
+            Assert.NotEqual(NetherPauseReason.ErosionDrift, NetherAutoClimbController.PauseReason);
+            Assert.Equal(floorErosion, settled.ErosionPoint);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_drives_pre_battle_code_offer_then_battle_ingress_and_settlement()
+    {
+        NetherCodeState acquiredCode = NetherCodeRuntimeSemanticMapper.MapState(
+            codeId: 30024,
+            rawCategory: (int)NetherCodeCategory.ErosionResistance,
+            effectType: 1,
+            effectParameter1: 100006,
+            effectParameter2: 1,
+            effectParameter3: 0,
+            rarity: 1,
+            power: 0,
+            possessionAmount: 1
+        );
+        NetherSnapshot routeStart = ScriptedRuntimeBridge.InteractiveRouteSnapshot(
+            NetherSessionStatus.Play,
+            floorId: 1,
+            gold: 10
+        ) with
+        {
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+        };
+        NetherSnapshot popupWait = routeStart with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            MapHash = "event-code-battle-wait",
+        };
+        NetherSnapshot afterEventCodePending = popupWait with
+        {
+            MapHash = "event-code-battle-code-pending",
+        };
+        NetherSnapshot afterCodeBattle = routeStart with
+        {
+            Status = NetherSessionStatus.Battle,
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+            Codes = new[] { acquiredCode },
+            CodeHash = NetherTransitionSnapshotCache.CreateCodeHash(new[] { acquiredCode }),
+            MapHash = "event-code-battle-active",
+        };
+        NetherSnapshot settled = afterCodeBattle with
+        {
+            Status = NetherSessionStatus.Play,
+            ErosionPoint = 5,
+            MaxErosionPoint = 5,
+            MapHash = "event-code-battle-settled",
+        };
+        NetherEffect[] codeBattleEffects =
+        [
+            new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1),
+            new NetherEffect(NetherEffectKind.Battle, 793),
+        ];
+        var codeBattleEvidence = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var codeBattleCommitment = new NetherEventCommitment(702, 7021, 1, codeBattleEffects, 0, 0)
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = codeBattleEvidence,
+            ProjectedNetherGold = 10,
+            ProjectedTreasureKeys = 1,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = routeStart,
+            FloorSelectionDispatchSnapshot = popupWait,
+            OwnedPopupAfterSnapshot = afterEventCodePending,
+            BattleSettlementSnapshotOverride = settled,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            OwnedPopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.SelectFloor,
+                OwnerGeneration = 1,
+                Sequence = 1,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 2,
+                NodeId = 2,
+                ExpectedEventCommitment = codeBattleCommitment,
+                Options = new[]
+                {
+                    new NetherEventOption(1, codeBattleEffects)
+                    {
+                        EventId = 702,
+                        EventPartId = 7021,
+                        FloorId = 2,
+                        NodeId = 2,
+                        RequiresExactBinding = true,
+                        BattleEvidence = codeBattleEvidence,
+                        ProjectedErosion = 0,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = 10,
+                        ProjectedTreasureKeys = 1,
+                    },
+                },
+            },
+            CodeCandidates = new NetherRuntimeCodeCandidatesResult(
+                new[]
+                {
+                    NetherCodeRuntimeSemanticMapper.MapCandidate(
+                        codeId: 30024,
+                        rawCategory: (int)NetherCodeCategory.ErosionResistance,
+                        effectType: 1,
+                        effectParameter1: 100006,
+                        effectParameter2: 1,
+                        effectParameter3: 0,
+                        rarity: 1,
+                        power: 0
+                    ),
+                },
+                IsMasterComplete: true,
+                Detail: string.Empty
+            ),
+            RouteSafetyOverride = ScriptedRuntimeBridge.InteractiveRouteSafety(),
+            InteractivePreEntryFactory = (snapshot, settings) => ScriptedRuntimeBridge.InteractivePreEntry(snapshot, settings),
+        };
+        bridge.EnqueueOwnedPopup(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOffer,
+                OwnerAction = NetherActionKind.SelectFloor,
+                OwnerGeneration = 1,
+                Sequence = 2,
+            },
+            afterCodeBattle
+        );
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectFloor parent.
+            NetherAutoClimbController.Update(); // Event child -> CodeOffer opened.
+            Assert.Equal(new[] { NetherActionKind.SelectEventOption }, bridge.OwnedPopupActions.Select(a => a.Kind));
+            Assert.True(bridge.BattleStartExpectCount >= 1);
+
+            bridge.FloorSelectionDispatchSnapshot = afterCodeBattle;
+            bridge.ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "code:30024",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            };
+            NetherAutoClimbController.Update(); // CodeOffer child -> SelectCode.
+            Assert.Equal(
+                new[] { NetherActionKind.SelectEventOption, NetherActionKind.SelectCode },
+                bridge.OwnedPopupActions.Select(a => a.Kind)
+            );
+
+            NetherAutoClimbController.Update(); // Parent terminal -> BattleIngress.
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattleSceneHandoff, NetherAutoClimbController.Phase);
+
+            Pump(4); // BattleStart -> GET reconcile (with refreshed post-stage code hash) -> BeginBattleWait.
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_preserves_stage1_when_stage2_owned_popup_fails_invoke()
+    {
+        NetherSnapshot routeStart = ScriptedRuntimeBridge.InteractiveRouteSnapshot(
+            NetherSessionStatus.Play,
+            floorId: 1,
+            gold: 10
+        ) with
+        {
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+            MapHash = "stage2-revert-start",
+        };
+        NetherSnapshot popupWait = routeStart with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            MapHash = "stage2-revert-wait",
+        };
+        NetherSnapshot afterEventCodePending = popupWait with
+        {
+            MapHash = "stage2-revert-code-pending",
+        };
+        var battleEvidence = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        NetherEffect[] codeBattleEffects =
+        [
+            new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1),
+            new NetherEffect(NetherEffectKind.Battle, 793),
+        ];
+        var codeBattleCommitment = new NetherEventCommitment(703, 7031, 1, codeBattleEffects, 0, 0)
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = battleEvidence,
+            ProjectedNetherGold = 10,
+            ProjectedTreasureKeys = 1,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = routeStart,
+            FloorSelectionDispatchSnapshot = popupWait,
+            OwnedPopupAfterSnapshot = afterEventCodePending,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+                OptionalCategoryErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            OwnedPopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.SelectFloor,
+                OwnerGeneration = 1,
+                Sequence = 1,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 2,
+                NodeId = 2,
+                ExpectedEventCommitment = codeBattleCommitment,
+                Options = new[]
+                {
+                    new NetherEventOption(1, codeBattleEffects)
+                    {
+                        EventId = 703,
+                        EventPartId = 7031,
+                        FloorId = 2,
+                        NodeId = 2,
+                        RequiresExactBinding = true,
+                        BattleEvidence = battleEvidence,
+                        ProjectedErosion = 0,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = 10,
+                        ProjectedTreasureKeys = 1,
+                    },
+                },
+            },
+            CodeCandidates = new NetherRuntimeCodeCandidatesResult(
+                new[]
+                {
+                    NetherCodeRuntimeSemanticMapper.MapCandidate(
+                        codeId: 30024,
+                        rawCategory: (int)NetherCodeCategory.ErosionResistance,
+                        effectType: 1,
+                        effectParameter1: 100006,
+                        effectParameter2: 1,
+                        effectParameter3: 0,
+                        rarity: 1,
+                        power: 0
+                    ),
+                },
+                IsMasterComplete: true,
+                Detail: string.Empty
+            ),
+            RouteSafetyOverride = ScriptedRuntimeBridge.InteractiveRouteSafety(),
+            InteractivePreEntryFactory = (snapshot, settings) => ScriptedRuntimeBridge.InteractivePreEntry(snapshot, settings),
+            OwnedPopupResultOverride = (callIndex, action) =>
+                callIndex == 2 && action.Kind == NetherActionKind.SelectCode
+                    ? NetherNativeActionResult.BindingUnavailable("scripted-stage2-fail")
+                    : null,
+        };
+        bridge.EnqueueOwnedPopup(
+            new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.CodeOffer,
+                OwnerAction = NetherActionKind.SelectFloor,
+                OwnerGeneration = 1,
+                Sequence = 2,
+            },
+            afterEventCodePending
+        );
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectFloor parent.
+            NetherAutoClimbController.Update(); // Stage 1 Event(AbyssCodeOffer + Battle) commits.
+            Assert.Equal(new[] { NetherActionKind.SelectEventOption }, bridge.OwnedPopupActions.Select(a => a.Kind));
+            Assert.True(bridge.BattleStartExpectCount >= 1);
+
+            NetherAutoClimbController.Update(); // Stage 2 CodeOffer InvokeOwnedPopup fails -> reverts to settlement.
+            var stateField = typeof(NetherAutoClimbController).GetField(
+                "State",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+            )!;
+            var state = (NetherAutoClimbStateMachine)stateField.GetValue(null)!;
+            Assert.NotNull(state.PendingAction);
+            NetherPlannedAction pending = state.PendingAction!.Value;
+            Assert.Single(pending.OwnedPopupStages!);
+            Assert.Equal(NetherRuntimePopupKind.Event, pending.OwnedPopupStages![0].PopupKind);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_drives_recovered_wait_event_battle_into_ingress_and_settlement()
+    {
+        NetherSnapshot waitSnapshot = new ScriptedRuntimeBridge().WaitForInteractivePopup with
+        {
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            NetherGold = 10,
+            TreasureKeyCount = 1,
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+            MapHash = "recovered-wait-event-battle",
+        };
+        NetherSnapshot battleEntered = waitSnapshot with
+        {
+            Status = NetherSessionStatus.Battle,
+            MapHash = "recovered-wait-event-battle-active",
+        };
+        NetherSnapshot settled = waitSnapshot with
+        {
+            Status = NetherSessionStatus.Play,
+            ErosionPoint = 5,
+            MaxErosionPoint = 5,
+            MapHash = "recovered-wait-event-battle-settled",
+        };
+        NetherEffect[] recoveredEffects = [new NetherEffect(NetherEffectKind.Battle, 793)];
+        var recoveredBattle = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var recoveredCommitment = new NetherEventCommitment(703, 7031, 1, recoveredEffects, 0, 0)
+        {
+            FloorId = waitSnapshot.CurrentFloorId,
+            NodeId = waitSnapshot.CurrentNodeId,
+            Battle = recoveredBattle,
+            ProjectedNetherGold = waitSnapshot.NetherGold,
+            ProjectedTreasureKeys = waitSnapshot.TreasureKeyCount,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = waitSnapshot,
+            FloorSelectionDispatchSnapshot = battleEntered,
+            BattleSettlementSnapshotOverride = settled,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            ActivePopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.None,
+                HasRecoveredFloorEventTaskEvidence = true,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = waitSnapshot.CurrentFloorId,
+                NodeId = waitSnapshot.CurrentNodeId,
+                ExpectedEventCommitment = recoveredCommitment,
+                Options = new[]
+                {
+                    new NetherEventOption(1, recoveredEffects)
+                    {
+                        EventId = 703,
+                        EventPartId = 7031,
+                        FloorId = waitSnapshot.CurrentFloorId,
+                        NodeId = waitSnapshot.CurrentNodeId,
+                        RequiresExactBinding = true,
+                        BattleEvidence = recoveredBattle,
+                        ProjectedErosion = 0,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = waitSnapshot.NetherGold,
+                        ProjectedTreasureKeys = waitSnapshot.TreasureKeyCount,
+                    },
+                },
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // PlanNativePopup -> SelectEventOption(Battle).
+            Assert.Equal(new[] { NetherActionKind.SelectEventOption }, bridge.Invocations.Take(1));
+            Assert.True(bridge.BattleStartExpectCount >= 1);
+
+            bridge.CurrentSnapshot = battleEntered;
+            Pump(7); // Complete -> BattleIngress -> GET reconcile -> Entered -> BeginBattleWait -> BattleSettlement -> Play.
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherSessionStatus.Play, bridge.CurrentSnapshot.Status);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Theory]
+    [InlineData((int)NetherRunKind.Nether1, 5)]
+    [InlineData((int)NetherRunKind.Nether2, 5)]
+    public void Production_controller_selects_miniboss_event_option_312_793_over_erosion_heal_and_enters_battle(
+        int runKindRaw,
+        int expectedBattleErosion
+    )
+    {
+        NetherRunKind runKind = (NetherRunKind)runKindRaw;
+        NetherSnapshot routeStart = ScriptedRuntimeBridge.InteractiveRouteSnapshot(
+            NetherSessionStatus.Play,
+            floorId: 1,
+            gold: 100
+        ) with
+        {
+            RunKind = runKind,
+            MasterMaxFloorLevel = runKind == NetherRunKind.Nether2 ? 30 : 130,
+            MaxFloorLevel = runKind == NetherRunKind.Nether2 ? 30 : 130,
+            AuthoritativeBossFloorLevels = runKind == NetherRunKind.Nether2
+                ? [3, 10, 20, 30]
+                : [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130],
+            DifficultyLevel = runKind == NetherRunKind.Nether2 ? 1 : 0,
+            DifficultyErosionBonus = runKind == NetherRunKind.Nether2 ? 5 : 0,
+            AvailableDifficultyLevels = runKind == NetherRunKind.Nether2 ? [1] : Array.Empty<int>(),
+            ErosionPoint = 35,
+            MaxErosionPoint = 35,
+            Characters = [new NetherCharacterState(1, 1000, true)],
+            CharacterHpHash = "1:1000:1",
+        };
+        NetherSnapshot popupWait = routeStart with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            MapHash = "event-312-793-wait",
+        };
+        NetherSnapshot battleEntered = popupWait with
+        {
+            Status = NetherSessionStatus.Battle,
+            MapHash = "event-312-793-battle",
+        };
+        NetherSnapshot settled = popupWait with
+        {
+            Status = NetherSessionStatus.Play,
+            ErosionPoint = 35 + expectedBattleErosion,
+            MaxErosionPoint = 35 + expectedBattleErosion,
+            MapHash = "event-312-793-settled",
+        };
+        var miniBossBattle = new NetherEventBattleEvidence(
+            BattleId: 312,
+            BattleStageId: 174,
+            BattleType: 3,
+            CodeDropRatio: 1000,
+            SemanticTier: NetherEventBattleTier.MiniBoss
+        )
+        {
+            MapFloorMasterId = 793,
+        };
+        NetherEffect[] miniBossEffects = [new NetherEffect(NetherEffectKind.Battle, 1)];
+        var miniBossCommitment = new NetherEventCommitment(
+            EventId: 700,
+            EventPartId: 7001,
+            OptionNumber: 1,
+            Effects: miniBossEffects,
+            ProjectedErosion: 35,
+            HpDelta: 0
+        )
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = miniBossBattle,
+            ProjectedNetherGold = 100,
+            ProjectedTreasureKeys = 1,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = routeStart,
+            FloorSelectionDispatchSnapshot = popupWait,
+            OwnedPopupAfterSnapshot = battleEntered,
+            BattleSettlementSnapshotOverride = settled,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            OwnedPopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.SelectFloor,
+                OwnerGeneration = 1,
+                Sequence = 1,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 2,
+                NodeId = 2,
+                ExpectedEventCommitment = miniBossCommitment,
+                Options = new[]
+                {
+                    new NetherEventOption(1, miniBossEffects)
+                    {
+                        EventId = 700,
+                        EventPartId = 7001,
+                        FloorId = 2,
+                        NodeId = 2,
+                        RequiresExactBinding = true,
+                        BattleEvidence = miniBossBattle,
+                        ProjectedErosion = 35,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = 100,
+                        ProjectedTreasureKeys = 1,
+                    },
+                    new NetherEventOption(2, new[]
+                    {
+                        new NetherEffect(NetherEffectKind.ErosionHeal, 30),
+                        new NetherEffect(NetherEffectKind.NetherGoldUsed, 50),
+                    })
+                    {
+                        EventId = 700,
+                        EventPartId = 7002,
+                        FloorId = 2,
+                        NodeId = 2,
+                    },
+                },
+            },
+            RouteSafetyOverride = new NetherRuntimeRouteSafetyData
+            {
+                FloorBoundsByFloorId = new Dictionary<long, NetherFloorMasterBounds>
+                {
+                    [3] = new NetherFloorMasterBounds(3, 0, 0, IsKnown: true, Detail: string.Empty),
+                },
+                ActivePartyHp = NetherRouteSafetyHpTestEvidence.Single(1, 1000),
+                ActiveCodeErosion = ScriptedRuntimeBridge.KnownEmptyCodeProjection(),
+                ResearchIncomplete = false,
+            },
+            InteractivePreEntryFactory = (snapshot, settings) =>
+            {
+                var input = new NetherInteractiveFloorPreEntrySafetyInput(
+                    NetherFloorNodeType.Event,
+                    FloorMasterId: 2,
+                    MapFloorRows: new[] { new NetherFloorMasterBoundsRow(2, 0, 0) },
+                    EventRows: new[] { new NetherFloorEventMasterRow(700, 2, 1, 7001, 7002, 0, 0) },
+                    EventPartRows: new[]
+                    {
+                        new NetherFloorEventPartMasterRow(7001, TargetType1: 8, SelectParameter1: 793, 0, 0, 0, 0, 0, 0, 0),
+                        new NetherFloorEventPartMasterRow(7002, TargetType1: 4, SelectParameter1: 30, TargetType2: 5, SelectParameter2: 50, 0, 0, 0, 0, 0),
+                    },
+                    CurrentErosion: snapshot.ErosionPoint,
+                    ActiveHpPermille: new[] { 1000 },
+                    CurrentNetherGold: snapshot.NetherGold,
+                    CurrentTreasureKeys: snapshot.TreasureKeyCount,
+                    Settings: settings
+                )
+                {
+                    RunKind = snapshot.RunKind,
+                    DifficultyErosionBonus = snapshot.DifficultyErosionBonus,
+                    ActiveCodeErosion = ScriptedRuntimeBridge.KnownEmptyCodeProjection(),
+                    BattleRows = new[]
+                    {
+                        new NetherStrategyBattleMasterRow(312, 793, 3, 174, 1000),
+                    },
+                };
+                NetherInteractiveFloorPreEntrySafetyResult safety =
+                    new NetherInteractiveFloorPreEntrySafety().Evaluate(input);
+                return ScriptedRuntimeBridge.MergeInteractiveCapture(snapshot, settings, 2, input, safety);
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectFloor(Event) parent.
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                "after-select-floor:" + NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            NetherAutoClimbController.Update(); // Owned Event popup -> Option 1 (MiniBoss 312 / 793).
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                "after-owned-popup:" + NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.Single(bridge.OwnedPopupActions);
+            NetherPlannedAction chosen = bridge.OwnedPopupActions[0];
+            Assert.Equal(NetherActionKind.SelectEventOption, chosen.Kind);
+            Assert.Equal(1, chosen.OptionNumber);
+            Assert.True(bridge.BattleStartExpectCount >= 1);
+
+            bridge.FloorSelectionDispatchSnapshot = battleEntered;
+            NetherAutoClimbController.Update(); // Parent terminal -> BattleIngress.
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattleSceneHandoff, NetherAutoClimbController.Phase);
+
+            Pump(4); // BattleStart completed -> GET reconcile -> Entered -> BeginBattleWait -> AwaitingBattleSettlement.
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattleSettlement, NetherAutoClimbController.Phase);
+
+            Pump(2); // Complete battle settlement -> Stable (Play).
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherSessionStatus.Play, bridge.CurrentSnapshot.Status);
+            Assert.Equal(35 + expectedBattleErosion, bridge.CurrentSnapshot.ErosionPoint);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_refreshes_recovered_wait_code_mutating_event_battle_without_calibration_drift()
+    {
+        NetherSnapshot waitSnapshot = new ScriptedRuntimeBridge().WaitForInteractivePopup with
+        {
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            NetherGold = 10,
+            TreasureKeyCount = 1,
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+            CodeHash = "nether-codes:none",
+            MapHash = "recovered-wait-code-mutating-event-battle",
+        };
+        NetherSnapshot battleEntered = waitSnapshot with
+        {
+            Status = NetherSessionStatus.Battle,
+            CodeHash = "code:30024",
+            MapHash = "recovered-wait-code-mutating-event-battle-active",
+        };
+        NetherSnapshot settled = waitSnapshot with
+        {
+            Status = NetherSessionStatus.Play,
+            ErosionPoint = 5,
+            MaxErosionPoint = 5,
+            CodeHash = "code:30024",
+            MapHash = "recovered-wait-code-mutating-event-battle-settled",
+        };
+        NetherEffect[] effects =
+        [
+            new NetherEffect(NetherEffectKind.AddRandomCode, 1),
+            new NetherEffect(NetherEffectKind.Battle, 793),
+        ];
+        var battleEvidence = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var commitment = new NetherEventCommitment(704, 7041, 1, effects, 0, 0)
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = battleEvidence,
+            ProjectedNetherGold = 10,
+            ProjectedTreasureKeys = 1,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = waitSnapshot,
+            FloorSelectionDispatchSnapshot = battleEntered,
+            BattleSettlementSnapshotOverride = settled,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            ActivePopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.None,
+                HasRecoveredFloorEventTaskEvidence = true,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 2,
+                NodeId = 2,
+                ExpectedEventCommitment = commitment,
+                Options = new[]
+                {
+                    new NetherEventOption(1, effects)
+                    {
+                        EventId = 704,
+                        EventPartId = 7041,
+                        FloorId = 2,
+                        NodeId = 2,
+                        RequiresExactBinding = true,
+                        BattleEvidence = battleEvidence,
+                        ProjectedErosion = 0,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = 10,
+                        ProjectedTreasureKeys = 1,
+                    },
+                },
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectEventOption(AddRandomCode + Battle)
+            Assert.Equal(new[] { NetherActionKind.SelectEventOption }, bridge.Invocations.Take(1));
+            Assert.True(bridge.BattleStartExpectCount >= 1);
+
+            bridge.CurrentSnapshot = battleEntered;
+            bridge.ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "code:30024",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            };
+            Pump(7); // BattleIngress clears stale pre-stage calibration, refreshes projection with code:30024, settles to Play.
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherSessionStatus.Play, bridge.CurrentSnapshot.Status);
+            Assert.Equal(5, bridge.CurrentSnapshot.ErosionPoint);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_fails_closed_when_event_battle_popup_lacks_battle_evidence()
+    {
+        NetherSnapshot waitSnapshot = new ScriptedRuntimeBridge().WaitForInteractivePopup with
+        {
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+            MapHash = "recovered-wait-missing-battle-evidence",
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = waitSnapshot,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            ActivePopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.None,
+                HasRecoveredFloorEventTaskEvidence = true,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                Options = new[]
+                {
+                    new NetherEventOption(1, new[] { new NetherEffect(NetherEffectKind.Battle, 1) }),
+                },
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update();
+
+            Assert.Empty(bridge.Invocations);
+            Assert.Equal(NetherPauseReason.UnknownMasterData, NetherAutoClimbController.PauseReason);
+            Assert.Contains("unknown-event-battle-evidence", NetherAutoClimbController.PauseDetail);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
     private static void Pump(int updates)
     {
         for (int index = 0; index < updates; index++)
@@ -5764,6 +6818,7 @@ public class NetherAutoClimbControllerEndToEndTests
         public List<NetherPlannedAction> OwnedPopupActions { get; } = new();
         public int BeginFloorParentCount { get; private set; }
         public int OwnedPopupInvokeCount { get; private set; }
+        public Func<int, NetherPlannedAction, NetherNativeActionResult?>? OwnedPopupResultOverride { get; set; }
         public int ShopLeaveInvokeCount { get; private set; }
         public int ShopCloseInvokeCount { get; private set; }
         public int CodeReloadInvokeCount { get; private set; }
@@ -6465,6 +7520,8 @@ public class NetherAutoClimbControllerEndToEndTests
         {
             OwnedPopupInvokeCount++;
             OwnedPopupActions.Add(action);
+            if (OwnedPopupResultOverride?.Invoke(OwnedPopupInvokeCount, action) is { } overrideResult)
+                return overrideResult;
             return _ownedPopupStageEntry.Dispatch(
                 parent,
                 popup,
@@ -6780,6 +7837,10 @@ public class NetherAutoClimbControllerEndToEndTests
             CurrentSnapshot = FloorSelectionDispatchSnapshot ?? BattleSnapshot;
             return NetherNativeActionResult.Completed("native-battle-start-terminal");
         }
+
+        public int BattleStartExpectCount { get; private set; }
+
+        public void ExpectBattleStart() => BattleStartExpectCount++;
 
         public void CancelBattleStartObservation() => BattleStartCancelCount++;
 
