@@ -203,7 +203,7 @@ internal static class NetherRouteEncounterVectorPolicy
             switch (ClassifyNode(snapshot, context, floor ?? selected with
                     {
                         NodeId = step.NodeId,
-                    }, step.NodeType, rows))
+                    }, step, rows))
             {
                 case RouteEncounterKind.RedRankFiveTreasure:
                     vector = vector with { RedRankFiveTreasureCount = vector.RedRankFiveTreasureCount + 1 };
@@ -258,11 +258,11 @@ internal static class NetherRouteEncounterVectorPolicy
         NetherSnapshot snapshot,
         NetherRouteSafetyContext context,
         NetherFloorNode floor,
-        NetherFloorNodeType stepType,
+        NetherRouteHorizonStep step,
         IReadOnlyList<NetherStrategyVisibleContentRow> rows
     )
     {
-        switch (stepType)
+        switch (step.NodeType)
         {
             case NetherFloorNodeType.MiniBoss:
                 return RouteEncounterKind.Elite;
@@ -279,7 +279,7 @@ internal static class NetherRouteEncounterVectorPolicy
             case NetherFloorNodeType.Event:
             case NetherFloorNodeType.Roulette:
             case NetherFloorNodeType.GreedAltar:
-                return ClassifyEvent(snapshot, context, floor, rows);
+                return ClassifyEvent(snapshot, context, floor, step, rows);
             default:
                 return RouteEncounterKind.None;
         }
@@ -369,6 +369,7 @@ internal static class NetherRouteEncounterVectorPolicy
         NetherSnapshot snapshot,
         NetherRouteSafetyContext context,
         NetherFloorNode floor,
+        NetherRouteHorizonStep step,
         IReadOnlyList<NetherStrategyVisibleContentRow> rows
     )
     {
@@ -411,55 +412,195 @@ internal static class NetherRouteEncounterVectorPolicy
             HasResourceEvidence = true,
             HasSemanticEvidence = true,
         };
+        NetherRuntimeInteractivePreEntryCaptureResult? capture = TryGetCapturedInteractivePreEntry(
+            snapshot,
+            context,
+            floor.NodeId,
+            out NetherRuntimeInteractivePreEntryCaptureResult foundCapture
+        )
+            ? foundCapture
+            : null;
+        if (!TryResolveEventEvaluationState(
+                snapshot,
+                step,
+                capture,
+                out NetherSnapshot evaluationSnapshot,
+                out IReadOnlyList<NetherErosionModifier> erosionModifiers,
+                out IReadOnlyList<NetherErosionModifier>? alternateModifiers
+            ))
+        {
+            return RouteEncounterKind.Unknown;
+        }
         NetherEventOption[] options = uniqueParts
             .Select(row => BuildEventOption(
                 context,
                 floor,
+                capture,
                 row,
                 rows,
                 strategyEvidence
             ))
             .ToArray();
-        NetherEventDecision decision = new NetherEventPolicy().DecideEvent(
-            snapshot,
-            options,
-            settings,
-            Array.Empty<NetherErosionModifier>(),
-            strategyEvidence
-        );
-        if (decision.Kind != NetherEventDecisionKind.Select)
-            return RouteEncounterKind.None;
-
-        NetherEventOption? selected = options.FirstOrDefault(option =>
-            option.EventId == decision.EventId
-            && option.EventPartId == decision.EventPartId
-            && option.OptionNumber == decision.OptionNumber);
-        if (selected == null)
-            return RouteEncounterKind.None;
-        if (decision.Battle is { IsKnown: true } battle)
+        List<NetherEventOption> eligibleOptions = [.. options];
+        bool excludedUnprovenBattle = false;
+        while (eligibleOptions.Count > 0)
         {
-            if (!HasExactBattleRouteSafetyEvidence(
-                    snapshot,
-                    context,
-                    floor,
-                    selected,
-                    decision,
-                    battle
+            NetherEventDecision decision = new NetherEventPolicy().DecideEvent(
+                evaluationSnapshot,
+                eligibleOptions,
+                settings,
+                erosionModifiers,
+                strategyEvidence,
+                alternateModifiers
+            );
+            if (decision.Kind != NetherEventDecisionKind.Select)
+                return NoSelectableEventEncounter(excludedUnprovenBattle);
+
+            NetherEventOption? selected = eligibleOptions.FirstOrDefault(option =>
+                option.EventId == decision.EventId
+                && option.EventPartId == decision.EventPartId
+                && option.OptionNumber == decision.OptionNumber);
+            if (selected == null)
+                return NoSelectableEventEncounter(excludedUnprovenBattle);
+            if (decision.StartsBattleAfterSelection)
+            {
+                if (decision.Battle is not { IsKnown: true } battle
+                    || !HasExactBattleRouteSafetyEvidence(
+                        snapshot,
+                        context,
+                        floor,
+                        selected,
+                        decision,
+                        battle
+                    ))
+                {
+                    // Missing battle route-safety proof excludes only this option so safe
+                    // non-battle siblings remain selectable.
+                    eligibleOptions.Remove(selected);
+                    excludedUnprovenBattle = true;
+                    continue;
+                }
+                return battle.SemanticTier switch
+                {
+                    NetherEventBattleTier.Boss => RouteEncounterKind.EventBoss,
+                    NetherEventBattleTier.MiniBoss => RouteEncounterKind.Elite,
+                    NetherEventBattleTier.NormalBattle => RouteEncounterKind.NormalBattle,
+                    _ => RouteEncounterKind.None,
+                };
+            }
+            return selected.Effects.Any(effect => effect.Kind == NetherEffectKind.AbyssCodeOffer)
+                ? RouteEncounterKind.DirectCodeOffer
+                : RouteEncounterKind.OrdinaryEventReward;
+        }
+        return NoSelectableEventEncounter(excludedUnprovenBattle);
+    }
+
+    // Route/horizon safety gates floor reachability separately; non-battle unselectable events
+    // contribute zero reward (None), while events left with only unproven battle options fail closed (Unknown).
+    private static RouteEncounterKind NoSelectableEventEncounter(bool excludedUnprovenBattle) =>
+        excludedUnprovenBattle ? RouteEncounterKind.Unknown : RouteEncounterKind.None;
+
+    private static bool TryGetCapturedInteractivePreEntry(
+        NetherSnapshot snapshot,
+        NetherRouteSafetyContext context,
+        long floorNodeId,
+        out NetherRuntimeInteractivePreEntryCaptureResult capture
+    )
+    {
+        capture = null!;
+        if (context.InteractivePreEntry is not { IsSuccess: true } interactive
+            || interactive.SnapshotFingerprint != snapshot.Fingerprint
+            || !interactive.ByFloorNodeId.TryGetValue(
+                floorNodeId,
+                out NetherRuntimeInteractivePreEntryCaptureResult? found
+            )
+            || found is not { IsCaptured: true })
+        {
+            return false;
+        }
+        capture = found;
+        return true;
+    }
+
+    private static bool TryResolveEventEvaluationState(
+        NetherSnapshot snapshot,
+        NetherRouteHorizonStep step,
+        NetherRuntimeInteractivePreEntryCaptureResult? capture,
+        out NetherSnapshot evaluationSnapshot,
+        out IReadOnlyList<NetherErosionModifier> erosionModifiers,
+        out IReadOnlyList<NetherErosionModifier>? alternateModifiers
+    )
+    {
+        evaluationSnapshot = snapshot;
+        erosionModifiers = step.ErosionModifiers ?? Array.Empty<NetherErosionModifier>();
+        alternateModifiers = null;
+
+        if (capture?.Input is not NetherInteractiveFloorPreEntrySafetyInput input
+            || !input.CurrentErosion.HasValue
+            || input.DifficultyErosionBonus < 0)
+        {
+            return true;
+        }
+
+        NetherSafetyErosionModifiers safetyModifiers = default;
+        if (input.ActiveCodeErosion != null)
+        {
+            if (!Nether2FloorEntryErosionPolicy.TryResolveSafetyModifiers(
+                    input.ActiveCodeErosion,
+                    out safetyModifiers,
+                    out _
                 ))
             {
-                return RouteEncounterKind.Unknown;
+                return false;
             }
-            return battle.SemanticTier switch
-            {
-                NetherEventBattleTier.Boss => RouteEncounterKind.EventBoss,
-                NetherEventBattleTier.MiniBoss => RouteEncounterKind.Elite,
-                NetherEventBattleTier.NormalBattle => RouteEncounterKind.NormalBattle,
-                _ => RouteEncounterKind.None,
-            };
+            erosionModifiers = safetyModifiers.Confirmed;
+            alternateModifiers = safetyModifiers.OptionalCategory.Count > 0
+                ? safetyModifiers.Confirmed.Concat(safetyModifiers.OptionalCategory).ToArray()
+                : null;
         }
-        return selected.Effects.Any(effect => effect.Kind == NetherEffectKind.AbyssCodeOffer)
-            ? RouteEncounterKind.DirectCodeOffer
-            : RouteEncounterKind.OrdinaryEventReward;
+
+        int effectiveErosion = input.CurrentErosion.Value;
+        if (!input.IsAlreadyEnteredFloor
+            && input.RunKind == NetherRunKind.Nether2
+            && input.DifficultyErosionBonus > 0)
+        {
+            if (input.ActiveCodeErosion != null)
+            {
+                if (!Nether2FloorEntryErosionPolicy.TryGetValidEntryErosionBounds(
+                        input.RunKind,
+                        input.CurrentErosion.Value,
+                        input.DifficultyErosionBonus,
+                        safetyModifiers.Confirmed,
+                        safetyModifiers.OptionalCategory,
+                        out _,
+                        out effectiveErosion
+                    ))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                try
+                {
+                    effectiveErosion = checked(input.CurrentErosion.Value + input.DifficultyErosionBonus);
+                }
+                catch (OverflowException)
+                {
+                    return false;
+                }
+            }
+        }
+
+        evaluationSnapshot = snapshot with
+        {
+            ErosionPoint = effectiveErosion,
+            MaxErosionPoint = Math.Max(
+                Math.Max(snapshot.MaxErosionPoint, input.MaxErosionPoint),
+                effectiveErosion
+            ),
+        };
+        return true;
     }
 
     private static bool HasExactBattleRouteSafetyEvidence(
@@ -471,21 +612,13 @@ internal static class NetherRouteEncounterVectorPolicy
         NetherEventBattleEvidence battle
     )
     {
-        NetherRuntimeInteractivePreEntryInputsResult? interactive = context.InteractivePreEntry;
-        if (interactive == null
-            || !interactive.IsSuccess
-            || interactive.SnapshotFingerprint != snapshot.Fingerprint
-            || interactive.TypedSemanticProvider == null
-            || !interactive.ByFloorNodeId.TryGetValue(
-                floor.NodeId,
-                out NetherRuntimeInteractivePreEntryCaptureResult? capture
-            )
-            || capture == null
-            || !capture.IsCaptured
+        if (!TryGetCapturedInteractivePreEntry(snapshot, context, floor.NodeId, out NetherRuntimeInteractivePreEntryCaptureResult capture)
+            || context.InteractivePreEntry?.TypedSemanticProvider == null
             || capture.Input == null)
         {
             return false;
         }
+        NetherRuntimeInteractivePreEntryInputsResult interactive = context.InteractivePreEntry;
 
         NetherInteractiveFloorPreEntrySafetyInput input = capture.Input;
         if (input.FloorNodeId != floor.NodeId
@@ -553,6 +686,7 @@ internal static class NetherRouteEncounterVectorPolicy
     private static NetherEventOption BuildEventOption(
         NetherRouteSafetyContext context,
         NetherFloorNode floor,
+        NetherRuntimeInteractivePreEntryCaptureResult? capture,
         NetherStrategyVisibleContentRow row,
         IReadOnlyList<NetherStrategyVisibleContentRow> visibleRows,
         NetherEventStrategyEvidence strategyEvidence
@@ -622,6 +756,24 @@ internal static class NetherRouteEncounterVectorPolicy
             StrategyEvidence = strategyEvidence,
         };
         NetherInteractiveEventOptionKey key = new(row.EventId, row.EventPartId, optionNumber);
+        if (capture?.Safety?.OptionProjectionByKey != null
+            && capture.Safety.OptionProjectionByKey.TryGetValue(
+                key,
+                out NetherInteractiveOptionProjection? projection
+            )
+            && projection != null
+            && !projection.RouteSafetyAllowed
+            && projection.FirstFailingHardGate != NetherInteractiveOptionHardGate.BattleRouteSafety)
+        {
+            option = option with
+            {
+                HasRouteSafetyEvidence = true,
+                RouteSafetyAllowed = false,
+                RouteSafetyUnknownReason = string.IsNullOrWhiteSpace(projection.RouteSafetyUnknownReason)
+                    ? "interactive-pre-entry-option-rejected"
+                    : projection.RouteSafetyUnknownReason,
+            };
+        }
         if (context.EventProcurementCommitments.TryGetValue(
                 key,
                 out NetherEventProcurementBudget budget
@@ -655,6 +807,8 @@ internal static class NetherRouteEncounterVectorPolicy
         };
         if (evidence.EffectKind == NetherEffectKind.Battle)
         {
+            if (evidence.Amount <= 0)
+                return UnknownEffect();
             NetherStrategyVisibleContentRow[] battles = rows
                 .Where(row => row != null
                     && (row.Kind is NetherStrategyVisibleContentKind.Battle or NetherStrategyVisibleContentKind.Boss)

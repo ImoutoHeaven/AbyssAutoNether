@@ -996,6 +996,360 @@ public class NetherVisibleBranchRoutePlannerTests
     }
 
     [Fact]
+    public void Production_event_with_unproven_miniboss_battle_excludes_only_battle_option_and_selects_safe_sibling()
+    {
+        NetherFloorNode current = Node(55834574853, 793, NetherFloorNodeType.Battle);
+        NetherFloorNode eventFloor = Node(60129542146, 799, NetherFloorNodeType.Event, 55834574853);
+        NetherFloorNode boss = Node(64424509440, 800, NetherFloorNodeType.Boss, 60129542146);
+        NetherFloorNode[] floors = [current, eventFloor, boss];
+        NetherSnapshot snapshot = Snapshot(current, floors) with
+        {
+            ErosionPoint = 25,
+            NetherGold = 200,
+        };
+        const long eventId = 662;
+        const long battlePartId = 21071;
+        const long safePartId = 21074;
+        const long battleId = 79301;
+        NetherRuntimeBridge bridge = new();
+        NetherRuntimeInteractivePreEntryCaptureResult captured = bridge.CaptureInteractivePreEntryFloor(
+            snapshot,
+            new NetherAutoClimbSettings(),
+            new RuntimeFloorFixture
+            {
+                MNetherMapFloorId = eventFloor.FloorId,
+                ExtendId = eventId,
+                FloorType = (int)NetherFloorNodeType.Event,
+            },
+            mapFloorRows: new object[]
+            {
+                new RuntimeMapFloorFixture
+                {
+                    id = eventFloor.FloorId,
+                    min_erosion_point = 0,
+                    max_erosion_point = 100,
+                },
+            },
+            eventRows: new object[]
+            {
+                new RuntimeEventFixture
+                {
+                    id = eventId,
+                    m_nether_map_floor_id = eventFloor.FloorId,
+                    weight = 1,
+                    type = 4,
+                    m_nether_floor_event_part_id_1 = battlePartId,
+                    m_nether_floor_event_part_id_2 = safePartId,
+                },
+            },
+            eventPartRows: new object[]
+            {
+                new RuntimePartFixture
+                {
+                    id = battlePartId,
+                    target_type_1 = (int)NetherEffectKind.Battle,
+                    select_parameter_1 = eventFloor.FloorId,
+                },
+                new RuntimePartFixture
+                {
+                    id = safePartId,
+                    target_type_1 = (int)NetherEffectKind.ErosionHeal,
+                    select_parameter_1 = 20,
+                    target_type_2 = (int)NetherEffectKind.NetherGoldUsed,
+                    select_parameter_2 = 50,
+                },
+            },
+            itemRows: null,
+            battleRows: new object[]
+            {
+                new RuntimeBattleFixture
+                {
+                    id = battleId,
+                    m_nether_map_floor_id = eventFloor.FloorId,
+                    type = 3,
+                    m_nether_battle_stage_id = 8102,
+                    code_drop_ratio = 1000,
+                },
+            },
+            floorNodeId: eventFloor.NodeId,
+            canCloseShop: false
+        );
+        Assert.True(captured.IsCaptured);
+        Assert.NotNull(captured.Safety);
+        Assert.True(captured.Safety!.IsSafe, captured.Safety.Detail);
+        Assert.Equal(safePartId, captured.Safety!.SafeOptionProjectionByEventId[eventId].EventPartId);
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [eventFloor.NodeId] = captured,
+                },
+                snapshot.Fingerprint,
+                typedSemanticProvider: null
+            );
+        NetherStrategyVisibleEvidenceCaptureResult mapped = NetherStrategyVisibleEvidenceAssembler.Assemble(
+            new NetherStrategyVisibleEvidenceAssemblyRequest(
+                snapshot,
+                interactive,
+                NetherRuntimePopupResult.Failure("no-current-popup"),
+                new NetherStrategyVisibleEvidenceCaptureRequest(
+                    floors,
+                    [new NetherStrategyBattleMasterRow(battleId, eventFloor.FloorId, 3, 8102, 1000)],
+                    [],
+                    [new NetherFloorEventMasterRow(eventId, eventFloor.FloorId, 1, battlePartId, safePartId, 0, 0)],
+                    [
+                        new NetherFloorEventPartMasterRow(battlePartId, (int)NetherEffectKind.Battle, eventFloor.FloorId, 0, 0, 0, 0, 0, 0, 0),
+                        new NetherFloorEventPartMasterRow(
+                            safePartId,
+                            (int)NetherEffectKind.ErosionHeal,
+                            20,
+                            (int)NetherEffectKind.NetherGoldUsed,
+                            50,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0
+                        ),
+                    ],
+                    []
+                )
+            )
+        );
+        Assert.True(mapped.IsSuccess, mapped.Detail);
+
+        NetherRouteHorizonSafetyEvaluation eventHorizon = Horizon(floors, eventFloor.NodeId, boss.NodeId);
+        NetherRouteSafetyContext context = Context(
+            floors,
+            new Dictionary<long, NetherRouteHorizonSafetyEvaluation>
+            {
+                [eventFloor.NodeId] = eventHorizon,
+            },
+            rows: mapped.Evidence!.ContentRows,
+            researchIncomplete: false,
+            interactive: interactive
+        );
+        NetherRouteEncounterVector vector = NetherRouteEncounterVectorPolicy.Build(
+            snapshot,
+            context,
+            eventFloor,
+            eventHorizon
+        );
+        Assert.True(vector.IsKnown, vector.UnknownReason);
+        Assert.Equal(1, vector.OrdinaryEventRewardCount);
+
+        NetherRoutePlan plan = new NetherRoutePlanner().Plan(snapshot, context);
+        Assert.Equal(eventFloor.NodeId, Assert.IsType<NetherFloorNode>(plan.SelectedNode).NodeId);
+    }
+
+    [Fact]
+    public void Event_with_only_unproven_battle_and_no_safe_sibling_is_rejected_as_unknown()
+    {
+        NetherFloorNode current = Node(1, 80, NetherFloorNodeType.Recovery);
+        NetherFloorNode eventFloor = Node(2, 81, NetherFloorNodeType.Event, 1);
+        NetherFloorNode boss = Node(3, 82, NetherFloorNodeType.Boss, 2);
+        NetherFloorNode[] floors = [current, eventFloor, boss];
+        NetherSnapshot snapshot = Snapshot(current, floors);
+        const long eventId = 2702;
+        const long partId = 2703;
+        const long battleId = 9701;
+
+        NetherStrategyVisibleContentRow eventPart = EventPart(
+            2,
+            eventId,
+            partId,
+            new NetherStrategyVisibleEventEffectEvidence(
+                NetherStrategyVisibleEventEffectSource.Target1,
+                (int)NetherEffectKind.Battle,
+                battleId
+            )
+            {
+                IsPresent = true,
+                IsKnown = true,
+                EffectKind = NetherEffectKind.Battle,
+                Amount = battleId,
+            }
+        );
+        NetherStrategyVisibleContentRow typedBattle = new(
+            NetherStrategyVisibleContentKind.Battle,
+            2,
+            battleId,
+            battleId
+        )
+        {
+            EventId = eventId,
+            EventPartId = partId,
+            IsKnown = true,
+            BattleStageId = 9702,
+            BattleType = 3,
+            CodeDropRatio = 1000,
+            EventBattleTier = NetherEventBattleTier.MiniBoss,
+        };
+        NetherRouteHorizonSafetyEvaluation eventHorizon = Horizon(floors, 2, 3);
+        NetherRouteSafetyContext context = Context(
+            floors,
+            new Dictionary<long, NetherRouteHorizonSafetyEvaluation>
+            {
+                [2] = eventHorizon,
+            },
+            rows: [eventPart, typedBattle]
+        );
+
+        NetherRouteEncounterVector vector = NetherRouteEncounterVectorPolicy.Build(
+            snapshot,
+            context,
+            eventFloor,
+            eventHorizon
+        );
+        Assert.False(vector.IsKnown);
+    }
+
+    [Fact]
+    public void Nether2_event_applies_post_entry_erosion_bonus_and_excludes_damage_check_battle_option()
+    {
+        NetherFloorNode current = Node(1, 20, NetherFloorNodeType.Battle);
+        NetherFloorNode eventFloor = Node(2, 21, NetherFloorNodeType.Event, 1);
+        NetherFloorNode boss = Node(3, 22, NetherFloorNodeType.Boss, 2);
+        NetherFloorNode[] floors = [current, eventFloor, boss];
+        NetherSnapshot snapshot = Snapshot(current, floors) with
+        {
+            RunKind = NetherRunKind.Nether2,
+            ErosionPoint = 20,
+            MaxErosionPoint = 20,
+            DifficultyErosionBonus = 10,
+            NetherGold = 100,
+        };
+        NetherAutoClimbSettings settings = new()
+        {
+            Nether2MaxErosionLimit = 90,
+        };
+        const long eventId = 2801;
+        const long battlePartId = 28011;
+        const long erosionOfferPartId = 28012;
+        const long safeGoldPartId = 28013;
+
+        NetherRuntimeBridge bridge = new();
+        NetherRuntimeInteractivePreEntryCaptureResult captured = bridge.CaptureInteractivePreEntryFloor(
+            snapshot,
+            settings,
+            new RuntimeFloorFixture
+            {
+                MNetherMapFloorId = eventFloor.FloorId,
+                ExtendId = eventId,
+                FloorType = (int)NetherFloorNodeType.Event,
+            },
+            mapFloorRows: new object[]
+            {
+                new RuntimeMapFloorFixture
+                {
+                    id = eventFloor.FloorId,
+                    min_erosion_point = 0,
+                    max_erosion_point = 100,
+                },
+            },
+            eventRows: new object[]
+            {
+                new RuntimeEventFixture
+                {
+                    id = eventId,
+                    m_nether_map_floor_id = eventFloor.FloorId,
+                    weight = 1,
+                    type = 4,
+                    m_nether_floor_event_part_id_1 = battlePartId,
+                    m_nether_floor_event_part_id_2 = erosionOfferPartId,
+                    m_nether_floor_event_part_id_3 = safeGoldPartId,
+                },
+            },
+            eventPartRows: new object[]
+            {
+                new RuntimePartFixture
+                {
+                    id = battlePartId,
+                    target_type_1 = 16,
+                    select_parameter_1 = 0,
+                },
+                new RuntimePartFixture
+                {
+                    id = erosionOfferPartId,
+                    target_type_1 = (int)NetherEffectKind.Erosion,
+                    select_parameter_1 = 65,
+                    content_type = 160,
+                    amount = 1,
+                },
+                new RuntimePartFixture
+                {
+                    id = safeGoldPartId,
+                    target_type_1 = (int)NetherEffectKind.ErosionHeal,
+                    select_parameter_1 = 5,
+                },
+            },
+            itemRows: null,
+            battleRows: null,
+            floorNodeId: eventFloor.NodeId,
+            canCloseShop: false
+        );
+        Assert.True(captured.IsCaptured);
+        Assert.NotNull(captured.Safety);
+        Assert.True(captured.Safety!.IsSafe, captured.Safety.Detail);
+        Assert.Equal(safeGoldPartId, captured.Safety.SafeOptionProjectionByEventId[eventId].EventPartId);
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [eventFloor.NodeId] = captured,
+                },
+                snapshot.Fingerprint,
+                typedSemanticProvider: null
+            );
+        NetherStrategyVisibleEvidenceCaptureResult mapped = NetherStrategyVisibleEvidenceAssembler.Assemble(
+            new NetherStrategyVisibleEvidenceAssemblyRequest(
+                snapshot,
+                interactive,
+                NetherRuntimePopupResult.Failure("no-current-popup"),
+                new NetherStrategyVisibleEvidenceCaptureRequest(
+                    floors,
+                    [],
+                    [],
+                    [new NetherFloorEventMasterRow(eventId, eventFloor.FloorId, 1, battlePartId, erosionOfferPartId, safeGoldPartId, 0)],
+                    [
+                        new NetherFloorEventPartMasterRow(battlePartId, 16, 0, 0, 0, 0, 0, 0, 0, 0),
+                        new NetherFloorEventPartMasterRow(erosionOfferPartId, (int)NetherEffectKind.Erosion, 65, 0, 0, 0, 0, 160, 0, 1),
+                        new NetherFloorEventPartMasterRow(safeGoldPartId, (int)NetherEffectKind.ErosionHeal, 5, 0, 0, 0, 0, 0, 0, 0),
+                    ],
+                    []
+                )
+            )
+        );
+        Assert.True(mapped.IsSuccess, mapped.Detail);
+
+        NetherRouteHorizonSafetyEvaluation eventHorizon = Horizon(floors, eventFloor.NodeId, boss.NodeId);
+        NetherRouteSafetyContext context = Context(
+            floors,
+            new Dictionary<long, NetherRouteHorizonSafetyEvaluation>
+            {
+                [eventFloor.NodeId] = eventHorizon,
+            },
+            rows: mapped.Evidence!.ContentRows,
+            researchIncomplete: false,
+            interactive: interactive
+        ) with
+        {
+            StrategySettings = settings,
+        };
+        NetherRouteEncounterVector vector = NetherRouteEncounterVectorPolicy.Build(
+            snapshot,
+            context,
+            eventFloor,
+            eventHorizon
+        );
+        Assert.True(vector.IsKnown, vector.UnknownReason);
+        Assert.Equal(0, vector.DirectCodeOfferCount);
+        Assert.Equal(1, vector.OrdinaryEventRewardCount);
+    }
+
+    [Fact]
     public void Canonical_rank_five_treasure_beats_nonterminal_combat_when_shop_is_not_affordable()
     {
         NetherFloorNode current = Node(1, 95, NetherFloorNodeType.Recovery);
@@ -1795,6 +2149,13 @@ public class NetherVisibleBranchRoutePlannerTests
         public long m_nether_floor_event_part_id_2 { get; init; }
         public long m_nether_floor_event_part_id_3 { get; init; }
         public long m_nether_floor_event_part_id_4 { get; init; }
+    }
+
+    private sealed class RuntimeMapFloorFixture
+    {
+        public long id { get; init; }
+        public int min_erosion_point { get; init; }
+        public int max_erosion_point { get; init; }
     }
 
     private sealed class RuntimePartFixture
