@@ -46,7 +46,7 @@ Shared terms for Nether automation. The [behavior specification](docs/specs/evid
 | Mixed-Crest Scope | A target scope whose members have different crest dependencies. |
 | Uniform Crest Grant | An effect that gives the same crest to every recipient in its scope. |
 | Crest Payoff | An effect activated by receiving or consuming a crest, rather than granting it. |
-| Category Crest Threshold | An effective family-count threshold that grants one crest to the whole active party. |
+| Category Crest Threshold | Effective family-count threshold (`5`) granting one crest across its target scope: all living active members in `Nether1`, and element-scoped living active members in `Nether2` (`Rush` on Fire/Water/Earth; `Impact` on Light/Dark/None). |
 | Crest Payoff Reachability | A proven provider-and-consumer path that makes a crest payoff usable. |
 | Native Buff Coexistence | The game's rules for combining, capping, replacing, and removing effects in a buff group. |
 | Native Buff Timeline | The ordered windows in which effects trigger, coexist, expire, replace one another, or reach a cap. |
@@ -63,7 +63,7 @@ Shared terms for Nether automation. The [behavior specification](docs/specs/evid
 | Authoritative Snapshot | Current server and native-game state for one decision. |
 | Route Safety Gate | HP, erosion, ownership, and resource constraints applied before reward comparison. |
 | Visible Branch | A fully known, selectable path from the current frontier through the next terminal map Boss. |
-| Visible-Branch Encounter Vector | Counts of proven encounter and reward tiers across a branch, compared in priority order rather than by a weighted score. |
+| Visible-Branch Encounter Vector | Counts of proven, budget-realizable encounter and reward tiers along a hard-safe root-to-Boss trajectory, evaluated across all safe trajectories per frontier choice in priority order rather than by a weighted score. |
 | Confirmed Recovery Route | A branch that certainly repairs HP or reduces erosion before unsafe combat. |
 | Event Choice Commitment | The exact event, part, option, costs, effects, outcome, and projected state that justified entering an event. |
 | Authoritative Replan Boundary | A confirmed state change after which unexecuted route valuation is rebuilt from fresh evidence. |
@@ -77,7 +77,7 @@ Shared terms for Nether automation. The [behavior specification](docs/specs/evid
 | Term | Meaning |
 |---|---|
 | Rank-5 Treasure Objective | A proven reachable rank-5 equipment Treasure that justifies reserving or acquiring one key on the same branch. |
-| Key Procurement Commitment | A branch-local obligation to obtain that key before spending the reserved resources elsewhere. |
+| Key Procurement Commitment | A branch-local obligation to acquire one key for a reachable rank-5/6 Treasure using the lowest-cost affordable currency source (`100`-Gold `Nether2` Shop Key, `150`-Gold Event Key, or `200`-Gold `Nether1` Shop Key) before optional spending, or authorized HP/erosion fallback. |
 | Treasure Payment Priority | Use a held key first; in `KeyOnly`, without a key use only explicitly authorized HP payment that avoids full-party defeat; in `Avoid`, prefer skipping Treasure routes and allow safe Erosion or HP payment fallback when forced without a key. |
-| Eligible Late Shop | In `Nether1`, a shop above floor 90 whose selected inventory and current Gold prove an affordable 300-Gold rank-5 Gold bag; in `Nether2`, any floor with an affordable selected 300-Gold `Nether2` Gold bag. |
+| Eligible Late Shop | A shop (`Nether1` above floor `90`; `Nether2` any floor) whose selected inventory and conservative pre-combat Gold after mandatory key reservation prove one or more affordable `300`-Gold target Gold bags. |
 | Committed Procurement Threshold | A Gold requirement for a known purchase on the selected branch. |

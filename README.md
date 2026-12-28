@@ -1,8 +1,6 @@
 # Abyss AutoNether
 
-AutoNether is a standalone BepInEx IL2CPP plugin for Nether automation. F12 controls routing, battles, Code offers, events, rewards, shops, checkpoints, and settlement. `AbyssMod.dll` is optional.
-
-**Current limitation:** the standalone build supplies no native-backed semantic provider for battle tiers and item classifications. Actions that depend on that evidence remain blocked as unknown. A successful startup check establishes binding compatibility, not complete unattended-run support.
+AutoNether is a standalone BepInEx IL2CPP plugin for Nether automation. F12 controls routing, battles, Code offers, events, rewards, shops, checkpoints, and settlement. `AbyssMod.dll` is optional. The standalone build resolves equipment bag tiers, Shop Treasure Keys, and Event Battle tiers natively from `MasterDataStore`, failing closed only on unknown or malformed rows.
 
 ## Install and start
 
@@ -37,7 +35,7 @@ All keys are in `[AutoNether]`.
 | `CodeReloadReserve` | `1` | Native rerolls to retain in Equipment mode. Research uses at most one fallback reroll per offer. |
 | `EquipmentRecoveryCodeTransformEnabled` | `false` | Opt into Equipment's tightly gated random Recovery transform. |
 | `TreasureMode` | `KeyOnly` | Use one held key first; `KeyOnly` without a key allows only HP payment with explicit survival and route proof. `Avoid` skips Treasure routes when possible and allows zero-death safe Erosion/HP fallback when forced without a key. `Off` pauses at Treasure. |
-| `ShopMode` | `Off` | Leave through the native flow, or use `EquipmentBags` for verified affordable purchases. |
+| `ShopMode` | `Off` | Leave through the native flow, or use `EquipmentBags` to buy committed branch Treasure Keys (`200` Gold in `Nether1`, `100` Gold in `Nether2`) and affordable `300`-Gold target equipment bags (`Nether1` above floor `90`, `Nether2` on any floor). |
 | `DetailedLogging` | `true` | Enable bounded `[F12][AutoNether]` decision and lifecycle diagnostics. |
 | `CheckpointPreserveItemIds` | empty | Decimal item IDs to prioritize for return, separated by commas, semicolons, or spaces. Empty uses the native safe default. |
 | `Nether2MaximumDepth` | `30` | Maximum floor to climb in Nether2, bounded by master data. |

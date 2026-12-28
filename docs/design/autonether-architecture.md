@@ -18,7 +18,7 @@ AbyssMod is an optional soft dependency. AutoNether has no `AbyssMod.dll` refere
 
 `PatchManager.PatchTypes` is the installation list. Compatibility and contract tests cover battle lifecycle (`BattleQuestType` 110 and 111), floor selection, checkpoint/start/result flows (`NetherQuestBattleResultModel.NetherType` for cold-start resolution), interaction popups (including `AbyssCodeLevelUpPopup`, cancel-only `NetherErosionCautionPopup`, `Roulette`, `GreedAltar`, and standalone `CodeOverflowReplace`), `MNetherCodeLevelEffects`, `MNetherMapDifficulties`, `MNetherFloorEventRelations`, `AbilityScopeEnemySide`, Code transactions, and battle-setting accessors.
 
-For a game update, verify current assembly hashes, exact types and signatures, and relevant decompiled control flow using read-only inputs. Update bindings, characterization tests, and affected current rules together. A game-design conflict overrides an approved requirement only with that evidence, as required by [AGENTS.md](../../AGENTS.md).
+For a game update, verify current assembly hashes, exact types and signatures, and relevant decompiled control flow using read-only inputs. Update bindings, characterization tests, and affected current rules together. A game-design conflict overrides an approved requirement only with that evidence, as required by [AGENTS.md](../../AGENTS.md). The verified interop anchor is `Unity 6000.3.8f1`, `BepInEx/interop/assembly-hash.txt` `573210332c5654ed0d18d482c7774015`, and `Project.dll` SHA-256 `04c76fd3498d845ef23a91e0608540fc362761adbb3b714854dae15049716a8b`.
 
 ## Runtime responsibilities
 
@@ -27,8 +27,8 @@ For a game update, verify current assembly hashes, exact types and signatures, a
 | Entry and configuration | `Core/Plugin.cs`, `Config.cs`, `Hotkey.cs`, `ConfigAutoReload.cs` | Validate startup, bind settings, poll stable file changes, and dispatch F12/update ticks. |
 | Lifecycle observations | `Patches/` | Report native controllers, popups, tasks, and terminal boundaries. |
 | Flow ownership | `NetherAutoClimbController`, `NetherAutoClimbStateMachine`, lifecycle coordinators | Own phases and parent/child transactions; wait and reconcile before advancing. |
-| Native adaptation | `NetherRuntimeBridge`, binding and capture services | Bind live owners, capture snapshots, invoke proven native flows, and observe results. |
-| Decisions | Code, route, event, erosion, and boundary policies | Compare authoritative options after safety and compatibility checks. |
+| Native adaptation | `Interop/NetherRuntimeBridge*.cs`, `Interop/NetherMasterDataSemanticProvider.cs`, `Interop/NetherInteropTargetCatalog.cs`, `Interop/NetherNativeCompatibilityPreflight.cs`, `Interop/NetherBattleSettingsNativeAccessor.cs` | Bind live owners, capture snapshots, adapt `MasterDataStore` into typed semantic scopes, invoke proven native flows, and observe results. |
+| Decisions | `Semantics/NetherMasterDataSemanticCatalog.cs`, `Semantics/NetherCodeLevelSemantics.cs`, Code, route, event, erosion, and boundary policies | Decode deterministic game rules and compare authoritative options after safety and compatibility checks. |
 | Diagnostics and recovery | Audit services and battle-settings lease services | Explain decisions and retain restoration state across interruptions. |
 
 A mutation requires enabled automation, a current native owner, matching decision/snapshot generations, and exclusive transaction ownership. Pending tasks block progress without synchronous result retrieval or replay. Confirmation invalidates unexecuted route valuation; planning resumes from fresh state after terminal confirmation or an exact child handoff.
@@ -37,7 +37,9 @@ Popup readiness is polled only while its owner remains current. Candidate-local 
 
 ### Typed semantic evidence
 
-`Plugin.Load()` supplies no semantic-provider factory. The controller can use a registered factory, and the bridge accepts its evidence only for the current snapshot fingerprint. The standalone build ships no native-backed provider; `MNetherFloorBattles.type` (`1/2/3`, matching `Project.Master.NetherFloorType`) resolves event battle tiers natively, and `NetherBattleRouteProjectionBuilder.BuildEventBattle` proves standalone `target_type=8` event-battle options in both `Nether1` and `Nether2` from `ActiveCodeErosion`, post-event HP, combat-entry HP floor, and post-battle erosion bounds (with popup-parent battle ingress), while other non-native item/rank semantics without a typed provider remain unknown and their actions stop safely. Binding compatibility alone does not establish semantic completeness.
+`Plugin.Load()` registers `NetherMasterDataSemanticProvider.CreateScope` as the default semantic-provider factory while preserving `NetherAutoClimbController.RegisterTypedSemanticProviderFactory` overrides. The provider reads `MasterDataStore` (`MItems`, optional-guarded `MNetherFloorShopContents` and `MNetherFloorEventRelations`, `MNetherFloorBattles`, `MNetherFloorEvents`, `MNetherFloorEventParts`) into `NetherMasterDataSemanticCatalog` (`L2`) bound to the current snapshot fingerprint.
+
+The catalog classifies equipment bag tiers strictly by `MItems` `type=91` ID, rarity, and slot whitelists (never shop price), Shop Treasure Keys (`content_type=166`, `100` Gold in `Nether2`, `200` Gold in `Nether1`), and unambiguous `MNetherFloorBattles` tiers (`type=1/2/3`, matching `Project.Master.NetherFloorType`). For `target_type=8` Event Battles, it emits exact multi-slot `MNetherFloorEventParts` HP and erosion deltas alongside `ActiveCodeErosion` proof. Unknown or malformed rows fail closed and stop only their dependent actions. Binding compatibility alone does not establish semantic completeness.
 
 ## Battle tasks and settings
 
@@ -72,9 +74,9 @@ Deploy only the verified DLL to `BepInEx/plugins/AutoNether/` and compare SHA-25
 Source files under `AutoNether/` follow a strictly lower-triangular 7-layer axiomatic layout (`AutoNether.Tests/AxiomaticArchitectureMatrixTests.cs` enforces compiled-IL and source-level compliance); regression and contract tests are under `AutoNether.Tests/`:
 
 - `AutoNether/Domain/` (`L1`): Pure immutable records, enums, value structs, and runtime callback seams (`NetherRuntimeSeams.cs`, `NetherAutoClimbModels.cs`, `NetherStrategyEvidence.cs`, `NetherShopProcurementCommitment.cs`).
-- `AutoNether/Semantics/` (`L2`): Deterministic game mechanics, erosion arithmetic, semantic mappers, and MasterData catalogs (`NetherErosionPolicy.cs`, `NetherCanonicalRewardTierProvider.cs`, `NetherResearchObjectivePolicy.cs`, `NetherStrategyEvidenceMapper.cs`).
+- `AutoNether/Semantics/` (`L2`): Deterministic game mechanics, erosion arithmetic, semantic mappers, and MasterData catalogs (`NetherErosionPolicy.cs`, `NetherCanonicalRewardTierProvider.cs`, `NetherResearchObjectivePolicy.cs`, `NetherStrategyEvidenceMapper.cs`, `NetherMasterDataSemanticCatalog.cs`, `NetherCodeLevelSemantics.cs`).
 - `AutoNether/Safety/` (`L3`): Single-floor, projection, and complete-horizon survival/erosion safety evaluators (`NetherFloorSafetyEvaluator.cs`, `NetherRouteHorizonSafetyPolicy.cs`).
 - `AutoNether/Strategy/` (`L4`): Code valuation/policy, event/treasure/shop policy, run-boundary/checkpoint policies, and route planning (`NetherCodePolicy.cs`, `NetherEventPolicy.cs`, `NetherRouteEncounterVectorPolicy.cs`, `NetherRoutePlanner.cs`, `NetherRunBoundaryPolicy.cs`).
 - `AutoNether/Orchestration/` (`L5`): State machines, coordinators, leases, transaction composers, reconcile policies, and audits (`NetherRouteSafetyProductionCoordinator.cs`, `NetherBattleSettingsLease.cs`, `NetherPopupDispatchPolicy.cs`, `NetherAutoClimbDiagnostics.cs`).
-- `AutoNether/Interop/` (`L6`): IL2CPP/Unity/`Project.dll` adapters, task invokers/pollers, preflight, and split `NetherRuntimeBridge*.cs` partials (`NetherInteropTargetCatalog.cs`, `NetherNativeCompatibilityPreflight.cs`).
+- `AutoNether/Interop/` (`L6`): IL2CPP/Unity/`Project.dll` adapters, `MasterDataStore` semantic provider, task invokers/pollers, preflight, and split `NetherRuntimeBridge*.cs` partials (`NetherMasterDataSemanticProvider.cs`, `NetherInteropTargetCatalog.cs`, `NetherNativeCompatibilityPreflight.cs`, `NetherBattleSettingsNativeAccessor.cs`).
 - `AutoNether/Core/` and `AutoNether/Patches/` (`L7`): Plugin lifecycle, config, hotkey, controller loop, and Harmony patches (`Plugin.cs`, `NetherAutoClimbController.cs`, `PatchManager.cs`).
