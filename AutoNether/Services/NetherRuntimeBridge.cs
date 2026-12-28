@@ -393,6 +393,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private readonly NetherCheckpointNativeFlow _checkpointFlow = new();
     private readonly NetherNativeWaitGate _checkpointParentTaskWait = new(maximumMissingPolls: 600);
     private readonly NetherNativeWaitGate _checkpointSkipDecisionWait = new(maximumMissingPolls: 600);
+    private readonly NetherCheckpointSkipPopupPolicy _checkpointSkipPopupPolicy = new();
     private readonly NetherNativeWaitGate _checkpointTerminalTaskWait = new(maximumMissingPolls: 600);
     private readonly NetherCheckpointPopupWaitCoordinator _checkpointPopupWait;
     private object? _checkpointParentTask;
@@ -4661,6 +4662,26 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             return false;
         }
 
+        if (!TryInvokeAnimatorIsState(animator, openHash, 0, "treasure-animation-state-check", out bool inOpen, out error)
+            || !TryInvokeAnimatorIsState(animator, skipHash, 0, "treasure-animation-state-check", out bool inSkip, out error))
+        {
+            return false;
+        }
+        started = thumbnailActive && (inOpen || inSkip);
+        return true;
+    }
+
+    private static bool TryInvokeAnimatorIsState(
+        object animator,
+        int stateHash,
+        int layerIndex,
+        string errorPrefix,
+        out bool isState,
+        out string error
+    )
+    {
+        isState = false;
+        error = string.Empty;
         Type? animatorExtensions = ResolveLoadedType(
             NetherNativeBindingCatalog.AnimatorIsState.TypeName
         );
@@ -4682,19 +4703,179 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
 
         try
         {
-            bool inOpen = (bool)isStateMethod!.Invoke(null, new[] { animator, (object)openHash, 0 })!;
-            bool inSkip = (bool)isStateMethod.Invoke(null, new[] { animator, (object)skipHash, 0 })!;
-            started = thumbnailActive && (inOpen || inSkip);
+            isState = (bool)isStateMethod!.Invoke(null, new[] { animator, (object)stateHash, layerIndex })!;
             return true;
         }
         catch (TargetInvocationException ex)
         {
-            error = FormatInvocationException("treasure-animation-state-check", ex);
+            error = FormatInvocationException(errorPrefix, ex);
             return false;
         }
         catch (Exception ex)
         {
-            error = "treasure-animation-state-check-exception:" + ex.GetType().Name + ":" + ex.Message;
+            error = errorPrefix + "-exception:" + ex.GetType().Name + ":" + ex.Message;
+            return false;
+        }
+    }
+
+    private static bool TryReadAnimatorProgress(
+        object animator,
+        int layerIndex,
+        out bool isInTransition,
+        out float normalizedTime,
+        out string error
+    )
+    {
+        isInTransition = false;
+        normalizedTime = 0f;
+        error = string.Empty;
+        Type animatorType = animator.GetType();
+        if (!TryResolveExactMethod(
+                animatorType,
+                NetherNativeBindingCatalog.AnimatorIsInTransition.Method,
+                InstanceFlags,
+                out error,
+                out MethodInfo? isInTransitionMethod
+            )
+            || !TryResolveExactMethod(
+                animatorType,
+                NetherNativeBindingCatalog.AnimatorGetCurrentStateInfo.Method,
+                InstanceFlags,
+                out error,
+                out MethodInfo? stateInfoMethod
+            ))
+        {
+            return false;
+        }
+
+        try
+        {
+            isInTransition = (bool)isInTransitionMethod!.Invoke(animator, new object[] { layerIndex })!;
+            object? stateInfo = stateInfoMethod!.Invoke(animator, new object[] { layerIndex });
+            if (stateInfo == null
+                || !TryReadMember(
+                    stateInfo,
+                    NetherNativeBindingCatalog.AnimatorNormalizedTimeMember,
+                    out object? rawNormalized
+                )
+                || rawNormalized == null)
+            {
+                error = "missing-animator-normalized-time";
+                return false;
+            }
+            normalizedTime = Convert.ToSingle(rawNormalized, System.Globalization.CultureInfo.InvariantCulture);
+            return true;
+        }
+        catch (TargetInvocationException ex)
+        {
+            error = FormatInvocationException("animator-progress-check", ex);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = "animator-progress-check-exception:" + ex.GetType().Name + ":" + ex.Message;
+            return false;
+        }
+    }
+
+    private bool IsSkipPopupInvalidated(PopupRegistration registration) =>
+        _skipPopup is not PopupRegistration currentSkip
+        || !ReferenceEquals(currentSkip.Popup, registration.Popup)
+        || !IsCurrentCheckpointPopup(registration, NetherCheckpointPopupKind.Skip);
+
+    private bool TryReadSkipPopupProbe(
+        PopupRegistration registration,
+        out NetherSkipPopupProbe probe,
+        out string error
+    )
+    {
+        probe = default;
+        error = string.Empty;
+        if (IsSkipPopupInvalidated(registration))
+        {
+            probe = new NetherSkipPopupProbe(true, false, false, false, false, false, 0f);
+            return true;
+        }
+
+        try
+        {
+            object popup = registration.Popup;
+            if (!TryReadBoolean(popup, NetherNativeBindingCatalog.PopupIsClosingMember, out bool isClosing))
+            {
+                error = "missing-checkpoint-skip-popup-is-closing";
+                return false;
+            }
+            if (isClosing)
+            {
+                probe = new NetherSkipPopupProbe(false, true, true, false, false, false, 0f);
+                return true;
+            }
+
+            if (!TryReadMember(popup, NetherNativeBindingCatalog.ComponentGameObjectMember, out object? gameObject)
+                || gameObject == null
+                || !TryReadBoolean(
+                    gameObject,
+                    NetherNativeBindingCatalog.GameObjectActiveInHierarchyMember,
+                    out bool isActive
+                ))
+            {
+                error = "missing-checkpoint-skip-popup-active-state";
+                return false;
+            }
+
+            if (!isActive)
+            {
+                probe = new NetherSkipPopupProbe(false, false, false, true, false, false, 0f);
+                return true;
+            }
+
+            if (!TryReadMember(popup, NetherNativeBindingCatalog.PopupAnimatorMember, out object? animator))
+            {
+                error = "missing-checkpoint-skip-popup-animator-member";
+                return false;
+            }
+            if (!TryReadMember(popup, NetherNativeBindingCatalog.PopupOpenAnimationMember, out object? openAnim))
+            {
+                error = "missing-checkpoint-skip-popup-open-animation-member";
+                return false;
+            }
+
+            if (animator == null || openAnim == null)
+            {
+                probe = new NetherSkipPopupProbe(false, false, true, false, false, false, 0f);
+                return true;
+            }
+            if (!TryReadInt32(openAnim, NetherNativeBindingCatalog.PopupOpenAnimationHashMember, out int openHash))
+            {
+                error = "missing-checkpoint-skip-popup-open-animation-hash";
+                return false;
+            }
+            if (openHash == 0)
+            {
+                probe = new NetherSkipPopupProbe(false, false, true, false, false, false, 0f);
+                return true;
+            }
+
+            if (!TryInvokeAnimatorIsState(animator, openHash, 0, "checkpoint-skip-animation-state-check", out bool inOpen, out error)
+                || !TryReadAnimatorProgress(animator, 0, out bool isInTransition, out float normalizedTime, out error))
+            {
+                return false;
+            }
+
+            probe = new NetherSkipPopupProbe(
+                IsInvalidated: false,
+                IsClosing: false,
+                IsActive: true,
+                HasOpenAnimation: true,
+                IsInTransition: isInTransition,
+                IsInOpenState: inOpen,
+                OpenNormalizedTime: normalizedTime
+            );
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "skip-popup-probe-failed:" + ex.GetType().Name + ":" + ex.Message;
             return false;
         }
     }
@@ -5845,6 +6026,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             _returnPopup = null;
             _continuePopup = null;
             _skipPopup = null;
+            _checkpointSkipPopupPolicy.Reset();
             _boostPopup = null;
             _returnConfirmPopup = null;
             _erosionPointNotificationPopup = null;
@@ -6044,6 +6226,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         _returnPopup = null;
         _continuePopup = null;
         _skipPopup = null;
+        _checkpointSkipPopupPolicy.Reset();
         _boostPopup = null;
         _returnConfirmPopup = null;
         _erosionPointNotificationPopup = null;
@@ -6132,6 +6315,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     _returnPopup = null;
                     _continuePopup = null;
                     _skipPopup = null;
+                    _checkpointSkipPopupPolicy.Reset();
                     _boostPopup = null;
                     _returnConfirmPopup = null;
                     _returnScrollController = null;
@@ -6601,6 +6785,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                     break;
                 case SkipPopupControllerTypeName:
                     _skipPopup = registration;
+                    _checkpointSkipPopupPolicy.Reset();
                     break;
                 case BoostPopupControllerTypeName:
                     _boostPopup = registration;
@@ -9841,6 +10026,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             _checkpointChildTask = null;
             _checkpointParentTaskWait.Clear();
             _checkpointSkipDecisionWait.Clear();
+            _checkpointSkipPopupPolicy.Reset();
             _checkpointTerminalTaskWait.Clear();
             _pendingCheckpointAction = action;
             if (adoptedRecoveredParent)
@@ -10143,6 +10329,50 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
                 );
             }
 
+            if (!TryReadSkipPopupProbe(registration, out NetherSkipPopupProbe probe, out string probeError))
+            {
+                NetherAutoClimbController.LogDiagnostic(
+                    "checkpoint-skip-probe-failed",
+                    new("error", probeError),
+                    new("sequence", registration.Sequence.ToString()),
+                    new("ownerGeneration", registration.OwnerGeneration.ToString())
+                );
+                return TerminalCheckpointFailure(
+                    NetherNativeActionResult.BindingUnavailable(probeError)
+                );
+            }
+
+            NetherSkipPopupStep step = _checkpointSkipPopupPolicy.Evaluate(registration.Sequence, probe);
+            switch (step.Kind)
+            {
+                case NetherSkipPopupStepKind.ConfirmedClosed:
+                    return ResolveCheckpointSkipDecision(step.Detail);
+                case NetherSkipPopupStepKind.WaitOpening:
+                case NetherSkipPopupStepKind.WaitCloseConfirmation:
+                    return NetherNativeActionResult.Started(step.Detail);
+                case NetherSkipPopupStepKind.FailOpeningTimeout:
+                    NetherAutoClimbController.LogDiagnostic(
+                        "checkpoint-skip-opening-timeout",
+                        new("outcome", "terminal-fail"),
+                        new("sequence", registration.Sequence.ToString()),
+                        new("ownerGeneration", registration.OwnerGeneration.ToString())
+                    );
+                    return TerminalCheckpointFailure(
+                        NetherNativeActionResult.BindingUnavailable(step.Detail)
+                    );
+                case NetherSkipPopupStepKind.FailNotClosed:
+                    NetherAutoClimbController.LogDiagnostic(
+                        "checkpoint-skip-decline-not-closed",
+                        new("outcome", "terminal-fail"),
+                        new("attempt", step.Attempt.ToString()),
+                        new("sequence", registration.Sequence.ToString()),
+                        new("ownerGeneration", registration.OwnerGeneration.ToString())
+                    );
+                    return TerminalCheckpointFailure(
+                        NetherNativeActionResult.BindingUnavailable(step.Detail)
+                    );
+            }
+
             NetherNativeActionResult decline = TryInvokeVersionedGeneratedCallback(
                 registration.Controller,
                 NetherCheckpointContinueNativeBinding.SkipDeclineCallbackInterop,
@@ -10151,8 +10381,69 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
             );
             if (decline.Kind != NetherNativeActionResultKind.Started)
                 return TerminalCheckpointFailure(decline);
-            return ResolveCheckpointSkipDecision("native-checkpoint-skip-declined");
+
+            bool invalidatedAfterInvoke = IsSkipPopupInvalidated(registration);
+            bool isClosingAfterInvoke = false;
+            if (!invalidatedAfterInvoke)
+            {
+                try
+                {
+                    if (!TryReadBoolean(
+                            registration.Popup,
+                            NetherNativeBindingCatalog.PopupIsClosingMember,
+                            out isClosingAfterInvoke
+                        ))
+                    {
+                        NetherAutoClimbController.LogDiagnostic(
+                            "checkpoint-skip-probe-failed",
+                            new("error", "missing-checkpoint-skip-popup-is-closing-after-decline"),
+                            new("sequence", registration.Sequence.ToString()),
+                            new("ownerGeneration", registration.OwnerGeneration.ToString())
+                        );
+                        return TerminalCheckpointFailure(
+                            NetherNativeActionResult.BindingUnavailable(
+                                "missing-checkpoint-skip-popup-is-closing-after-decline"
+                            )
+                        );
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string afterError = "skip-popup-probe-failed-after-decline:" + ex.GetType().Name + ":" + ex.Message;
+                    NetherAutoClimbController.LogDiagnostic(
+                        "checkpoint-skip-probe-failed",
+                        new("error", afterError),
+                        new("sequence", registration.Sequence.ToString()),
+                        new("ownerGeneration", registration.OwnerGeneration.ToString())
+                    );
+                    return TerminalCheckpointFailure(
+                        NetherNativeActionResult.BindingUnavailable(afterError)
+                    );
+                }
+            }
+
+            NetherSkipPopupStep afterInvoke = _checkpointSkipPopupPolicy.RecordDeclineInvoked(
+                registration.Sequence,
+                invalidatedAfterInvoke,
+                isClosingAfterInvoke
+            );
+            if (afterInvoke.Kind == NetherSkipPopupStepKind.ConfirmedClosed)
+                return ResolveCheckpointSkipDecision(afterInvoke.Detail);
+
+            NetherAutoClimbController.LogDiagnostic(
+                "checkpoint-skip-decline-not-closed",
+                new("outcome", "awaiting-close"),
+                new("attempt", afterInvoke.Attempt.ToString()),
+                new("invalidated", invalidatedAfterInvoke.ToString()),
+                new("isClosing", isClosingAfterInvoke.ToString()),
+                new("sequence", registration.Sequence.ToString()),
+                new("ownerGeneration", registration.OwnerGeneration.ToString())
+            );
+            return NetherNativeActionResult.Started(afterInvoke.Detail);
         }
+
+        if (_checkpointSkipPopupPolicy.HasDeclineBeenInvoked)
+            return ResolveCheckpointSkipDecision(NetherCheckpointSkipPopupPolicy.DetailDeclined);
 
         if ((_boostPopup is PopupRegistration boost
                 && IsCurrentCheckpointPopup(boost, NetherCheckpointPopupKind.Boost))
@@ -10179,6 +10470,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
     private NetherNativeActionResult ResolveCheckpointSkipDecision(string detail)
     {
         _checkpointSkipDecisionWait.Clear();
+        _checkpointSkipPopupPolicy.Reset();
         if (!_checkpointFlow.ResolveSkipDecision())
         {
             return TerminalCheckpointFailure(
@@ -10449,6 +10741,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         _checkpointChildTask = null;
         _checkpointParentTaskWait.Clear();
         _checkpointSkipDecisionWait.Clear();
+        _checkpointSkipPopupPolicy.Reset();
         _checkpointTerminalTaskWait.Clear();
         _checkpointOwnerGeneration = 0;
         _checkpointMinimumSequence = 0;
@@ -10466,6 +10759,7 @@ internal sealed class NetherRuntimeBridge : NetherOwnedPopupStageBridgeAdapter, 
         _checkpointChildTask = null;
         _checkpointParentTaskWait.Clear();
         _checkpointSkipDecisionWait.Clear();
+        _checkpointSkipPopupPolicy.Reset();
         _checkpointTerminalTaskWait.Clear();
         _checkpointOwnerGeneration = 0;
         _checkpointMinimumSequence = 0;

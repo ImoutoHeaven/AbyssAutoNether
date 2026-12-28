@@ -112,7 +112,7 @@ public sealed class NetherNativeCompatibilityPreflightTests
             NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
 
         Assert.True(report.IsCompatible, string.Join(Environment.NewLine, report.Failures));
-        Assert.Equal(69, report.CheckedMethodCount);
+        Assert.Equal(71, report.CheckedMethodCount);
         Assert.Equal(22, report.CheckedGeneratedMethodCount);
         Assembly project = packaged.Assemblies.Single(assembly => assembly.GetName().Name == "Project");
         Assert.NotNull(project.GetType(NetherNativeBindingCatalog.NetherUtilityType)!
@@ -739,6 +739,8 @@ public sealed class NetherNativeCompatibilityPreflightTests
                 }
             }
             context.LoadFromAssemblyPath(Path.Combine(interopDirectory, "Absf.dll"));
+            context.LoadFromAssemblyPath(Path.Combine(interopDirectory, "UnityEngine.AnimationModule.dll"));
+            context.LoadFromAssemblyPath(Path.Combine(interopDirectory, "UnityEngine.CoreModule.dll"));
             context.LoadFromAssemblyPath(typeof(Plugin).Assembly.Location);
             return new PackagedInteropAssemblies(context);
         }

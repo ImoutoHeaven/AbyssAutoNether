@@ -239,6 +239,28 @@ internal static class NetherNativeBindingCatalog
         new[] { "UnityEngine.Animator", "System.Int32", "System.Int32" },
         "System.Boolean"
     );
+    public const string SkipPopupType = "Project.NetherSkipPopup.NetherSkipPopup";
+    public const string AnimatorType = "UnityEngine.Animator";
+    public const string AnimatorStateInfoType = "UnityEngine.AnimatorStateInfo";
+    public const string AnimatorNormalizedTimeMember = "normalizedTime";
+    public const string PopupIsClosingMember = "IsClosing";
+    public const string PopupAnimatorMember = "_animator";
+    public const string PopupOpenAnimationMember = "_popupOpenAnimation";
+    public const string PopupOpenAnimationHashMember = "Hash";
+    public const string ComponentGameObjectMember = "gameObject";
+    public const string GameObjectActiveInHierarchyMember = "activeInHierarchy";
+    public static NetherInteropPatchBinding AnimatorIsInTransition { get; } = Instance(
+        AnimatorType,
+        "IsInTransition",
+        new[] { "System.Int32" },
+        "System.Boolean"
+    );
+    public static NetherInteropPatchBinding AnimatorGetCurrentStateInfo { get; } = Instance(
+        AnimatorType,
+        "GetCurrentAnimatorStateInfo",
+        new[] { "System.Int32" },
+        AnimatorStateInfoType
+    );
     public static NetherInteropPatchBinding AppButtonSubmit { get; } = Instance(
         "Project.AppButton",
         "OnSubmit",
@@ -340,6 +362,8 @@ internal static class NetherNativeBindingCatalog
                 ReturnConfirm,
                 TreasureSkip,
                 AnimatorIsState,
+                AnimatorIsInTransition,
+                AnimatorGetCurrentStateInfo,
                 AppButtonSubmit,
                 TabGroupUpdate,
                 BattleSettingsGetAuto,
@@ -575,6 +599,13 @@ internal static class NetherNativeBindingCatalog
             ("Project.User.NetherData", "LastCodeLotteRarityType", "System.Int32"),
             ("Project.User.NetherData", "RouletteSuccessCount", "System.Int32"),
             ("Project.User.NetherPointData", "FreeStack", "System.Int32"),
+            (AnimatorStateInfoType, AnimatorNormalizedTimeMember, "System.Single"),
+            (SkipPopupType, PopupIsClosingMember, "System.Boolean"),
+            (SkipPopupType, PopupAnimatorMember, AnimatorType),
+            (SkipPopupType, PopupOpenAnimationMember, "Project.AnimatorNameWithHash"),
+            (SkipPopupType, PopupOpenAnimationMember + "." + PopupOpenAnimationHashMember, "System.Int32"),
+            (SkipPopupType, ComponentGameObjectMember, "UnityEngine.GameObject"),
+            (SkipPopupType, ComponentGameObjectMember + "." + GameObjectActiveInHierarchyMember, "System.Boolean"),
         };
 
     public static IReadOnlyList<string> RequiredTypes { get; } = new[]
