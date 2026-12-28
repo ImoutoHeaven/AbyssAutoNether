@@ -78,6 +78,11 @@ internal interface INetherRuntimeBridge : INetherRuntimeParentDriver, INetherRea
         NetherRankFiveKeyProcurementDecision? decision
     );
 
+    /// <summary>Applies a snapshot-matched horizon-refined pre-entry projection for live popup binding.</summary>
+    void ApplyEffectiveInteractivePreEntry(
+        NetherRuntimeInteractivePreEntryInputsResult? refined
+    );
+
     /// <summary>
     /// Copies one immutable strategy package from the same current FloorSelection owner and
     /// authoritative snapshot. Missing optional mechanics stay component-local unknowns.
@@ -397,6 +402,31 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
     {
         lock (_gate)
             _pendingRankFiveKeyProcurement = decision;
+    }
+
+    public void ApplyEffectiveInteractivePreEntry(
+        NetherRuntimeInteractivePreEntryInputsResult? refined
+    )
+    {
+        if (refined is not { IsSuccess: true } || refined.SnapshotFingerprint == null)
+            return;
+        lock (_gate)
+        {
+            if (_authoritativeRouteSnapshotFingerprint == refined.SnapshotFingerprint
+                || _latestInteractivePreEntryInputs?.SnapshotFingerprint == refined.SnapshotFingerprint)
+            {
+                _latestInteractivePreEntryInputs = refined;
+            }
+        }
+    }
+
+    internal NetherRuntimeInteractivePreEntryInputsResult? LatestInteractivePreEntryInputsForTesting
+    {
+        get
+        {
+            lock (_gate)
+                return _latestInteractivePreEntryInputs;
+        }
     }
 
     public bool HasRegisteredFloorSelection
@@ -1547,6 +1577,15 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
             NetherCodePolicyRouteEvidence routeEvidence;
             if (!captureFloorRouteEvidence)
             {
+                MNetherMapFloors[]? nativeMapFloors = masterDataStore.GetCache<MNetherMapFloors>();
+                NetherCodePolicyBossFloorRow[]? mapBossFloorRows = nativeMapFloors?
+                    .Where(row => row != null && row.type == (int)NetherFloorNodeType.Boss)
+                    .Select(row => new NetherCodePolicyBossFloorRow(
+                        row.m_nether_map_id,
+                        row.id,
+                        row.min_order
+                    ))
+                    .ToArray();
                 routeEvidence = battleRows == null || battleStageRows == null
                     ? NetherCodePolicyRouteEvidence.BattleResultBeforeFloorRebind() with
                     {
@@ -1555,7 +1594,8 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
                     : NetherCodePolicyRouteEvidenceMapper.MapBattleResultBeforeFloorRebind(
                         snapshot,
                         battleRows,
-                        battleStageRows
+                        battleStageRows,
+                        mapBossFloorRows
                     );
             }
             else
@@ -5637,7 +5677,7 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
         return true;
     }
 
-    private static T[]? TryGetOptionalMasterCache<T>(MasterDataStore? masterDataStore)
+    internal static T[]? TryGetOptionalMasterCache<T>(MasterDataStore? masterDataStore)
         where T : Il2CppObjectBase
     {
         if (masterDataStore == null)
@@ -5767,6 +5807,20 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
         }
     }
 
+    private static int GetMaxTableRowLevel(
+        IReadOnlyDictionary<(long CodeId, int Level), MNetherCodeLevelEffects> levelEffectsByKey,
+        long codeId
+    )
+    {
+        int maxRowLevel = 0;
+        foreach ((long rowCodeId, int rowLevel) in levelEffectsByKey.Keys)
+        {
+            if (rowCodeId == codeId && rowLevel > maxRowLevel)
+                maxRowLevel = rowLevel;
+        }
+        return maxRowLevel;
+    }
+
     private static int InvokeNativeGetNetherCodeMaxLevel(long codeId) =>
         Project.Nether.NetherUtility.GetNetherCodeMaxLevel(codeId);
 
@@ -5776,7 +5830,8 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
         IReadOnlySet<long> codeIdsWithLevelEffects,
         long codeId,
         out int maxLevel,
-        out string error
+        out string error,
+        IReadOnlyDictionary<(long CodeId, int Level), MNetherCodeLevelEffects>? levelEffectsByKey = null
     )
     {
         bool hasLevelEffectRows = codeIdsWithLevelEffects.Contains(codeId);
@@ -5815,7 +5870,23 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
             return false;
         }
 
-        if (levelEffectRowsPointer != IntPtr.Zero)
+        if (levelEffectsByKey != null)
+        {
+            int maxTableRowLevel = GetMaxTableRowLevel(levelEffectsByKey, codeId);
+            if (NetherCodeRuntimeSemanticMapper.TryResolveMaxLevelFromTable(
+                    codeId,
+                    maxTableRowLevel,
+                    out int tableMaxLevel,
+                    out _
+                )
+                && tableMaxLevel > 0
+                && tableMaxLevel != maxLevel)
+            {
+                maxLevel = Math.Min(maxLevel, tableMaxLevel);
+            }
+        }
+
+        if (levelEffectsByKey != null && levelEffectRowsPointer != IntPtr.Zero)
         {
             lock (_gate)
             {

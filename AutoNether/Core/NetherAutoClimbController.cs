@@ -3151,8 +3151,10 @@ internal static class NetherAutoClimbController
         }
 
         // The final route plan is the production owner of the exact pre-entry proof. Publish its
-        // branch-local procurement state only after the consistency gate, so a repeated native
-        // capture cannot replace a proven budget with an empty or alternate-branch observation.
+        // branch-local procurement state and horizon-refined pre-entry projection only after the
+        // consistency gate, so live popups bind the exact horizon-safe option.
+        if (routeDecision.EffectiveInteractivePreEntry is { IsSuccess: true } effectivePreEntry)
+            _bridge.ApplyEffectiveInteractivePreEntry(effectivePreEntry);
         if (routeDecision.RouteIdentity is NetherRouteBranchIdentity routeIdentity)
         {
             _bridge.CommitRouteOwnedEventProcurementCommitments(

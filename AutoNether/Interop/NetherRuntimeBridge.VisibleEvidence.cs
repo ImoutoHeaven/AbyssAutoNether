@@ -212,6 +212,7 @@ internal sealed partial class NetherRuntimeBridge
         bool requireCompleteRecoveryBranchSafety;
         NetherRankFiveKeyProcurementDecision? rankFiveKeyProcurement;
         NetherActiveCodeErosionProjection? cachedRouteActiveCodeErosion;
+        bool? researchIncomplete;
         lock (_gate)
         {
             _latestInteractivePreEntryInputs = null;
@@ -232,6 +233,12 @@ internal sealed partial class NetherRuntimeBridge
             rankFiveKeyProcurement = _pendingRankFiveKeyProcurement;
             cachedRouteActiveCodeErosion = _latestRouteActiveCodeErosionFingerprint == snapshot.Fingerprint
                 ? _latestRouteActiveCodeErosionProjection
+                : null;
+            NetherStrategyEvidencePackage? strategyPackage = _latestStrategyEvidencePackage;
+            researchIncomplete = settings.StrategyMode == NetherStrategyMode.Research
+                && strategyPackage?.EvidenceAudit != null
+                && strategyPackage.EvidenceAudit.SnapshotFingerprint == snapshot.Fingerprint
+                ? NetherResearchObjectivePolicy.ToRouteIncomplete(strategyPackage.EvidenceAudit)
                 : null;
         }
         NetherActiveCodeErosionProjection activeCodeErosion =
@@ -345,6 +352,7 @@ internal sealed partial class NetherRuntimeBridge
                     // selected node must not certify a later node that reuses the same native row.
                     RequireCompleteRecoveryBranchSafety = false,
                     RankFiveKeyProcurement = rankFiveKeyProcurement,
+                    ResearchIncomplete = researchIncomplete,
                     TypedSemanticProvider = typedSemanticProvider,
                 };
                 NetherRuntimeInteractivePreEntryCaptureResult result =

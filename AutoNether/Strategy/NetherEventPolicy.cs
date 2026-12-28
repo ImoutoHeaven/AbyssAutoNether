@@ -558,9 +558,7 @@ internal sealed class NetherEventPolicy
                 snapshot.RunKind
             ))
             .ToArray();
-        if (exactLateBags.Length == 0
-            || exactLateBags.Any(bag => bag.ContentId <= 0)
-            || exactLateBags.Select(bag => bag.ContentId).Distinct().Count() != exactLateBags.Length)
+        if (exactLateBags.Length == 0 || !HasDistinctPositiveBagContentIds(exactLateBags))
         {
             return Finish(new NetherShopDecision { Kind = NetherShopDecisionKind.Leave });
         }
@@ -712,9 +710,7 @@ internal sealed class NetherEventPolicy
                 gate = NetherShopOptionHardGate.Affordability;
                 detail = "late-shop-gold-unavailable";
             }
-            else if (exactLateBags.Length == 0
-                || exactLateBags.Any(bag => bag.ContentId <= 0)
-                || exactLateBags.Select(bag => bag.ContentId).Distinct().Count() != exactLateBags.Length)
+            else if (exactLateBags.Length == 0 || !HasDistinctPositiveBagContentIds(exactLateBags))
             {
                 gate = NetherShopOptionHardGate.CandidateIdentity;
                 detail = "late-rank-five-shop-candidate-not-unique";
@@ -735,6 +731,10 @@ internal sealed class NetherEventPolicy
         }
         return audits;
     }
+
+    private static bool HasDistinctPositiveBagContentIds(IReadOnlyList<NetherShopContent> bags) =>
+        bags.All(bag => bag.ContentId > 0)
+        && bags.Select(bag => bag.ContentId).Distinct().Count() == bags.Count;
 
     private bool TryDecideRecoveryFromCompleteBranchEvidence(
         NetherSnapshot snapshot,

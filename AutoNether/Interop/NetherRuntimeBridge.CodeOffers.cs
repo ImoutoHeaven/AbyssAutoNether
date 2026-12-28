@@ -156,13 +156,14 @@ internal sealed partial class NetherRuntimeBridge
                         codeIdsWithLevelEffects,
                         codeId,
                         out int maxLevel,
-                        out string maxLevelError
+                        out string maxLevelError,
+                        levelEffectsByKey
                     ))
                 {
                     return NetherRuntimeCodeCandidatesResult.Failure(maxLevelError);
                 }
                 int targetLevel = possessedLevelById.TryGetValue(codeId, out int ownedLevel) && ownedLevel > 0
-                    ? Math.Min(ownedLevel + 1, maxLevel)
+                    ? NetherCodeRuntimeSemanticMapper.ResolvePreviewGrantLevel(ownedLevel, maxLevel)
                     : 1;
                 ResolveCodeLevelEffect(
                     row,

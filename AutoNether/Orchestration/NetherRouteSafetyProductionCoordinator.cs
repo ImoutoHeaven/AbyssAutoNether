@@ -609,7 +609,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             settings,
             runtime,
             effectiveInteractivePreEntry,
-            out Dictionary<long, NetherBattleProjectionPayload> payloads,
             out Dictionary<long, NetherBattleRouteProjection> combatProjections
         );
 
@@ -626,7 +625,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 runtime,
                 ref effectiveInteractivePreEntry,
                 ref context,
-                ref payloads,
                 ref combatProjections
             );
         }
@@ -740,6 +738,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 snapshot.DifficultyErosionBonus,
                 runtime.ActiveCodeErosion
             );
+        var payloads = new Dictionary<long, NetherBattleProjectionPayload>();
         if (route.SelectedNode is { } selectedNode
             && IsCombat(selectedNode.NodeType)
             && context.IsHardSafe(selectedNode.NodeId)
@@ -776,13 +775,11 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherAutoClimbSettings settings,
         NetherRuntimeRouteSafetyData runtime,
         NetherRuntimeInteractivePreEntryInputsResult? interactivePreEntry,
-        out Dictionary<long, NetherBattleProjectionPayload> payloads,
         out Dictionary<long, NetherBattleRouteProjection> combatProjections
     )
     {
         var floorInputs = new List<NetherRouteSafetyFloorInput>(serverFloors.Count);
         var safeExitKnown = new Dictionary<long, bool>();
-        payloads = new Dictionary<long, NetherBattleProjectionPayload>();
         combatProjections = new Dictionary<long, NetherBattleRouteProjection>();
 
         foreach (NetherFloorNode floor in serverFloors)
@@ -884,7 +881,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherRuntimeRouteSafetyData runtime,
         ref NetherRuntimeInteractivePreEntryInputsResult effectivePreEntry,
         ref NetherRouteSafetyContext context,
-        ref Dictionary<long, NetherBattleProjectionPayload> payloads,
         ref Dictionary<long, NetherBattleRouteProjection> combatProjections
     )
     {
@@ -938,7 +934,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
 
             NetherRuntimeInteractivePreEntryInputsResult trialPreEntry = effectivePreEntry;
             NetherRouteSafetyContext trialContext = context;
-            Dictionary<long, NetherBattleProjectionPayload> trialPayloads = payloads;
             Dictionary<long, NetherBattleRouteProjection> trialCombatProjections = combatProjections;
             bool becameEligible = false;
 
@@ -966,7 +961,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     settings,
                     runtime,
                     trialPreEntry,
-                    out trialPayloads,
                     out trialCombatProjections
                 );
 
@@ -987,7 +981,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             {
                 effectivePreEntry = trialPreEntry;
                 context = trialContext;
-                payloads = trialPayloads;
                 combatProjections = trialCombatProjections;
                 eligibleFrontierIds.Add(candidate.NodeId);
             }

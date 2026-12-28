@@ -7114,6 +7114,14 @@ public class NetherAutoClimbControllerEndToEndTests
             BoundRankFiveKeyProcurement = decision;
         }
 
+        public void ApplyEffectiveInteractivePreEntry(NetherRuntimeInteractivePreEntryInputsResult? refined)
+        {
+            if (refined is { IsSuccess: true })
+                LastAppliedEffectiveInteractivePreEntry = refined;
+        }
+
+        public NetherRuntimeInteractivePreEntryInputsResult? LastAppliedEffectiveInteractivePreEntry { get; private set; }
+
         public NetherRuntimeInteractivePreEntryInputsResult TryCaptureInteractivePreEntryInputs(
             NetherSnapshot snapshot,
             NetherAutoClimbSettings settings

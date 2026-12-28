@@ -57,10 +57,11 @@ public sealed class Plugin : BasePlugin
         AutoNether.Config.Initialize();
         Instance = AddComponent<Hotkey>();
         PatchManager.Initialize();
-        // The production startup seam accepts only a snapshot-scoped authoritative provider.
-        // This standalone build has no native-backed semantic provider, so null is explicit and
-        // raw item/battle fields remain Unknown/fail-closed until an adapter is registered.
-        NetherAutoClimbController.Initialize(typedSemanticProviderFactory: null);
+        // Register the native MasterDataStore semantic provider by default; tests may override
+        // it via NetherAutoClimbController.RegisterTypedSemanticProviderFactory.
+        NetherAutoClimbController.Initialize(
+            typedSemanticProviderFactory: NetherMasterDataSemanticProvider.CreateScope
+        );
         _initialized = true;
 
         Log.LogInfo($"{PluginName} {PluginVersion} loaded; F12 controls Nether auto-climb.");

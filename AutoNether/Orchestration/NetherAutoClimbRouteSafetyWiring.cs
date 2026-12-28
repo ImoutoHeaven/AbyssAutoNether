@@ -24,6 +24,7 @@ internal sealed record NetherAutoClimbRouteSafetyDecision
     public IReadOnlyDictionary<long, NetherRecoveryBranchSafetyEvidence> RecoveryBranchSafetyByPartId { get; init; } =
         new Dictionary<long, NetherRecoveryBranchSafetyEvidence>();
     public NetherCodeTransformEligibilityEvidence? RecoveryTransformEligibility { get; init; }
+    public NetherRuntimeInteractivePreEntryInputsResult? EffectiveInteractivePreEntry { get; init; }
     public bool IsCombatSelectionMissingProjection { get; init; }
     /// <summary>
     /// The only SelectFloor action Controller may invoke.  A combat action is constructed here
@@ -98,6 +99,7 @@ internal sealed class NetherAutoClimbRouteSafetyWiring
             RankFiveKeyProcurement = plan.RankFiveKeyProcurement,
             RecoveryBranchSafetyByPartId = plan.RecoveryBranchSafetyByPartId,
             RecoveryTransformEligibility = plan.RecoveryTransformEligibility,
+            EffectiveInteractivePreEntry = plan.EffectiveInteractivePreEntry,
             IsCombatSelectionMissingProjection = missingProjection,
             SelectFloorAction = selectFloorAction,
         };

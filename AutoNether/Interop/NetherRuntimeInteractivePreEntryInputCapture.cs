@@ -51,6 +51,7 @@ internal sealed record NetherRuntimeInteractivePreEntryCaptureRequest(
         new Dictionary<long, NetherRecoveryBranchSafetyEvidence>();
     public bool RequireCompleteRecoveryBranchSafety { get; init; }
     public NetherRankFiveKeyProcurementDecision? RankFiveKeyProcurement { get; init; }
+    public bool? ResearchIncomplete { get; init; }
 }
 
 /// <summary>
@@ -140,6 +141,7 @@ internal sealed class NetherRuntimeInteractivePreEntryInputCapture
                 ?? new Dictionary<long, NetherRecoveryBranchSafetyEvidence>(),
             RequireCompleteRecoveryBranchSafety = request.RequireCompleteRecoveryBranchSafety,
             RankFiveKeyProcurement = request.RankFiveKeyProcurement,
+            ResearchIncomplete = request.ResearchIncomplete,
             CommittedProcurementByOption = request.CommittedProcurementByOption
                 ?? new Dictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget>(),
         };
