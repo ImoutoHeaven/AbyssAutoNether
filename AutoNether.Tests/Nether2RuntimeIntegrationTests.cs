@@ -3039,7 +3039,7 @@ public sealed class Nether2RuntimeIntegrationTests
             PreviousFloorIds = [eventNodeId],
         };
         NetherFloorNode[] floors = [prev, eventFloor, boss];
-        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99);
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 55);
         NetherActiveCodeErosionProjection activeCodeErosion = new()
         {
             ErosionProjectionKnown = true,
@@ -3243,6 +3243,197 @@ public sealed class Nether2RuntimeIntegrationTests
         NetherProjectionObservation observation = calibration.Observe(after);
         Assert.False(observation.IsDrift, observation.Detail);
         Assert.Equal(NetherPauseReason.None, observation.PauseReason);
+    }
+
+    [Fact]
+    public void Live_smoke_test_8_floor26_event_655_with_limit_99_selects_option_2_abyss_code_offer_15_to_19_to_58()
+    {
+        const long prevNodeId = 1000;
+        const long eventNodeId = 1001;
+        const long bossNodeId = 1002;
+
+        var prev = new NetherFloorNode(875, 25, 1, NetherFloorNodeType.Battle)
+        {
+            NodeId = prevNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+        };
+        var eventFloor = new NetherFloorNode(894, 26, 1, NetherFloorNodeType.Event)
+        {
+            NodeId = eventNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [prevNodeId],
+        };
+        var boss = new NetherFloorNode(912, 30, 1, NetherFloorNodeType.Boss)
+        {
+            NodeId = bossNodeId,
+            ApiFloorIndex = 1,
+            IsUnlocked = true,
+            PreviousFloorIds = [eventNodeId],
+        };
+        NetherFloorNode[] floors = [prev, eventFloor, boss];
+        NetherAutoClimbSettings settings = CreateNether2Settings(maxErosionLimit: 99);
+        NetherActiveCodeErosionProjection activeCodeErosion = new()
+        {
+            ErosionProjectionKnown = true,
+            CodeHash = "nether2-smoke8-130024-lv1",
+            ErosionEffects = [new NetherCodeEffect(130024, NetherCodeEffectKind.ErosionAdditionDown, 1)],
+        };
+
+        NetherSnapshot before = CreateNether2Snapshot(erosion: 15) with
+        {
+            MapId = 2,
+            CurrentFloorId = 875,
+            CurrentNodeId = prevNodeId,
+            FloorLevel = 25,
+            MasterMaxFloorLevel = 30,
+            AuthoritativeBossFloorLevels = [10, 20, 30],
+            DifficultyLevel = 1,
+            DifficultyErosionBonus = 5,
+            NetherGold = 1157,
+            TreasureKeyCount = 0,
+            CodeHash = activeCodeErosion.CodeHash,
+            Characters = [new NetherCharacterState(1300008, 1000, true)],
+            Floors = floors,
+        };
+
+        NetherFloorEventMasterRow[] eventRows = [new(655, 9, 1, 21001, 21002, 0, 0) { Type = 1 }];
+        NetherFloorEventPartMasterRow[] partRows =
+        [
+            new(21001, 2, 100, 0, 0, 0, 0, 0, 0, 0) { LotteryContentId = 1, LotteryAmount = 1 },
+            new(21002, 3, 40, 0, 0, 0, 0, 160, 0, 1),
+        ];
+        NetherStrategyBattleMasterRow[] battleRows = [new(310, 912, 2, 171, 1000)];
+
+        NetherStrategyVisibleEvidenceCaptureResult visibleCapture = NetherStrategyVisibleEvidenceMapper.Map(
+            new NetherStrategyVisibleEvidenceCaptureRequest(floors, battleRows, [], eventRows, partRows, [])
+            {
+                EventRelationRows = [new NetherFloorEventRelationMasterRow(894, 655)],
+            }
+        );
+        Assert.True(visibleCapture.IsSuccess, visibleCapture.Detail);
+
+        NetherStrategyEvidenceMapResult mapped = NetherStrategyEvidenceMapper.Map(
+            new NetherStrategyEvidenceMapRequest(
+                new NetherStrategyEvidenceIdentity(2, 2, 2, before.Fingerprint),
+                before
+            )
+            {
+                StrategyMode = settings.StrategyMode,
+                VisibleMap = visibleCapture.Evidence,
+            }
+        );
+        Assert.True(mapped.IsMapped, mapped.Detail);
+
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Event,
+            894,
+            [new NetherFloorMasterBoundsRow(894, 0, 10000000)],
+            eventRows,
+            partRows,
+            before.ErosionPoint,
+            [1000],
+            before.NetherGold,
+            before.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = eventNodeId,
+            FloorExtendId = 0,
+            EventRelationRows = [new NetherFloorEventRelationMasterRow(894, 655)],
+            RunKind = NetherRunKind.Nether2,
+            MaxErosionPoint = before.MaxErosionPoint,
+            DifficultyErosionBonus = before.DifficultyErosionBonus,
+            ActiveCodeErosion = activeCodeErosion,
+        };
+        NetherInteractiveFloorPreEntrySafetyResult preEntrySafety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(preEntrySafety.IsSafe, preEntrySafety.Detail);
+        Assert.Equal(2, preEntrySafety.SafeOptionNumberByEventId[655]);
+
+        NetherRuntimeInteractivePreEntryInputsResult interactive =
+            NetherRuntimeInteractivePreEntryInputsResult.Success(
+                new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+                {
+                    [eventNodeId] = new NetherRuntimeInteractivePreEntryCaptureResult
+                    {
+                        IsCaptured = true,
+                        Input = preEntryInput,
+                        Safety = preEntrySafety,
+                    },
+                },
+                before.Fingerprint
+            );
+
+        var rawPopup = new NetherRuntimePopupContext
+        {
+            Kind = NetherRuntimePopupKind.Event,
+            RawFloorType = (int)NetherFloorNodeType.Event,
+            OwnerAction = NetherActionKind.SelectFloor,
+            OwnerGeneration = 9,
+            Sequence = 25,
+            RouteOwnedNodeId = eventNodeId,
+            FloorId = 894,
+            NodeId = eventNodeId,
+            Options =
+            [
+                new NetherEventOption(
+                    1,
+                    [
+                        new NetherEffect(NetherEffectKind.Damage, 100),
+                        new NetherEffect(NetherEffectKind.OpaqueLotteryReward, 1) { ContentId = 1 },
+                    ]
+                )
+                {
+                    EventId = 655,
+                    EventPartId = 21001,
+                    RequiresExactBinding = true,
+                },
+                new NetherEventOption(
+                    2,
+                    [
+                        new NetherEffect(NetherEffectKind.Erosion, 40),
+                        new NetherEffect(NetherEffectKind.AbyssCodeOffer, 1),
+                    ]
+                )
+                {
+                    EventId = 655,
+                    EventPartId = 21002,
+                    RequiresExactBinding = true,
+                },
+            ],
+        };
+
+        NetherRuntimePopupContext boundPopup = NetherEventProductionEvidenceBinding.Bind(
+            rawPopup,
+            mapped.Package,
+            interactive,
+            settings,
+            activeCodeErosion,
+            liveErosionPoint: 19,
+            liveMaxErosionPoint: 19
+        );
+        NetherSnapshot popupSnapshot = before with
+        {
+            Status = NetherSessionStatus.Wait,
+            CurrentFloorId = 894,
+            CurrentNodeId = eventNodeId,
+            FloorLevel = 26,
+            FloorIndex = 1,
+            ErosionPoint = 19,
+            MaxErosionPoint = 19,
+        };
+        NetherPopupDispatchDecision dispatch = NetherPopupDispatchPolicy.Decide(
+            popupSnapshot,
+            boundPopup,
+            settings,
+            activeCodeErosion
+        );
+        Assert.Equal(NetherPopupDispatchKind.NativeAction, dispatch.Kind);
+        Assert.Equal(NetherActionKind.SelectEventOption, dispatch.Action.Kind);
+        Assert.Equal(2, dispatch.Action.OptionNumber);
+        Assert.Equal(58, dispatch.ProjectedErosion);
     }
 
     [Fact]

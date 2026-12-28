@@ -1279,6 +1279,12 @@ internal sealed record NetherInteractiveFloorPreEntrySafetyInput(
     /// </summary>
     public IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget> CommittedProcurementByOption { get; init; } =
         new Dictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget>();
+    /// <summary>
+    /// Optional caller-known Research completion state used during Phase-A pre-entry option
+    /// projection. Null preserves fail-safe conservative Research behavior until live evidence
+    /// is available.
+    /// </summary>
+    public bool? ResearchIncomplete { get; init; }
 }
 
 /// <summary>
@@ -1413,7 +1419,7 @@ internal sealed record NetherRankFiveKeyProcurementCommitment
             or NetherKeyProcurementSourceKind.ErosionPaidEventKey
                 ? SourceEventId > 0 && SourceEventPartId > 0 && SourceOptionNumber > 0
                 : SourceKind == NetherKeyProcurementSourceKind.ShopGold200
-                    && SourceContentId > 0 && GoldCost == 200);
+                    && SourceContentId > 0 && GoldCost is 100 or 200);
 }
 
 internal sealed record NetherRankFiveKeyProcurementInput(

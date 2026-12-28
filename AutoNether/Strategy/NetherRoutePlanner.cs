@@ -31,6 +31,8 @@ internal sealed record NetherRouteSafetyContext
     public IReadOnlyDictionary<long, bool> RequiresUserPauseByFloorId { get; init; } = new Dictionary<long, bool>();
     public IReadOnlyDictionary<long, NetherRouteHorizonSafetyEvaluation> HorizonEvaluationByFloorId
         { get; init; } = new Dictionary<long, NetherRouteHorizonSafetyEvaluation>();
+    public IReadOnlyDictionary<long, IReadOnlyList<NetherRouteHorizonSafetyEvaluation>> EligibleHorizonsByFloorId
+        { get; init; } = new Dictionary<long, IReadOnlyList<NetherRouteHorizonSafetyEvaluation>>();
     /// <summary>
     /// Strategy facts used only after the complete visible horizon passes the hard safety gate.
     /// Null means the current native client cannot project the future settlement response. Research
@@ -104,12 +106,26 @@ internal sealed record NetherRouteSafetyContext
             ? value
             : null;
 
-    public bool HasMandatoryRankFiveKeyObjective(long floorId)
+    public IReadOnlyList<NetherRouteHorizonSafetyEvaluation> EligibleHorizons(long floorId)
     {
+        if (EligibleHorizonsByFloorId.TryGetValue(floorId, out IReadOnlyList<NetherRouteHorizonSafetyEvaluation>? list)
+            && list != null
+            && list.Count > 0)
+        {
+            return list;
+        }
         NetherRouteHorizonSafetyEvaluation? horizon = HorizonEvaluation(floorId);
-        return horizon?.Steps != null
-            && horizon.Steps.Any(step => MandatoryRankFiveKeyObjectiveNodeIds.Contains(step.NodeId));
+        return horizon != null && horizon.IsEligible
+            ? new[] { horizon }
+            : Array.Empty<NetherRouteHorizonSafetyEvaluation>();
     }
+
+    public bool HasMandatoryRankFiveKeyObjective(NetherRouteHorizonSafetyEvaluation? horizon) =>
+        horizon?.Steps != null
+        && horizon.Steps.Any(step => MandatoryRankFiveKeyObjectiveNodeIds.Contains(step.NodeId));
+
+    public bool HasMandatoryRankFiveKeyObjective(long floorId) =>
+        EligibleHorizons(floorId).Any(HasMandatoryRankFiveKeyObjective);
 
     public string DiagnosticDetail(long floorId)
     {
@@ -191,6 +207,8 @@ internal sealed record NetherRoutePlan
     public string PauseDetail { get; init; } = string.Empty;
     public IReadOnlyList<NetherRouteCandidateAudit> Audit { get; init; } = Array.Empty<NetherRouteCandidateAudit>();
     public NetherRouteSelectionEvidence? SelectionEvidence { get; init; }
+    public IReadOnlyDictionary<long, NetherRouteHorizonSafetyEvaluation> OptimalHorizonByFloorId { get; init; } =
+        new Dictionary<long, NetherRouteHorizonSafetyEvaluation>();
     public bool HasSelection => SelectedNode != null;
 }
 
@@ -277,6 +295,8 @@ internal sealed class NetherRoutePlanner
             );
         }
 
+        bool modeResearchIncomplete = context.StrategyMode == NetherStrategyMode.Research
+            && context.ResearchIncomplete != false;
         var safeCandidates = new List<Candidate>();
         foreach (NetherFloorNode candidate in candidates)
         {
@@ -356,8 +376,10 @@ internal sealed class NetherRoutePlanner
                 continue;
             }
 
-            NetherRouteHorizonSafetyEvaluation? horizon = context.HorizonEvaluation(candidate.NodeId);
-            if (useVisibleBranchVector && horizon == null)
+            IReadOnlyList<NetherRouteHorizonSafetyEvaluation> eligibleHorizons = useVisibleBranchVector
+                ? context.EligibleHorizons(candidate.NodeId)
+                : Array.Empty<NetherRouteHorizonSafetyEvaluation>();
+            if (useVisibleBranchVector && eligibleHorizons.Count == 0)
             {
                 UpdateCandidateAudit(audit, Reject(
                     candidate.NodeId,
@@ -368,7 +390,71 @@ internal sealed class NetherRoutePlanner
                 ));
                 continue;
             }
-            if (useVisibleBranchVector && !HasCompleteVisibleHorizon(candidate.NodeId, horizon))
+            if (!useVisibleBranchVector)
+            {
+                NetherRouteHorizonSafetyEvaluation? legacyHorizon = context.HorizonEvaluation(candidate.NodeId);
+                UpdateCandidateAudit(audit, CreateEligibleCandidateAudit(
+                    candidate,
+                    context,
+                    legacyHorizon,
+                    null,
+                    useVisibleBranchVector: false
+                ));
+                safeCandidates.Add(new Candidate(
+                    candidate,
+                    true,
+                    true,
+                    context.ProjectedErosionDelta(candidate.NodeId),
+                    context.ProjectedHpDelta(candidate.NodeId),
+                    context.SafeCodeOpportunity(candidate.NodeId),
+                    legacyHorizon,
+                    null
+                ));
+                continue;
+            }
+
+            Candidate? bestTrajectory = null;
+            bool anyCompleteHorizon = false;
+            NetherRouteEncounterVector? firstUnknownVector = null;
+            foreach (NetherRouteHorizonSafetyEvaluation candidateHorizon in eligibleHorizons)
+            {
+                if (!HasCompleteVisibleHorizon(candidate.NodeId, candidateHorizon))
+                    continue;
+                anyCompleteHorizon = true;
+                NetherRouteEncounterVector vector = NetherRouteEncounterVectorPolicy.Build(
+                    snapshot,
+                    context,
+                    candidate,
+                    candidateHorizon
+                );
+                if (!vector.IsKnown)
+                {
+                    firstUnknownVector ??= vector;
+                    continue;
+                }
+                Candidate trajectory = new(
+                    candidate,
+                    true,
+                    true,
+                    context.ProjectedErosionDelta(candidate.NodeId),
+                    context.ProjectedHpDelta(candidate.NodeId),
+                    context.SafeCodeOpportunity(candidate.NodeId),
+                    candidateHorizon,
+                    vector
+                );
+                if (bestTrajectory == null
+                    || CompareCandidates(
+                        trajectory,
+                        bestTrajectory.Value,
+                        context,
+                        modeResearchIncomplete,
+                        out _
+                    ) > 0)
+                {
+                    bestTrajectory = trajectory;
+                }
+            }
+            if (!anyCompleteHorizon)
             {
                 UpdateCandidateAudit(audit, Reject(
                     candidate.NodeId,
@@ -379,21 +465,17 @@ internal sealed class NetherRoutePlanner
                 ));
                 continue;
             }
-
-            NetherRouteEncounterVector? vector = useVisibleBranchVector
-                ? NetherRouteEncounterVectorPolicy.Build(snapshot, context, candidate, horizon!)
-                : null;
-            if (useVisibleBranchVector && vector is not { IsKnown: true })
+            if (!bestTrajectory.HasValue)
             {
-                string detail = string.IsNullOrWhiteSpace(vector?.UnknownReason)
+                string detail = string.IsNullOrWhiteSpace(firstUnknownVector?.UnknownReason)
                     ? "visible-route-vector-unknown"
-                    : vector.UnknownReason;
+                    : firstUnknownVector.UnknownReason;
                 UpdateCandidateAudit(audit, Reject(
                     candidate.NodeId,
                     "unknown-node",
                     NetherRouteCandidateHardGate.VisibleSemanticVector,
                     detail,
-                    vector?.UnknownReasonCode is NetherStrategyUnknownReasonCode code
+                    firstUnknownVector?.UnknownReasonCode is NetherStrategyUnknownReasonCode code
                         && code != NetherStrategyUnknownReasonCode.None
                         ? code
                         : NetherStrategyUnknownReasonCodes.FromDetail(detail)
@@ -403,20 +485,11 @@ internal sealed class NetherRoutePlanner
             UpdateCandidateAudit(audit, CreateEligibleCandidateAudit(
                 candidate,
                 context,
-                horizon,
-                vector,
-                useVisibleBranchVector
+                bestTrajectory.Value.Horizon,
+                bestTrajectory.Value.EncounterVector,
+                useVisibleBranchVector: true
             ));
-            safeCandidates.Add(new Candidate(
-                candidate,
-                true,
-                true,
-                context.ProjectedErosionDelta(candidate.NodeId),
-                context.ProjectedHpDelta(candidate.NodeId),
-                context.SafeCodeOpportunity(candidate.NodeId),
-                horizon,
-                vector
-            ));
+            safeCandidates.Add(bestTrajectory.Value);
         }
 
         if (safeCandidates.Count == 0)
@@ -435,12 +508,6 @@ internal sealed class NetherRoutePlanner
             return Pause(reason, "no-safe-frontier", audit);
         }
 
-        // The current native client exposes family settlement points only after Result. A missing
-        // pre-settlement projection cannot prove completion, so explicit Research mode keeps the
-        // incomplete-family semantic order. This is conservative priority, not a fabricated point
-        // projection or a transition to a later configured family.
-        bool modeResearchIncomplete = context.StrategyMode == NetherStrategyMode.Research
-            && context.ResearchIncomplete != false;
         Candidate selected = safeCandidates[0];
         for (int index = 1; index < safeCandidates.Count; index++)
         {
@@ -525,6 +592,12 @@ internal sealed class NetherRoutePlanner
                 selected.Node.NodeId,
                 NetherRouteBranchIdentity.CreatePathFingerprint(selectedPathNodeIds)
             );
+        var optimalHorizonByFloorId = new Dictionary<long, NetherRouteHorizonSafetyEvaluation>(safeCandidates.Count);
+        foreach (Candidate safeCandidate in safeCandidates)
+        {
+            if (safeCandidate.Horizon != null)
+                optimalHorizonByFloorId[safeCandidate.Node.NodeId] = safeCandidate.Horizon;
+        }
         return new NetherRoutePlan
         {
             SelectedNode = selected.Node,
@@ -532,6 +605,7 @@ internal sealed class NetherRoutePlanner
             SelectedPathNodeIds = selectedPathNodeIds,
             BranchIdentity = branchIdentity,
             Audit = audit,
+            OptimalHorizonByFloorId = optimalHorizonByFloorId,
             SelectionEvidence = new NetherRouteSelectionEvidence
             {
                 SemanticVector = selected.EncounterVector,
@@ -925,6 +999,16 @@ internal sealed class NetherRoutePlanner
                 rationale = "semantic-vector-unknown";
                 return 0;
             }
+            if (context.MandatoryRankFiveKeyObjectiveNodeIds.Count > 0)
+            {
+                int objective = context.HasMandatoryRankFiveKeyObjective(left.Horizon)
+                    .CompareTo(context.HasMandatoryRankFiveKeyObjective(right.Horizon));
+                if (objective != 0)
+                {
+                    rationale = "rank-five-objective";
+                    return objective;
+                }
+            }
             bool avoidTreasure = context.StrategySettings?.EffectiveTreasureMode(context.RunKind)
                 == NetherTreasureMode.Avoid;
             int semantic = leftVector.CompareTo(rightVector, researchIncomplete, avoidTreasure);
@@ -955,6 +1039,15 @@ internal sealed class NetherRoutePlanner
                 rationale = "peak-erosion";
                 return peak;
             }
+            int finalErosion = right.Horizon?.FinalErosion is int rightFinal
+                && left.Horizon?.FinalErosion is int leftFinal
+                    ? rightFinal.CompareTo(leftFinal)
+                    : 0;
+            if (finalErosion != 0)
+            {
+                rationale = "final-erosion";
+                return finalErosion;
+            }
             int hp = left.Horizon?.MinimumActiveCharacterHpPermille is int leftHp
                 && right.Horizon?.MinimumActiveCharacterHpPermille is int rightHp
                     ? leftHp.CompareTo(rightHp)
@@ -964,8 +1057,23 @@ internal sealed class NetherRoutePlanner
                 rationale = "active-hp";
                 return hp;
             }
+            int coordCompare = CompareCoordinates(left.Node, right.Node);
+            if (coordCompare != 0)
+            {
+                rationale = "coordinates";
+                return coordCompare;
+            }
+            if (left.Horizon?.Steps != null && right.Horizon?.Steps != null)
+            {
+                int pathCompare = ComparePathNodeIds(left.Horizon.Steps, right.Horizon.Steps);
+                if (pathCompare != 0)
+                {
+                    rationale = "path-coordinates";
+                    return pathCompare;
+                }
+            }
             rationale = "coordinates";
-            return CompareCoordinates(left.Node, right.Node);
+            return 0;
         }
 
         // Compatibility path for route fixtures that intentionally carry no visible semantic
@@ -1038,5 +1146,20 @@ internal sealed class NetherRoutePlanner
             return result;
         result = right.FloorId.CompareTo(left.FloorId);
         return result != 0 ? result : right.NodeId.CompareTo(left.NodeId);
+    }
+
+    private static int ComparePathNodeIds(
+        IReadOnlyList<NetherRouteHorizonStepAudit> left,
+        IReadOnlyList<NetherRouteHorizonStepAudit> right
+    )
+    {
+        int count = Math.Min(left.Count, right.Count);
+        for (int index = 0; index < count; index++)
+        {
+            int compare = right[index].NodeId.CompareTo(left[index].NodeId);
+            if (compare != 0)
+                return compare;
+        }
+        return right.Count.CompareTo(left.Count);
     }
 }

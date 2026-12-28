@@ -818,7 +818,7 @@ public class NetherVisibleBranchRoutePlannerTests
             MapProviderBackedCanonicalRouteEvidence(twoShops: true);
 
         NetherRoutePlan plan = new NetherRoutePlanner().Plan(
-            Snapshot(floors[0], floors, netherGold: 300),
+            Snapshot(floors[0], floors, netherGold: 600),
             Context(
                 floors,
                 new Dictionary<long, NetherRouteHorizonSafetyEvaluation>
@@ -1439,7 +1439,7 @@ public class NetherVisibleBranchRoutePlannerTests
         NetherStrategyVisibleContentRow secondShopRow = ShopRow(4, 3004);
 
         NetherRoutePlan plan = new NetherRoutePlanner().Plan(
-            Snapshot(current, floors, netherGold: 300),
+            Snapshot(current, floors, netherGold: 600),
             Context(
                 floors,
                 new Dictionary<long, NetherRouteHorizonSafetyEvaluation>

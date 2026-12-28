@@ -558,9 +558,13 @@ internal sealed class NetherEventPolicy
                 snapshot.RunKind
             ))
             .ToArray();
-        if (exactLateBags.Length != 1)
+        if (exactLateBags.Length == 0
+            || exactLateBags.Any(bag => bag.ContentId <= 0)
+            || exactLateBags.Select(bag => bag.ContentId).Distinct().Count() != exactLateBags.Length)
+        {
             return Finish(new NetherShopDecision { Kind = NetherShopDecisionKind.Leave });
-        NetherShopContent selected = exactLateBags[0];
+        }
+        NetherShopContent selected = exactLateBags.OrderBy(bag => bag.ContentId).First();
 
         return Finish(new NetherShopDecision
         {
@@ -708,7 +712,9 @@ internal sealed class NetherEventPolicy
                 gate = NetherShopOptionHardGate.Affordability;
                 detail = "late-shop-gold-unavailable";
             }
-            else if (exactLateBags.Length != 1)
+            else if (exactLateBags.Length == 0
+                || exactLateBags.Any(bag => bag.ContentId <= 0)
+                || exactLateBags.Select(bag => bag.ContentId).Distinct().Count() != exactLateBags.Length)
             {
                 gate = NetherShopOptionHardGate.CandidateIdentity;
                 detail = "late-rank-five-shop-candidate-not-unique";
@@ -974,10 +980,12 @@ internal sealed class NetherEventPolicy
                 : strategyEvidence?.IsKnown == true
                     ? candidate.SemanticPriority
                     : belowHpSoftLimit && candidate.HpDelta > 0 ? 1 : 0)
+            .ThenBy(candidate => candidate.PureKeyLoss)
             .ThenBy(candidate => strategyEvidence?.IsKnown == true ? 0 : candidate.WorstCaseErosionDelta)
             .ThenByDescending(candidate => strategyEvidence?.IsKnown == true ? 0 : candidate.HpDelta)
             .ThenByDescending(candidate => candidate.SafeCodeBenefit)
             .ThenByDescending(candidate => candidate.Benefit)
+            .ThenBy(candidate => candidate.PureGoldLoss)
             .ThenBy(candidate => candidate.OptionalBattle)
             .ThenBy(candidate => candidate.Option.OptionNumber)
             .ThenBy(candidate => candidate.Option.EventId)
@@ -1269,11 +1277,24 @@ internal sealed class NetherEventPolicy
         int benefit = option.Effects.Count(effect => effect.Kind is NetherEffectKind.Item
             or NetherEffectKind.NetherGoldGain
             or NetherEffectKind.TreasureKeyGain
-            or NetherEffectKind.AbyssCodeOffer);
+            or NetherEffectKind.AbyssCodeOffer
+            || effect.Kind == NetherEffectKind.OpaqueLotteryReward && effect.Amount > 0);
         int semanticPriority = optionStrategyEvidence?.IsKnown == true
             ? ComputeSemanticPriority(option, optionStrategyEvidence, battleEvidence, rewardEvidence)
             : option.Effects.Any(effect => effect.Kind is NetherEffectKind.AbyssCodeOffer
                 or NetherEffectKind.AbyssCodeTransform) ? 1 : 0;
+        bool hasPositiveReward = HasPositiveRewardEffect(option);
+        int pureKeyLoss = hasPositiveReward
+            ? 0
+            : option.Effects
+                .Where(effect => effect.Kind == NetherEffectKind.TreasureKeyUsed && effect.Amount > 0)
+                .Sum(effect => effect.Amount);
+        int pureGoldLoss = hasPositiveReward
+            ? 0
+            : option.Effects
+                .Where(effect => effect.Kind is NetherEffectKind.NetherGoldUsed or NetherEffectKind.SubNetherGoldRatio
+                    && effect.Amount > 0)
+                .Sum(effect => effect.Amount);
         // Nether2 special event semantics: SubHappeningCode cleanses Chaos codes; AddHappeningCode
         // and ToRoulette gambles rank strictly below safe NoOp exits; GreedAltar 100% gold lottery
         // ranks below 50% CodeOffer and free exit.
@@ -1324,7 +1345,9 @@ internal sealed class NetherEventPolicy
             battleEvidence,
             rewardEvidence,
             alternateProjectedErosion,
-            alternateErosionDelta
+            alternateErosionDelta,
+            pureKeyLoss,
+            pureGoldLoss
         );
         return true;
     }
@@ -1871,10 +1894,30 @@ internal sealed class NetherEventPolicy
         }
         if (hasCodeOffer)
             return 600;
+        if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.TreasureKeyGain && effect.Amount > 0))
+            return 500;
         if (hasGold)
             return 400;
+        if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.OpaqueLotteryReward && effect.Amount > 0))
+            return 250;
+        if (option.Effects.Any(effect => effect.Kind == NetherEffectKind.TreasureKeyUsed && effect.Amount > 0))
+            return -200;
+        if (option.Effects.Any(effect =>
+                effect.Kind is NetherEffectKind.NetherGoldUsed or NetherEffectKind.SubNetherGoldRatio
+                && effect.Amount > 0))
+            return -100;
         return 0;
     }
+
+    private static bool HasPositiveRewardEffect(NetherEventOption option) =>
+        option.Effects.Any(effect =>
+            effect.Kind is NetherEffectKind.Item
+                or NetherEffectKind.NetherGoldGain
+                or NetherEffectKind.TreasureKeyGain
+                or NetherEffectKind.AbyssCodeOffer
+                or NetherEffectKind.AbyssCodeTransform
+                or NetherEffectKind.Battle
+            || effect.Kind == NetherEffectKind.OpaqueLotteryReward && effect.Amount > 0);
 
     internal static bool EffectFingerprintsEqual(
         IReadOnlyList<NetherEffect>? left,
@@ -2007,7 +2050,9 @@ internal sealed class NetherEventPolicy
         NetherEventBattleEvidence? Battle = null,
         NetherEventRewardEvidence? Reward = null,
         int? AlternateProjectedErosion = null,
-        int? AlternateErosionDelta = null
+        int? AlternateErosionDelta = null,
+        int PureKeyLoss = 0,
+        int PureGoldLoss = 0
     )
     {
         // Recovery must never select damage/erosion, but an otherwise neutral native option

@@ -49,6 +49,11 @@ internal sealed record NetherCodePolicyRouteEvidence
 }
 
 internal readonly record struct NetherCodePolicyBattleStageRow(long Id, int TimeLimitSeconds);
+internal readonly record struct NetherCodePolicyBossFloorRow(
+    long MapId,
+    long FloorMasterId,
+    int FloorLevel
+);
 
 internal static class NetherCodePolicyRouteEvidenceMapper
 {
@@ -60,12 +65,13 @@ internal static class NetherCodePolicyRouteEvidenceMapper
     public static NetherCodePolicyRouteEvidence MapBattleResultBeforeFloorRebind(
         NetherSnapshot snapshot,
         IReadOnlyList<NetherStrategyBattleMasterRow> battleRows,
-        IReadOnlyList<NetherCodePolicyBattleStageRow> battleStageRows
+        IReadOnlyList<NetherCodePolicyBattleStageRow> battleStageRows,
+        IReadOnlyList<NetherCodePolicyBossFloorRow>? mapFloorRows = null
     )
     {
         NetherCodePolicyRouteEvidence mapped =
             NetherCodePolicyRouteEvidence.BattleResultBeforeFloorRebind();
-        if (snapshot == null || snapshot.Floors == null)
+        if (snapshot == null)
         {
             return mapped with
             {
@@ -80,12 +86,8 @@ internal static class NetherCodePolicyRouteEvidenceMapper
             };
         }
 
-        NetherFloorNode[] bossFloors = snapshot.Floors
-            .Where(floor => floor != null
-                && floor.NodeType == NetherFloorNodeType.Boss
-                && floor.FloorId > 0)
-            .ToArray();
-        if (bossFloors.Length != 1)
+        long[] candidateBossFloorIds = ResolveCandidateBossFloorIds(snapshot, mapFloorRows);
+        if (candidateBossFloorIds.Length == 0)
         {
             return mapped with
             {
@@ -93,20 +95,32 @@ internal static class NetherCodePolicyRouteEvidenceMapper
             };
         }
 
-        NetherStrategyBattleMasterRow[] battles = battleRows
-            .Where(row => row.MapFloorMasterId == bossFloors[0].FloorId)
-            .ToArray();
-        if (battles.Length != 1)
+        var distinctTimeLimits = new HashSet<int>();
+        foreach (long bossFloorId in candidateBossFloorIds)
         {
-            return mapped with
+            NetherStrategyBattleMasterRow[] battles = battleRows
+                .Where(row => row.MapFloorMasterId == bossFloorId)
+                .ToArray();
+            if (battles.Length != 1)
             {
-                BossDurationUnknownReason = "boss-battle-master-relation-unavailable",
-            };
+                return mapped with
+                {
+                    BossDurationUnknownReason = "boss-battle-master-relation-unavailable",
+                };
+            }
+            NetherCodePolicyBattleStageRow[] stages = battleStageRows
+                .Where(row => row.Id == battles[0].BattleStageId)
+                .ToArray();
+            if (stages.Length != 1 || stages[0].TimeLimitSeconds <= 0)
+            {
+                return mapped with
+                {
+                    BossDurationUnknownReason = "boss-stage-duration-unavailable",
+                };
+            }
+            distinctTimeLimits.Add(stages[0].TimeLimitSeconds);
         }
-        NetherCodePolicyBattleStageRow[] stages = battleStageRows
-            .Where(row => row.Id == battles[0].BattleStageId)
-            .ToArray();
-        if (stages.Length != 1 || stages[0].TimeLimitSeconds <= 0)
+        if (distinctTimeLimits.Count != 1)
         {
             return mapped with
             {
@@ -117,9 +131,83 @@ internal static class NetherCodePolicyRouteEvidenceMapper
         return mapped with
         {
             BossDurationKnown = true,
-            BossDurationSeconds = stages[0].TimeLimitSeconds,
+            BossDurationSeconds = distinctTimeLimits.Single(),
             BossDurationUnknownReason = string.Empty,
         };
+    }
+
+    private static long[] ResolveCandidateBossFloorIds(
+        NetherSnapshot snapshot,
+        IReadOnlyList<NetherCodePolicyBossFloorRow>? mapFloorRows
+    )
+    {
+        if (snapshot.Floors != null)
+        {
+            NetherFloorNode[] bossFloors = snapshot.Floors
+                .Where(floor => floor != null
+                    && floor.NodeType == NetherFloorNodeType.Boss
+                    && floor.FloorId > 0)
+                .ToArray();
+            if (bossFloors.Length > 0)
+            {
+                long[] selected = SelectNearestUpcomingBossFloorIds(
+                    bossFloors,
+                    snapshot.FloorLevel,
+                    floor => floor.FloorLevel,
+                    floor => floor.FloorId
+                );
+                if (selected.Length > 0)
+                    return selected;
+            }
+        }
+
+        if (mapFloorRows == null || mapFloorRows.Count == 0)
+            return Array.Empty<long>();
+
+        NetherCodePolicyBossFloorRow[] mapBossRows = mapFloorRows
+            .Where(row => row.FloorMasterId > 0
+                && (snapshot.MapId <= 0 || row.MapId == snapshot.MapId))
+            .ToArray();
+        if (mapBossRows.Length == 0)
+            return Array.Empty<long>();
+
+        long[] mapSelected = SelectNearestUpcomingBossFloorIds(
+            mapBossRows,
+            snapshot.FloorLevel,
+            row => row.FloorLevel,
+            row => row.FloorMasterId
+        );
+        return mapSelected.Length > 0
+            ? mapSelected
+            : mapBossRows.Select(row => row.FloorMasterId).Distinct().ToArray();
+    }
+
+    private static long[] SelectNearestUpcomingBossFloorIds<T>(
+        IReadOnlyList<T> rows,
+        int currentFloorLevel,
+        Func<T, int> floorLevelSelector,
+        Func<T, long> floorIdSelector
+    )
+    {
+        if (currentFloorLevel > 0)
+        {
+            T[] upcoming = rows
+                .Where(row => floorLevelSelector(row) >= currentFloorLevel)
+                .ToArray();
+            if (upcoming.Length == 0)
+                return Array.Empty<long>();
+            int nearestLevel = upcoming.Min(floorLevelSelector);
+            return upcoming
+                .Where(row => floorLevelSelector(row) == nearestLevel)
+                .Select(floorIdSelector)
+                .Distinct()
+                .ToArray();
+        }
+
+        return rows
+            .Select(floorIdSelector)
+            .Distinct()
+            .ToArray();
     }
 
     public static NetherCodePolicyRouteEvidence Map(

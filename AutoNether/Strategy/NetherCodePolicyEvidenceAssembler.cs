@@ -606,13 +606,9 @@ internal static class NetherCodePolicyEvidenceAssembler
             row => row.IsKnown
                 && row.BuffType.Value == (int)NetherKnownBuffType.CrestImpact
         ) ? NetherCodeFamily.Impact : NetherCodeFamily.Unknown;
+        NetherCodeTargetRow targetRow = NetherCodeTargetRow.None;
         bool mappedCrestTarget = crestFamily == NetherCodeFamily.Unknown
-            || TryMapTargetRow(mechanic, party, out _, out _);
-        NetherCodeTargetRow targetRow = crestFamily == NetherCodeFamily.Unknown
-            ? NetherCodeTargetRow.None
-            : TryMapTargetRow(mechanic, party, out NetherCodeTargetRow mapped, out _)
-                ? mapped
-                : NetherCodeTargetRow.None;
+            || TryMapTargetRow(mechanic, party, out targetRow, out _);
         bool crestTargetKnown = crestFamily == NetherCodeFamily.Unknown
             || mappedCrestTarget;
 
@@ -1807,11 +1803,11 @@ internal static class NetherCodePolicyEvidenceAssembler
                 // recipient only when every non-position Scope filter is the native broad default.
                 // The explicit position flag then identifies the exact recipient row (30008 is the
                 // observed Assist shape) without inventing element/crest/job relationships.
-                if (scope.ElementTypeFlags != -1
-                    || scope.ManaTypeFlags != -1
-                    || scope.UnionTypeFlags != -1
-                    || scope.JobGroupFlags != -1
-                    || scope.JobSpeciesFlags != -1)
+                if (!IsUnfilteredFlagMask(scope.ElementTypeFlags, 0x7e)
+                    || !IsUnfilteredFlagMask(scope.ManaTypeFlags, 0x0c)
+                    || !IsUnfilteredFlagMask(scope.UnionTypeFlags, 0x3e)
+                    || !IsUnfilteredFlagMask(scope.JobGroupFlags, 0x00ff_ffff)
+                    || !IsUnfilteredFlagMask(scope.JobSpeciesFlags, 0x7e))
                 {
                     error = "native-self-target-filtered-scope-party-unavailable";
                     return false;
@@ -1869,10 +1865,10 @@ internal static class NetherCodePolicyEvidenceAssembler
         }
         if (target.RequiredBuffTypes == null
             || target.RequiredBuffTypes.Count != 0
-            || target.UnionTypeFlags != -1
-            || target.JobGroupFlags != -1
-            || target.JobSpeciesFlags != -1
-            || target.CharacterSizeFlags != -1
+            || !IsUnfilteredFlagMask(target.UnionTypeFlags, 0x3e)
+            || !IsUnfilteredFlagMask(target.JobGroupFlags, 0x00ff_ffff)
+            || !IsUnfilteredFlagMask(target.JobSpeciesFlags, 0x7e)
+            || !IsUnfilteredFlagMask(target.CharacterSizeFlags, 0x1e)
             || target.SearchType != 0)
         {
             error = "native-target-live-relationship-unavailable";
@@ -1929,6 +1925,9 @@ internal static class NetherCodePolicyEvidenceAssembler
 
     private static bool HasOnlyScopeFlagBits(int value, int knownMask) =>
         value == -1 || value >= 0 && (value & ~knownMask) == 0;
+
+    private static bool IsUnfilteredFlagMask(int value, int fullMask) =>
+        value == -1 || (value >= 0 && (value & fullMask) == fullMask && (value & ~fullMask) == 0);
 
     private sealed record NativeSpecialComparisonMapResult(
         bool IsKnown,
@@ -2979,9 +2978,9 @@ internal static class NetherCodePolicyEvidenceAssembler
             return NetherTargetMatch.NoMatch;
         }
 
-        if (scope.UnionTypeFlags != -1
-            || scope.JobGroupFlags != -1
-            || scope.JobSpeciesFlags != -1)
+        if (!IsUnfilteredFlagMask(scope.UnionTypeFlags, 0x3e)
+            || !IsUnfilteredFlagMask(scope.JobGroupFlags, 0x00ff_ffff)
+            || !IsUnfilteredFlagMask(scope.JobSpeciesFlags, 0x7e))
         {
             // The immutable Code-offer party model exposes no authoritative union/job identities.
             // Preserve native uncertainty instead of treating a filtered unit as a non-match.
@@ -3137,10 +3136,10 @@ internal static class NetherCodePolicyEvidenceAssembler
             return NetherTargetMatch.NoMatch;
         }
 
-        if (target.UnionTypeFlags != -1
-            || target.JobGroupFlags != -1
-            || target.JobSpeciesFlags != -1
-            || target.CharacterSizeFlags != -1
+        if (!IsUnfilteredFlagMask(target.UnionTypeFlags, 0x3e)
+            || !IsUnfilteredFlagMask(target.JobGroupFlags, 0x00ff_ffff)
+            || !IsUnfilteredFlagMask(target.JobSpeciesFlags, 0x7e)
+            || !IsUnfilteredFlagMask(target.CharacterSizeFlags, 0x1e)
             || target.RequiredBuffTypes.Count != 0)
         {
             return NetherTargetMatch.Unknown(
@@ -3202,10 +3201,10 @@ internal static class NetherCodePolicyEvidenceAssembler
         if (filter.RequiredBuffTypes == null
             || filter.RequiredBuffTypes.Count > 0
             || filter.ElementWeakTypeFlags != 0
-            || filter.UnionTypeFlags != -1
-            || filter.JobGroupFlags != -1
-            || filter.JobSpeciesFlags != -1
-            || filter.CharacterSizeFlags != -1)
+            || !IsUnfilteredFlagMask(filter.UnionTypeFlags, 0x3e)
+            || !IsUnfilteredFlagMask(filter.JobGroupFlags, 0x00ff_ffff)
+            || !IsUnfilteredFlagMask(filter.JobSpeciesFlags, 0x7e)
+            || !IsUnfilteredFlagMask(filter.CharacterSizeFlags, 0x1e))
         {
             // BuffTargetFilter.IsMatchTarget evaluates these live unit/buff relationships. The
             // immutable offer party evidence does not expose them, so this dependent mechanic is

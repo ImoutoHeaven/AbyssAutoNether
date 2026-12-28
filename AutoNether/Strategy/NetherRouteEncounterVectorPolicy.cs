@@ -183,7 +183,27 @@ internal static class NetherRouteEncounterVectorPolicy
             .ToDictionary(group => group.Key, group => group.Single());
 
         var vector = new NetherRouteEncounterVector();
+        int projectedAvailableGold = snapshot.NetherGold;
+        int projectedAvailableKeys = snapshot.TreasureKeyCount;
+        bool seenUnsettledCombat = false;
         IReadOnlyList<NetherRouteHorizonStep> steps = horizon.HorizonSteps ?? Array.Empty<NetherRouteHorizonStep>();
+        bool treasureEnabled = (context.StrategySettings?.EffectiveTreasureMode(snapshot.RunKind)
+            ?? NetherTreasureMode.KeyOnly) != NetherTreasureMode.Avoid;
+        int reservedKeyGold = 0;
+        long mandatoryKeyNodeId = 0;
+        if (treasureEnabled
+            && projectedAvailableKeys <= 0
+            && context.MandatoryRankFiveKeyObjectiveNodeIds.Count > 0)
+        {
+            TryFindMandatoryKeyReservation(
+                steps,
+                rows,
+                context,
+                out mandatoryKeyNodeId,
+                out reservedKeyGold
+            );
+        }
+
         for (int index = 0; index < steps.Count; index++)
         {
             NetherRouteHorizonStep step = steps[index];
@@ -193,17 +213,80 @@ internal static class NetherRouteEncounterVectorPolicy
             {
                 if (index == 0 && step.NodeId == selected.NodeId)
                     vector = vector with { ImmediateTerminalBossCount = vector.ImmediateTerminalBossCount + 1 };
+                seenUnsettledCombat = true;
                 continue;
             }
 
             if (step.NodeType == NetherFloorNodeType.Treasure)
+            {
                 vector = vector with { AvoidedTreasureCount = vector.AvoidedTreasureCount + 1 };
+                if (step.NodeId == mandatoryKeyNodeId)
+                {
+                    mandatoryKeyNodeId = 0;
+                    reservedKeyGold = 0;
+                }
+            }
 
             floors.TryGetValue(step.NodeId, out NetherFloorNode? floor);
-            switch (ClassifyNode(snapshot, context, floor ?? selected with
+            bool isMandatoryKeyShop = step.NodeType == NetherFloorNodeType.Shop
+                && mandatoryKeyNodeId > 0
+                && step.NodeId == mandatoryKeyNodeId
+                && projectedAvailableKeys <= 0
+                && projectedAvailableGold >= reservedKeyGold;
+            if (isMandatoryKeyShop)
+            {
+                projectedAvailableGold -= reservedKeyGold;
+                projectedAvailableKeys += 1;
+                reservedKeyGold = 0;
+                mandatoryKeyNodeId = 0;
+            }
+
+            int availableGoldForBag = step.NodeType == NetherFloorNodeType.Shop
+                ? Math.Max(0, projectedAvailableGold - reservedKeyGold)
+                : projectedAvailableGold;
+
+            int deterministicGoldDelta = 0;
+            int deterministicKeyDelta = 0;
+            bool startsCombat = false;
+            int affordableShopBags = 0;
+            RouteEncounterKind encounterKind;
+            if (step.NodeType == NetherFloorNodeType.Shop)
+            {
+                int eligibleBagCount = CountEligibleLateShopBags(
+                    snapshot,
+                    floor ?? selected with { NodeId = step.NodeId },
+                    rows
+                );
+                affordableShopBags = Math.Min(eligibleBagCount, Math.Max(0, availableGoldForBag) / 300);
+                encounterKind = affordableShopBags > 0
+                    ? RouteEncounterKind.EligibleLateShop
+                    : isMandatoryKeyShop
+                        ? RouteEncounterKind.None
+                        : RouteEncounterKind.IneligibleShop;
+            }
+            else
+            {
+                encounterKind = ClassifyNode(
+                    snapshot,
+                    context,
+                    floor ?? selected with
                     {
                         NodeId = step.NodeId,
-                    }, step, rows))
+                    },
+                    step,
+                    rows,
+                    availableGoldForBag,
+                    isMandatoryKeyShop,
+                    !seenUnsettledCombat,
+                    out int eventGoldDelta,
+                    out int eventKeyDelta,
+                    out bool eventStartsCombat
+                );
+                deterministicGoldDelta = eventGoldDelta;
+                deterministicKeyDelta = eventKeyDelta;
+                startsCombat = eventStartsCombat;
+            }
+            switch (encounterKind)
             {
                 case RouteEncounterKind.RedRankFiveTreasure:
                     vector = vector with { RedRankFiveTreasureCount = vector.RedRankFiveTreasureCount + 1 };
@@ -215,7 +298,9 @@ internal static class NetherRouteEncounterVectorPolicy
                     vector = vector with { UncolouredRankFiveTreasureCount = vector.UncolouredRankFiveTreasureCount + 1 };
                     break;
                 case RouteEncounterKind.EligibleLateShop:
-                    vector = vector with { EligibleLateShopCount = vector.EligibleLateShopCount + 1 };
+                    int countedBags = Math.Max(1, affordableShopBags);
+                    vector = vector with { EligibleLateShopCount = vector.EligibleLateShopCount + countedBags };
+                    projectedAvailableGold = Math.Max(0, projectedAvailableGold - countedBags * 300);
                     break;
                 case RouteEncounterKind.EventBoss:
                     vector = vector with { EventBossCount = vector.EventBossCount + 1 };
@@ -250,8 +335,106 @@ internal static class NetherRouteEncounterVectorPolicy
                     };
                     break;
             }
+            if (!seenUnsettledCombat && deterministicGoldDelta != 0)
+            {
+                projectedAvailableGold = Math.Max(
+                    0,
+                    (int)Math.Clamp((long)projectedAvailableGold + deterministicGoldDelta, 0L, int.MaxValue)
+                );
+            }
+            if (!seenUnsettledCombat && deterministicKeyDelta != 0)
+            {
+                projectedAvailableKeys = Math.Max(
+                    0,
+                    (int)Math.Clamp((long)projectedAvailableKeys + deterministicKeyDelta, 0L, int.MaxValue)
+                );
+                if (step.NodeId == mandatoryKeyNodeId && projectedAvailableKeys > 0)
+                {
+                    reservedKeyGold = 0;
+                    mandatoryKeyNodeId = 0;
+                }
+            }
+            if (startsCombat)
+                seenUnsettledCombat = true;
         }
         return vector;
+    }
+
+    private static void TryFindMandatoryKeyReservation(
+        IReadOnlyList<NetherRouteHorizonStep> steps,
+        IReadOnlyList<NetherStrategyVisibleContentRow> rows,
+        NetherRouteSafetyContext context,
+        out long keyNodeId,
+        out int keyCost
+    )
+    {
+        keyNodeId = 0;
+        keyCost = 0;
+        int objectiveIndex = -1;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            NetherRouteHorizonStep? step = steps[i];
+            if (step != null
+                && step.NodeType == NetherFloorNodeType.Treasure
+                && context.MandatoryRankFiveKeyObjectiveNodeIds.Contains(step.NodeId))
+            {
+                objectiveIndex = i;
+                break;
+            }
+        }
+        if (objectiveIndex <= 0)
+            return;
+
+        int bestCost = int.MaxValue;
+        long bestNodeId = 0;
+        for (int i = 0; i < objectiveIndex; i++)
+        {
+            NetherRouteHorizonStep? step = steps[i];
+            if (step == null || step.NodeId <= 0)
+                continue;
+            if (step.NodeType == NetherFloorNodeType.Shop)
+            {
+                foreach (NetherStrategyVisibleContentRow row in rows)
+                {
+                    if (row != null
+                        && row.NodeId == step.NodeId
+                        && NetherCanonicalRewardTierProvider.IsAuthoritativeShopKeyRow(row)
+                        && row.Cost is 100 or 200
+                        && row.Cost < bestCost)
+                    {
+                        bestCost = row.Cost;
+                        bestNodeId = step.NodeId;
+                    }
+                }
+            }
+            else if (step.NodeType == NetherFloorNodeType.Event)
+            {
+                foreach (NetherStrategyVisibleContentRow row in rows)
+                {
+                    if (row == null || row.NodeId != step.NodeId || row.EventOptions == null)
+                        continue;
+                    foreach (NetherStrategyVisibleEventOptionEvidence option in row.EventOptions)
+                    {
+                        if (option?.Effects == null || option.ConditionType != 0)
+                            continue;
+                        bool hasGold150 = option.Effects.Any(e =>
+                            e != null && e.IsKnown && e.EffectKind == NetherEffectKind.NetherGoldUsed && e.Amount == 150);
+                        bool hasKeyGain = option.Effects.Any(e =>
+                            e != null && e.IsKnown && e.EffectKind == NetherEffectKind.TreasureKeyGain && e.Amount > 0);
+                        if (hasGold150 && hasKeyGain && 150 < bestCost)
+                        {
+                            bestCost = 150;
+                            bestNodeId = step.NodeId;
+                        }
+                    }
+                }
+            }
+        }
+        if (bestNodeId > 0 && bestCost < int.MaxValue)
+        {
+            keyNodeId = bestNodeId;
+            keyCost = bestCost;
+        }
     }
 
     private static RouteEncounterKind ClassifyNode(
@@ -259,27 +442,50 @@ internal static class NetherRouteEncounterVectorPolicy
         NetherRouteSafetyContext context,
         NetherFloorNode floor,
         NetherRouteHorizonStep step,
-        IReadOnlyList<NetherStrategyVisibleContentRow> rows
+        IReadOnlyList<NetherStrategyVisibleContentRow> rows,
+        int availableGold,
+        bool isMandatoryKeyShop,
+        bool beforeUnsettledCombat,
+        out int deterministicGoldDelta,
+        out int deterministicKeyDelta,
+        out bool startsCombat
     )
     {
+        deterministicGoldDelta = 0;
+        deterministicKeyDelta = 0;
+        startsCombat = false;
         switch (step.NodeType)
         {
             case NetherFloorNodeType.MiniBoss:
+                startsCombat = true;
                 return RouteEncounterKind.Elite;
             case NetherFloorNodeType.Battle:
+                startsCombat = true;
                 return RouteEncounterKind.NormalBattle;
             case NetherFloorNodeType.Recovery:
                 return RouteEncounterKind.Recovery;
             case NetherFloorNodeType.Shop:
-                return IsEligibleLateShop(snapshot, floor, rows)
-                    ? RouteEncounterKind.EligibleLateShop
+                if (IsEligibleLateShop(snapshot, floor, rows, availableGold))
+                    return RouteEncounterKind.EligibleLateShop;
+                return isMandatoryKeyShop
+                    ? RouteEncounterKind.None
                     : RouteEncounterKind.IneligibleShop;
             case NetherFloorNodeType.Treasure:
                 return ClassifyTreasure(floor.NodeId, rows);
             case NetherFloorNodeType.Event:
             case NetherFloorNodeType.Roulette:
             case NetherFloorNodeType.GreedAltar:
-                return ClassifyEvent(snapshot, context, floor, step, rows);
+                return ClassifyEvent(
+                    snapshot,
+                    context,
+                    floor,
+                    step,
+                    rows,
+                    beforeUnsettledCombat,
+                    out deterministicGoldDelta,
+                    out deterministicKeyDelta,
+                    out startsCombat
+                );
             default:
                 return RouteEncounterKind.None;
         }
@@ -325,12 +531,13 @@ internal static class NetherRouteEncounterVectorPolicy
         return tier switch
         {
             NetherCanonicalRewardTier.RedRankFive => RouteEncounterKind.RedRankFiveTreasure,
-            NetherCanonicalRewardTier.GoldRankFive => RouteEncounterKind.GoldRankFiveTreasure,
+            NetherCanonicalRewardTier.GoldRankFive
+                or NetherCanonicalRewardTier.Nether2GoldBag => RouteEncounterKind.GoldRankFiveTreasure,
             _ => RouteEncounterKind.UncolouredRankFiveTreasure,
         };
     }
 
-    private static bool IsEligibleLateShop(
+    private static int CountEligibleLateShopBags(
         NetherSnapshot snapshot,
         NetherFloorNode floor,
         IReadOnlyList<NetherStrategyVisibleContentRow> rows
@@ -339,8 +546,8 @@ internal static class NetherRouteEncounterVectorPolicy
         bool floorEligible = snapshot.RunKind == NetherRunKind.Nether2
             ? floor != null
             : floor != null && floor.FloorLevel > 90;
-        if (!floorEligible || snapshot.NetherGold < 300)
-            return false;
+        if (!floorEligible)
+            return 0;
         NetherStrategyVisibleContentRow[] shopRows = rows
             .Where(row => row != null
                 && row.Kind == NetherStrategyVisibleContentKind.ShopInventory
@@ -357,22 +564,45 @@ internal static class NetherRouteEncounterVectorPolicy
                 || row.ItemType < 0
                 || row.Rank < 0))
         {
-            return false;
+            return 0;
         }
         NetherStrategyVisibleContentRow[] exact = shopRows
             .Where(row => NetherCanonicalRewardTierProvider.IsEligibleBagShopRow(row, snapshot.RunKind))
             .ToArray();
-        return exact.Length == 1;
+        if (exact.Length == 0)
+            return 0;
+        if (exact.Any(row => row.ContentId <= 0 || row.MasterRowId <= 0))
+            return 0;
+        if (exact.Select(row => row.ContentId).Distinct().Count() != exact.Length
+            || exact.Select(row => row.MasterRowId).Distinct().Count() != exact.Length)
+        {
+            return 0;
+        }
+        return exact.Length;
     }
+
+    private static bool IsEligibleLateShop(
+        NetherSnapshot snapshot,
+        NetherFloorNode floor,
+        IReadOnlyList<NetherStrategyVisibleContentRow> rows,
+        int availableGold
+    ) => availableGold >= 300 && CountEligibleLateShopBags(snapshot, floor, rows) > 0;
 
     private static RouteEncounterKind ClassifyEvent(
         NetherSnapshot snapshot,
         NetherRouteSafetyContext context,
         NetherFloorNode floor,
         NetherRouteHorizonStep step,
-        IReadOnlyList<NetherStrategyVisibleContentRow> rows
+        IReadOnlyList<NetherStrategyVisibleContentRow> rows,
+        bool beforeUnsettledCombat,
+        out int deterministicGoldDelta,
+        out int deterministicKeyDelta,
+        out bool startsCombat
     )
     {
+        deterministicGoldDelta = 0;
+        deterministicKeyDelta = 0;
+        startsCombat = false;
         NetherStrategyVisibleContentRow[] eventRows = rows
             .Where(row => row != null
                 && row.Kind == NetherStrategyVisibleContentKind.Event
@@ -464,6 +694,7 @@ internal static class NetherRouteEncounterVectorPolicy
                 return NoSelectableEventEncounter(excludedUnprovenBattle);
             if (decision.StartsBattleAfterSelection)
             {
+                startsCombat = true;
                 if (decision.Battle is not { IsKnown: true } battle
                     || !HasExactBattleRouteSafetyEvidence(
                         snapshot,
@@ -478,6 +709,7 @@ internal static class NetherRouteEncounterVectorPolicy
                     // non-battle siblings remain selectable.
                     eligibleOptions.Remove(selected);
                     excludedUnprovenBattle = true;
+                    startsCombat = false;
                     continue;
                 }
                 return battle.SemanticTier switch
@@ -487,6 +719,32 @@ internal static class NetherRouteEncounterVectorPolicy
                     NetherEventBattleTier.NormalBattle => RouteEncounterKind.NormalBattle,
                     _ => RouteEncounterKind.None,
                 };
+            }
+            if (beforeUnsettledCombat
+                && step.NodeType == NetherFloorNodeType.Event
+                && (capture?.Input == null || capture.Input.FloorExtendId > 0)
+                && selected.ConditionType == 0
+                && !selected.Effects.Any(effect =>
+                    effect.Kind is NetherEffectKind.OpaqueLotteryReward
+                        or NetherEffectKind.AddHappeningCode
+                        or NetherEffectKind.ToRoulette
+                        or NetherEffectKind.SubNetherGoldRatio))
+            {
+                long delta = 0;
+                long keyDelta = 0;
+                foreach (NetherEffect effect in selected.Effects)
+                {
+                    if (effect.Kind == NetherEffectKind.NetherGoldGain && effect.Amount > 0)
+                        delta += effect.Amount;
+                    else if (effect.Kind == NetherEffectKind.NetherGoldUsed && effect.Amount > 0)
+                        delta -= effect.Amount;
+                    else if (effect.Kind == NetherEffectKind.TreasureKeyGain && effect.Amount > 0)
+                        keyDelta += effect.Amount;
+                    else if (effect.Kind == NetherEffectKind.TreasureKeyUsed && effect.Amount > 0)
+                        keyDelta -= effect.Amount;
+                }
+                deterministicGoldDelta = (int)Math.Clamp(delta, int.MinValue, int.MaxValue);
+                deterministicKeyDelta = (int)Math.Clamp(keyDelta, int.MinValue, int.MaxValue);
             }
             return selected.Effects.Any(effect => effect.Kind == NetherEffectKind.AbyssCodeOffer)
                 ? RouteEncounterKind.DirectCodeOffer

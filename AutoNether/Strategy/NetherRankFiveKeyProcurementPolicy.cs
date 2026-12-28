@@ -130,24 +130,26 @@ internal sealed class NetherRankFiveKeyProcurementPolicy
             out NetherStrategyVisibleContentRow? shop200Row
         );
 
-        if (hasEvent150 && input.CurrentNetherGold >= 150)
+        bool canAffordEvent150 = hasEvent150 && input.CurrentNetherGold >= 150;
+        bool canAffordShopKey = hasShop200 && input.CurrentNetherGold >= shop200Row!.Cost;
+        if (canAffordEvent150 || canAffordShopKey)
         {
+            if (canAffordShopKey && (!canAffordEvent150 || shop200Row!.Cost < 150))
+            {
+                return CurrencyDecision(
+                    objectiveIdentity,
+                    NetherKeyProcurementSourceKind.ShopGold200,
+                    shop200Row!.Cost,
+                    shop200Row,
+                    sourceOption: null
+                );
+            }
             return CurrencyDecision(
                 objectiveIdentity,
                 NetherKeyProcurementSourceKind.EventGold150,
                 150,
                 event150Row!,
                 event150Option!
-            );
-        }
-        if (hasShop200 && input.CurrentNetherGold >= 200)
-        {
-            return CurrencyDecision(
-                objectiveIdentity,
-                NetherKeyProcurementSourceKind.ShopGold200,
-                200,
-                shop200Row!,
-                sourceOption: null
             );
         }
 
@@ -380,7 +382,7 @@ internal sealed class NetherRankFiveKeyProcurementPolicy
                 && row.IsKnown
                 && NetherCanonicalRewardTierProvider.IsAuthoritativeShopKeyRow(row)
                 && row.UsesNetherGold
-                && row.Cost == 200
+                && row.Cost is 100 or 200
                 && row.ContentId > 0
                 && row.Amount > 0)
             .ToArray();

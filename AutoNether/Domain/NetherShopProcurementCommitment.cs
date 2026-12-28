@@ -19,7 +19,7 @@ internal sealed record NetherShopProcurementCommitment
 
     public bool IsValid => IsKnown
         && (!RequiresRankFiveKey || KeyContentId > 0)
-        && (!RequiresRankFiveKey || KeyCost == 200)
+        && (!RequiresRankFiveKey || KeyCost is 100 or 200)
         && (!RequiresRankFiveKey || Objective is { IsValid: true })
         && (!RequiresRankFiveBag || BagContentId > 0)
         && (!RequiresRankFiveBag || BagCost == 300);

@@ -150,7 +150,7 @@ internal static class NetherEventProductionEvidenceBinding
                 IsKnown = true,
                 RequiresRankFiveKey = true,
                 KeyContentId = commitment.SourceContentId,
-                KeyCost = 200,
+                KeyCost = commitment.GoldCost,
                 Objective = commitment.Objective,
                 RequiresRankFiveBag = exactBags.Length == 1,
                 BagContentId = exactBags.Length == 1 ? exactBags[0].ContentId : 0,

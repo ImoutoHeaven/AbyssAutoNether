@@ -1186,7 +1186,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 floorKind,
                 requireCompleteRecoveryBranchSafety: false,
                 erosionModifiers,
-                alternateErosionModifiers
+                alternateErosionModifiers,
+                input.ResearchIncomplete
             );
             if (decision.Kind != NetherEventDecisionKind.Select)
             {
@@ -1281,7 +1282,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             floorKind,
             requireCompleteRecoveryBranchSafety: false,
             erosionModifiers,
-            alternateErosionModifiers
+            alternateErosionModifiers,
+            input.ResearchIncomplete
         );
         if (selected.Kind != NetherEventDecisionKind.Select)
         {
@@ -1634,7 +1636,8 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         NetherFloorNodeType floorKind,
         bool requireCompleteRecoveryBranchSafety,
         IReadOnlyList<NetherErosionModifier> erosionModifiers,
-        IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers
+        IReadOnlyList<NetherErosionModifier>? alternateErosionModifiers,
+        bool? researchIncomplete = null
     ) => floorKind switch
     {
         NetherFloorNodeType.Event
@@ -1644,7 +1647,7 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                 options,
                 settings,
                 erosionModifiers,
-                strategyEvidence: null,
+                strategyEvidence: BuildPreEntryStrategyEvidence(settings, researchIncomplete),
                 alternateModifiers: alternateErosionModifiers
             ),
         NetherFloorNodeType.Recovery => DecideRecoveryOption(
@@ -1669,6 +1672,40 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             Detail = "unsupported-interactive-option-floor-kind",
         },
     };
+
+    internal static NetherEventStrategyEvidence? BuildPreEntryStrategyEvidence(
+        NetherAutoClimbSettings? settings,
+        bool? researchIncomplete
+    )
+    {
+        if (settings == null)
+            return null;
+        if (settings.StrategyMode == NetherStrategyMode.Equipment)
+        {
+            return new NetherEventStrategyEvidence
+            {
+                IsKnown = true,
+                Mode = NetherStrategyMode.Equipment,
+                ResearchIncomplete = false,
+                HasRouteEvidence = true,
+                HasResourceEvidence = true,
+                HasSemanticEvidence = true,
+            };
+        }
+        if (settings.StrategyMode == NetherStrategyMode.Research && researchIncomplete.HasValue)
+        {
+            return new NetherEventStrategyEvidence
+            {
+                IsKnown = true,
+                Mode = NetherStrategyMode.Research,
+                ResearchIncomplete = researchIncomplete.Value,
+                HasRouteEvidence = true,
+                HasResourceEvidence = true,
+                HasSemanticEvidence = true,
+            };
+        }
+        return null;
+    }
 
     private NetherEventDecision DecideRecoveryOption(
         NetherSnapshot snapshot,

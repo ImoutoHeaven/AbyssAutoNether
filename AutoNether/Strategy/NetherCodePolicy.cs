@@ -322,7 +322,8 @@ internal sealed class NetherCodePolicy
             selected.Family,
             decision.RemoveCodeId,
             settings,
-            evidence
+            evidence,
+            ResolveRunKind(portfolio, evidence)
         );
         return mutationLegal
             ? FinalizeSelectedDecision(decision, after, settings, evidence)
@@ -762,6 +763,7 @@ internal sealed class NetherCodePolicy
         bool atCapacity = portfolio.CurrentCodes.Count >= portfolio.Capacity;
         IReadOnlyList<long> removable = GetReplaceableCodeIds(portfolio.CurrentCodes);
         var valuePolicy = new NetherEquipmentCodeValuePolicy();
+        NetherRunKind runKind = ResolveRunKind(portfolio, evidence);
         EquipmentValueChoice? best = null;
         NetherCodeCandidate[] legalUpgradesAtCapacity = Array.Empty<NetherCodeCandidate>();
         if (!atCapacity)
@@ -773,7 +775,8 @@ internal sealed class NetherCodePolicy
                     candidate.Family,
                     0,
                     settings,
-                    evidence
+                    evidence,
+                    runKind
                 ))
                 .ToArray();
             foreach (NetherCodeCandidate candidate in legalAdditions)
@@ -821,12 +824,55 @@ internal sealed class NetherCodePolicy
                 );
             }
 
-            NetherCodeCandidate? displayRanked = legalAdditions.Length > 1
-                ? legalAdditions
+            NetherCodeCandidate[] combatAdditions = legalAdditions
+                .Where(candidate => !IsNonCombatEquipmentCode(candidate))
+                .ToArray();
+            if (combatAdditions.Length == 0)
+            {
+                if (portfolio.DecisionEpoch == 0 && portfolio.ReloadCount > settings.CodeReloadReserve)
+                {
+                    return new NetherCodeDecision
+                    {
+                        Kind = NetherCodeDecisionKind.Reload,
+                        LockedLane = lane,
+                        RemovableCodeIds = removable,
+                        Detail = "spare-equipment-capacity;non-combat-only-reroll",
+                    };
+                }
+
+                NetherCodeCandidate? nonCombatDisplay = legalAdditions.Length > 1
+                    ? legalAdditions
+                        .Select(candidate => (
+                            Candidate: candidate,
+                            Known: TryGetNativeDisplayPower(candidate, out long power),
+                            Power: power
+                        ))
+                        .Where(row => row.Known)
+                        .OrderByDescending(row => IsLanePreferred(row.Candidate.Family, lane) ? 1 : 0)
+                        .ThenByDescending(row => row.Power)
+                        .ThenBy(row => row.Candidate.CodeId)
+                        .Select(row => row.Candidate)
+                        .FirstOrDefault()
+                    : null;
+                NetherCodeCandidate nonCombatSelection = nonCombatDisplay
+                    ?? legalAdditions
+                        .OrderByDescending(candidate => IsLanePreferred(candidate.Family, lane) ? 1 : 0)
+                        .ThenBy(candidate => candidate.CodeId)
+                        .First();
+                return Select(nonCombatSelection, 0, lane, removable) with
+                {
+                    Detail = nonCombatDisplay == null
+                        ? "spare-equipment-capacity;hard-safe-code-id-fallback"
+                        : "spare-equipment-capacity;native-display-power-ranking",
+                };
+            }
+
+            NetherCodeCandidate? displayRanked = combatAdditions.Length > 1
+                ? combatAdditions
                     .Select(candidate => (
                         Candidate: candidate,
-                        Known: TryGetNativeDisplayPower(candidate, out long power),
-                        Power: power
+                        Known: TryGetMarginalDisplayPower(candidate, ownedById, out long delta),
+                        Power: delta
                     ))
                     .Where(row => row.Known)
                     .OrderByDescending(row => row.Power)
@@ -835,7 +881,7 @@ internal sealed class NetherCodePolicy
                     .FirstOrDefault()
                 : null;
             NetherCodeCandidate spareSelection = displayRanked
-                ?? legalAdditions.OrderBy(candidate => candidate.CodeId).First();
+                ?? combatAdditions.OrderBy(candidate => candidate.CodeId).First();
             return Select(spareSelection, 0, lane, removable) with
             {
                 Detail = displayRanked == null
@@ -855,7 +901,8 @@ internal sealed class NetherCodePolicy
                     candidate.Family,
                     0,
                     settings,
-                    evidence
+                    evidence,
+                    runKind
                 ))
             .ToArray();
         foreach (NetherCodeCandidate candidate in legalUpgradesAtCapacity)
@@ -912,7 +959,8 @@ internal sealed class NetherCodePolicy
                         candidate.Family,
                         removal,
                         settings,
-                        evidence
+                        evidence,
+                        runKind
                     ))
                     continue;
 
@@ -951,17 +999,44 @@ internal sealed class NetherCodePolicy
             };
         }
 
-        (NetherCodeCandidate Candidate, long Removal, long Gain, int RemovalPriority)? displayBest = null;
+        (NetherCodeCandidate Candidate, long Removal, bool IsCombat, long Gain, int RemovalPriority)? displayBest = null;
         HashSet<long> removableSet = removable.ToHashSet();
+        foreach (NetherCodeCandidate upgrade in legalUpgradesAtCapacity)
+        {
+            if (!ownedById.TryGetValue(upgrade.CodeId, out NetherCodeState? ownedUpgrade))
+                continue;
+            if (!TryGetNativeDisplayPower(upgrade, out long upgradePower)
+                || !TryGetNativeDisplayPower(ownedUpgrade, out long ownedPower))
+            {
+                continue;
+            }
+            long gain = upgradePower - ownedPower;
+            if (gain <= 0)
+                continue;
+            bool upgradeIsCombat = !IsNonCombatEquipmentCode(upgrade);
+            if (displayBest == null
+                || (upgradeIsCombat && !displayBest.Value.IsCombat)
+                || upgradeIsCombat == displayBest.Value.IsCombat
+                    && gain > displayBest.Value.Gain
+                || upgradeIsCombat == displayBest.Value.IsCombat
+                    && gain == displayBest.Value.Gain
+                    && upgrade.CodeId < displayBest.Value.Candidate.CodeId)
+            {
+                displayBest = (upgrade, 0, upgradeIsCombat, gain, 0);
+            }
+        }
         foreach (NetherCodeCandidate candidate in candidates)
         {
             if (ownedById.ContainsKey(candidate.CodeId))
                 continue;
             if (!TryGetNativeDisplayPower(candidate, out long candidatePower))
                 continue;
+            bool candidateIsNonCombat = IsNonCombatEquipmentCode(candidate);
             foreach (NetherCodeState removal in portfolio.CurrentCodes)
             {
                 if (!removableSet.Contains(removal.CodeId))
+                    continue;
+                if (candidateIsNonCombat && !IsNonCombatEquipmentCode(removal))
                     continue;
                 var mutationKey = new NetherCodeMutationKey(candidate.CodeId, removal.CodeId);
                 if (evidence.EquipmentMutationValuesByKey?.TryGetValue(
@@ -992,7 +1067,8 @@ internal sealed class NetherCodePolicy
                         candidate.Family,
                         removal.CodeId,
                         settings,
-                        evidence
+                        evidence,
+                        runKind
                     ))
                     continue;
 
@@ -1003,19 +1079,25 @@ internal sealed class NetherCodePolicy
                     removal.CodeId,
                     evidence
                 );
+                bool candidateIsCombat = !candidateIsNonCombat;
                 if (displayBest == null
-                    || gain > displayBest.Value.Gain
-                    || gain == displayBest.Value.Gain
+                    || (candidateIsCombat && !displayBest.Value.IsCombat)
+                    || candidateIsCombat == displayBest.Value.IsCombat
+                        && gain > displayBest.Value.Gain
+                    || candidateIsCombat == displayBest.Value.IsCombat
+                        && gain == displayBest.Value.Gain
                         && priority > displayBest.Value.RemovalPriority
-                    || gain == displayBest.Value.Gain
+                    || candidateIsCombat == displayBest.Value.IsCombat
+                        && gain == displayBest.Value.Gain
                         && priority == displayBest.Value.RemovalPriority
                         && candidate.CodeId < displayBest.Value.Candidate.CodeId
-                    || gain == displayBest.Value.Gain
+                    || candidateIsCombat == displayBest.Value.IsCombat
+                        && gain == displayBest.Value.Gain
                         && priority == displayBest.Value.RemovalPriority
                         && candidate.CodeId == displayBest.Value.Candidate.CodeId
                         && removal.CodeId < displayBest.Value.Removal)
                 {
-                    displayBest = (candidate, removal.CodeId, gain, priority);
+                    displayBest = (candidate, removal.CodeId, candidateIsCombat, gain, priority);
                 }
             }
         }
@@ -1248,6 +1330,8 @@ internal sealed class NetherCodePolicy
         if (removal == null)
             return 0;
         if (evidence.HardExcludedCodeIds.Contains(removalCodeId))
+            return 4;
+        if (removal.MasterEffectType == NetherCodeMasterEffectType.ResearchPointBonus)
             return 3;
         if (removal.Family == Opposing(candidate.Family))
             return 2;
@@ -1515,7 +1599,7 @@ internal sealed class NetherCodePolicy
 
         // Incremental repair may leave more losing-side Codes for a later offer, but it may not
         // create an incompatible category-five crest threshold while doing so.
-        return !TryGetIncompatibleThresholdFamily(after, evidence.ActiveParty, out _);
+        return !TryGetIncompatibleThresholdFamily(after, evidence.ActiveParty, evidence.RunKind, out _);
     }
 
     private static bool IsEquipmentMutationLegal(
@@ -1524,12 +1608,13 @@ internal sealed class NetherCodePolicy
         NetherCodeFamily candidateFamily,
         long removeCodeId,
         NetherAutoClimbSettings settings,
-        NetherCodePolicyEvidence evidence
+        NetherCodePolicyEvidence evidence,
+        NetherRunKind runKind
     )
     {
         // A new choice cannot cross or worsen an incompatible crest threshold already held by
         // the run. Existing Codes remain the input to the complete-portfolio value comparison.
-        if (TryGetIncompatibleThresholdFamily(after, evidence.ActiveParty, out NetherCodeFamily incompatible))
+        if (TryGetIncompatibleThresholdFamily(after, evidence.ActiveParty, runKind, out NetherCodeFamily incompatible))
         {
             NetherCodeEffectiveLevels beforeLevels = CalculateEffectiveLevels(before);
             NetherCodeEffectiveLevels afterLevels = CalculateEffectiveLevels(after);
@@ -1583,16 +1668,17 @@ internal sealed class NetherCodePolicy
     private static bool TryGetIncompatibleThresholdFamily(
         IReadOnlyList<NetherCodeState> codes,
         IReadOnlyList<NetherStrategyPartyMember>? party,
+        NetherRunKind runKind,
         out NetherCodeFamily family
     )
     {
         NetherCodeEffectiveLevels effective = CalculateEffectiveLevels(codes);
-        if (effective.Rush >= 5 && !EveryActiveCharacterMatches(party, NetherCodeFamily.Rush))
+        if (effective.Rush >= 5 && !EveryThresholdTargetMatches(party, NetherCodeFamily.Rush, runKind))
         {
             family = NetherCodeFamily.Rush;
             return true;
         }
-        if (effective.Impact >= 5 && !EveryActiveCharacterMatches(party, NetherCodeFamily.Impact))
+        if (effective.Impact >= 5 && !EveryThresholdTargetMatches(party, NetherCodeFamily.Impact, runKind))
         {
             family = NetherCodeFamily.Impact;
             return true;
@@ -1601,9 +1687,10 @@ internal sealed class NetherCodePolicy
         return false;
     }
 
-    private static bool EveryActiveCharacterMatches(
+    private static bool EveryThresholdTargetMatches(
         IReadOnlyList<NetherStrategyPartyMember>? party,
-        NetherCodeFamily family
+        NetherCodeFamily family,
+        NetherRunKind runKind
     )
     {
         if (party == null || family is not (NetherCodeFamily.Rush or NetherCodeFamily.Impact))
@@ -1612,9 +1699,85 @@ internal sealed class NetherCodePolicy
             .Where(member => member != null && member.IsAlive)
             .ToArray();
         NetherCrestIdentity requiredCrest = CrestForFamily(family);
-        return requiredCrest != NetherCrestIdentity.Unknown
-            && active.Length > 0
-            && active.All(member => CrestOf(member) == requiredCrest);
+        if (requiredCrest == NetherCrestIdentity.Unknown || active.Length == 0)
+            return false;
+
+        if (runKind != NetherRunKind.Nether2)
+            return active.All(member => CrestOf(member) == requiredCrest);
+
+        // Fresh Nether2 m_nether_code_category_skills:
+        //   120001 (Rush >= 5) targets Fire/Water/Earth (ElementType in {2, 3, 4}, mask 0x1c).
+        //   110001 (Impact >= 5) targets Light/Dark/Artifact-None (ElementType in {1, 5, 6}, mask 0x62).
+        // Fail closed if any living active member has an unknown ElementType outside 1..6.
+        if (active.Any(member => member.ElementType is < 1 or > 6))
+            return false;
+
+        NetherStrategyPartyMember[] targeted = active
+            .Where(member => family == NetherCodeFamily.Rush
+                ? member.ElementType is 2 or 3 or 4
+                : member.ElementType is 1 or 5 or 6)
+            .ToArray();
+        return targeted.Length == 0 || targeted.All(member => CrestOf(member) == requiredCrest);
+    }
+
+    // Nether1 is the default enum value; prefer whichever source explicitly carries Nether2.
+    private static NetherRunKind ResolveRunKind(
+        NetherCodePortfolio portfolio,
+        NetherCodePolicyEvidence evidence
+    ) => portfolio.RunKind != NetherRunKind.Nether1
+        ? portfolio.RunKind
+        : evidence.RunKind;
+
+    private static bool IsNonCombatEquipmentCode(NetherCodeCandidate candidate) =>
+        IsNonCombatEquipmentCode(
+            candidate.MasterEffectType,
+            candidate.PartyCoverageKnown,
+            candidate.PartyCoverage
+        );
+
+    private static bool IsNonCombatEquipmentCode(NetherCodeState code) =>
+        IsNonCombatEquipmentCode(
+            code.MasterEffectType,
+            code.PartyCoverageKnown,
+            code.PartyCoverage
+        );
+
+    private static bool IsNonCombatEquipmentCode(
+        NetherCodeMasterEffectType masterEffectType,
+        bool partyCoverageKnown,
+        int partyCoverage
+    ) => masterEffectType == NetherCodeMasterEffectType.ResearchPointBonus
+        || (partyCoverageKnown
+            && partyCoverage == 0
+            && masterEffectType is not (
+                NetherCodeMasterEffectType.ErosionAdditionDown
+                or NetherCodeMasterEffectType.ErosionRateDown
+            ));
+
+    private static bool IsLanePreferred(NetherCodeFamily family, NetherCombatLane lane) => lane switch
+    {
+        NetherCombatLane.Rush => family == NetherCodeFamily.Rush,
+        NetherCombatLane.Impact => family == NetherCodeFamily.Impact,
+        _ => false,
+    };
+
+    private static bool TryGetMarginalDisplayPower(
+        NetherCodeCandidate candidate,
+        IReadOnlyDictionary<long, NetherCodeState> ownedById,
+        out long delta
+    )
+    {
+        delta = 0;
+        if (!TryGetNativeDisplayPower(candidate, out long candidatePower))
+            return false;
+        if (ownedById.TryGetValue(candidate.CodeId, out NetherCodeState? owned)
+            && TryGetNativeDisplayPower(owned, out long ownedPower))
+        {
+            delta = candidatePower - ownedPower;
+            return true;
+        }
+        delta = candidatePower;
+        return true;
     }
 
     private static NetherCrestIdentity CrestForFamily(NetherCodeFamily family) => family switch
@@ -1686,6 +1849,7 @@ internal sealed class NetherCodePolicy
 
         return pool
             .OrderByDescending(code => evidence.HardExcludedCodeIds.Contains(code.CodeId) ? 1 : 0)
+            .ThenByDescending(code => code.MasterEffectType == NetherCodeMasterEffectType.ResearchPointBonus ? 1 : 0)
             .ThenBy(code => GetMechanismScalarSortKey(evidence, code.CodeId))
             .ThenBy(code => code.Power)
             .ThenBy(code => code.CodeId)
@@ -1757,9 +1921,16 @@ internal sealed class NetherCodePolicy
         return 0m;
     }
 
-    private static bool IsInPlaceUpgrade(NetherCodeState owned, NetherCodeCandidate candidate) =>
-        !owned.IsHappening
-        && Math.Max(1, owned.PossessionAmount) < Math.Max(1, Math.Max(owned.MaxLevel, candidate.MaxLevel));
+    private static bool IsInPlaceUpgrade(NetherCodeState owned, NetherCodeCandidate candidate)
+    {
+        if (owned.IsHappening)
+            return false;
+        int currentLevel = Math.Max(1, owned.PossessionAmount);
+        int maxLevel = Math.Max(1, Math.Max(owned.MaxLevel, candidate.MaxLevel));
+        if (candidate.MaxLevel > 1 && currentLevel >= candidate.MaxLevel)
+            return false;
+        return currentLevel < maxLevel;
+    }
 
     private static bool AllowsNether2HighErosionRisk(
         NetherCodePortfolio portfolio,

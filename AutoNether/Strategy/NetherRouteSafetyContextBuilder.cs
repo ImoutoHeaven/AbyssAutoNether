@@ -76,6 +76,7 @@ internal sealed class NetherRouteSafetyContextBuilder
     private const int UnknownErosion = int.MaxValue;
     private const int UnknownScalar = int.MinValue;
     private const int HorizonSoftErosionLimit = 70;
+    private const int MaxEnumeratedPathsPerNode = 256;
     private readonly NetherRouteHorizonSafetyPolicy _horizonPolicy = new();
 
     public NetherRouteSafetyContext Build(NetherRouteSafetyContextBuilderInput input)
@@ -222,22 +223,32 @@ internal sealed class NetherRouteSafetyContextBuilder
                 states,
                 terminals,
                 successors,
-                cyclic
+                cyclic,
+                out bool pathCapExceeded
             );
+            if (pathCapExceeded)
+            {
+                context.SetHorizonRejected(floorId, new NetherRouteHorizonSafetyEvaluation
+                {
+                    RequiresUserPause = true,
+                    RejectionDetail = "route-horizon-path-cap-exceeded",
+                });
+                continue;
+            }
             var evaluations = new List<NetherRouteHorizonSafetyEvaluation>(paths.Count);
             foreach (IReadOnlyList<long> path in paths)
                 evaluations.Add(EvaluateHorizon(path, nodes, input));
 
-            NetherRouteHorizonSafetyEvaluation? eligible = evaluations
+            NetherRouteHorizonSafetyEvaluation[] eligibleEvaluations = evaluations
                 .Where(result => result.IsEligible)
                 .OrderBy(result => input.RunKind == NetherRunKind.Nether2 ? result.HappeningCrossings : 0)
                 .ThenBy(result => result.PeakErosion ?? int.MaxValue)
                 .ThenByDescending(result => result.MinimumActiveCharacterHpPermille ?? int.MinValue)
-                .FirstOrDefault();
-            if (eligible != null)
+                .ToArray();
+            if (eligibleEvaluations.Length > 0)
             {
                 int currentErosion = nodes[floorId].EvaluationInput.CurrentErosion;
-                context.SetHorizonEligible(floorId, eligible, currentErosion);
+                context.SetHorizonEligible(floorId, eligibleEvaluations, currentErosion);
                 continue;
             }
 
@@ -327,17 +338,22 @@ internal sealed class NetherRouteSafetyContextBuilder
         IReadOnlyDictionary<long, FloorState> states,
         IReadOnlySet<long> terminals,
         IReadOnlyDictionary<long, List<long>> successors,
-        IReadOnlySet<long> cyclic
+        IReadOnlySet<long> cyclic,
+        out bool pathCapExceeded
     )
     {
         var paths = new List<IReadOnlyList<long>>();
         var current = new List<long>();
         var visiting = new HashSet<long>();
+        bool capped = false;
         Visit(start);
+        pathCapExceeded = capped;
         return paths;
 
         void Visit(long nodeId)
         {
+            if (capped)
+                return;
             if (cyclic.Contains(nodeId)
                 || !states.TryGetValue(nodeId, out FloorState state)
                 || !state.IsKnown
@@ -349,12 +365,23 @@ internal sealed class NetherRouteSafetyContextBuilder
             current.Add(nodeId);
             if (terminals.Contains(nodeId))
             {
+                if (paths.Count >= MaxEnumeratedPathsPerNode)
+                {
+                    capped = true;
+                    current.RemoveAt(current.Count - 1);
+                    visiting.Remove(nodeId);
+                    return;
+                }
                 paths.Add(current.ToArray());
             }
             else if (successors.TryGetValue(nodeId, out List<long>? next))
             {
                 foreach (long successor in next)
+                {
                     Visit(successor);
+                    if (capped)
+                        break;
+                }
             }
             current.RemoveAt(current.Count - 1);
             visiting.Remove(nodeId);
@@ -660,6 +687,7 @@ internal sealed class NetherRouteSafetyContextBuilder
         private readonly Dictionary<long, string> _horizonRejection = new();
         private readonly Dictionary<long, bool> _requiresUserPause = new();
         private readonly Dictionary<long, NetherRouteHorizonSafetyEvaluation> _horizonEvaluation = new();
+        private readonly Dictionary<long, IReadOnlyList<NetherRouteHorizonSafetyEvaluation>> _eligibleHorizons = new();
         private readonly int _maximumFloorLevel;
         private readonly NetherRunKind _runKind;
 
@@ -691,6 +719,7 @@ internal sealed class NetherRouteSafetyContextBuilder
             _horizonRejection[floorId] = detail;
             _requiresUserPause[floorId] = false;
             _horizonEvaluation.Remove(floorId);
+            _eligibleHorizons.Remove(floorId);
         }
 
         public void SetUnsafe(
@@ -736,10 +765,11 @@ internal sealed class NetherRouteSafetyContextBuilder
 
         public void SetHorizonEligible(
             long floorId,
-            NetherRouteHorizonSafetyEvaluation evaluation,
+            IReadOnlyList<NetherRouteHorizonSafetyEvaluation> evaluations,
             int currentErosion
         )
         {
+            NetherRouteHorizonSafetyEvaluation evaluation = evaluations[0];
             _hardSafe[floorId] = true;
             _hpSafe[floorId] = true;
             _minimumWorstCase[floorId] = checked(evaluation.FinalErosion!.Value - currentErosion);
@@ -748,6 +778,7 @@ internal sealed class NetherRouteSafetyContextBuilder
             _horizonRejection[floorId] = string.Empty;
             _requiresUserPause[floorId] = false;
             _horizonEvaluation[floorId] = evaluation;
+            _eligibleHorizons[floorId] = evaluations;
             _unknownReasonCode.Remove(floorId);
         }
 
@@ -763,6 +794,7 @@ internal sealed class NetherRouteSafetyContextBuilder
                 : evaluation.RejectionDetail;
             _requiresUserPause[floorId] = evaluation.RequiresUserPause;
             _horizonEvaluation[floorId] = evaluation;
+            _eligibleHorizons.Remove(floorId);
             // Horizon rejection is a separate outcome/detail. Preserve the originating source
             // component code from AddUnknown/SetUnsafe so party, master-data, inventory,
             // transaction, recovery, and route distinctions survive graph finalization.
@@ -792,6 +824,7 @@ internal sealed class NetherRouteSafetyContextBuilder
             HorizonRejectionByFloorId = _horizonRejection,
             RequiresUserPauseByFloorId = _requiresUserPause,
             HorizonEvaluationByFloorId = _horizonEvaluation,
+            EligibleHorizonsByFloorId = _eligibleHorizons,
             RunKind = _runKind,
         };
     }

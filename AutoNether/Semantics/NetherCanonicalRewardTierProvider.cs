@@ -31,6 +31,7 @@ internal static class NetherCanonicalRewardTierProvider
         NetherRewardRarity expectedRarity = row.CanonicalRewardTier switch
         {
             NetherCanonicalRewardTier.GoldRankFive => NetherRewardRarity.Gold,
+            NetherCanonicalRewardTier.Nether2GoldBag => NetherRewardRarity.Gold,
             NetherCanonicalRewardTier.RedRankFive => NetherRewardRarity.Red,
             NetherCanonicalRewardTier.UncolouredRankFive => NetherRewardRarity.UniqueWeapon,
             _ => NetherRewardRarity.NoEffect,
@@ -136,6 +137,7 @@ internal static class NetherCanonicalRewardTierProvider
         }
         if (row.CanonicalRewardTier is not (
                 NetherCanonicalRewardTier.GoldRankFive
+                or NetherCanonicalRewardTier.Nether2GoldBag
                 or NetherCanonicalRewardTier.RedRankFive
                 or NetherCanonicalRewardTier.UncolouredRankFive
             ))

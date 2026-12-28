@@ -153,6 +153,48 @@ internal static class NetherCodeRuntimeSemanticMapper
         }
     }
 
+    /// <summary>
+    /// Resolves a Nether code's playable maximum level directly from the raw
+    /// <c>m_nether_code_level_effects</c> maximum row level via <see cref="NetherCodeLevelSemantics"/>.
+    /// Returns <c>1</c> when <paramref name="maxTableRowLevel"/> is <c>0</c> (no level-effect rows)
+    /// and fails closed for non-positive <paramref name="codeId"/> or negative row levels.
+    /// </summary>
+    public static bool TryResolveMaxLevelFromTable(
+        long codeId,
+        int maxTableRowLevel,
+        out int maxLevel,
+        out string error
+    )
+    {
+        maxLevel = 0;
+        error = string.Empty;
+        if (codeId <= 0)
+        {
+            error = "invalid-nether-code-id";
+            return false;
+        }
+        if (maxTableRowLevel < 0)
+        {
+            error = "invalid-nether-code-max-table-row-level:" + codeId + ":" + maxTableRowLevel;
+            return false;
+        }
+        if (maxTableRowLevel == 0)
+        {
+            maxLevel = 1;
+            return true;
+        }
+        maxLevel = NetherCodeLevelSemantics.ResolveEffectiveMaxLevel(maxTableRowLevel);
+        return maxLevel >= 1;
+    }
+
+    /// <summary>
+    /// Resolves the preview grant level shown for a code at <paramref name="currentLevel"/> with
+    /// effective maximum level <paramref name="effectiveMaxLevel"/>, delegating to
+    /// <see cref="NetherCodeLevelSemantics.ResolvePreviewGrantLevel"/>.
+    /// </summary>
+    public static int ResolvePreviewGrantLevel(int currentLevel, int effectiveMaxLevel) =>
+        NetherCodeLevelSemantics.ResolvePreviewGrantLevel(currentLevel, effectiveMaxLevel);
+
     public static bool RequiresBoundedSemanticAudit(NetherCodeCandidate candidate) =>
         candidate != null
         && (!candidate.IsKnown

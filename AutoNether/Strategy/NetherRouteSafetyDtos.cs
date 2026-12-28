@@ -71,6 +71,7 @@ internal sealed record NetherProductionRouteSafetyPlan
     public NetherRouteBranchIdentity? RouteIdentity { get; init; }
     public NetherRankFiveKeyProcurementDecision RankFiveKeyProcurement { get; init; } =
         NetherRankFiveKeyProcurementDecision.Unknown("rank-five-procurement-not-evaluated");
+    public NetherRuntimeInteractivePreEntryInputsResult? EffectiveInteractivePreEntry { get; init; }
     /// <summary>
     /// Exact Recovery option proofs for the immediately selected route entry. The bridge scopes
     /// them by runtime node; every later Recovery is re-evaluated after the selected mutation.

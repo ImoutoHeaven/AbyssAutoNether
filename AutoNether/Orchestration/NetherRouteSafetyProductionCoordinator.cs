@@ -278,7 +278,7 @@ internal sealed class NetherRouteOwnedEventProcurementProducer
                 && row.IsKnown
                 && row.UsesNetherGold
                 && IsPermittedGoldProcurement(row)
-                && (NetherCanonicalRewardTierProvider.IsCanonicalGoldRankFiveShopRow(row)
+                && (NetherCanonicalRewardTierProvider.IsEligibleBagShopRow(row, context.RunKind)
                     || NetherCanonicalRewardTierProvider.IsAuthoritativeShopKeyRow(row))
                 && row.Cost > 0
                 && projectedGold >= row.Cost
@@ -293,7 +293,7 @@ internal sealed class NetherRouteOwnedEventProcurementProducer
     }
 
     private static bool IsPermittedGoldProcurement(NetherStrategyVisibleContentRow row) =>
-        row.Cost is 200 or 300 or 500
+        row.Cost is 100 or 200 or 300 or 500
         && row.Amount > 0
         && row.UsesNetherGold;
 
@@ -599,10 +599,191 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             snapshot,
             serverFloors
         );
+        NetherRuntimeInteractivePreEntryInputsResult? effectiveInteractivePreEntry = interactivePreEntry;
+        NetherRouteSafetyContext context = BuildFloorInputsAndContext(
+            snapshot,
+            serverFloors,
+            necessaryTerminalIds,
+            exactCombatPreEntryIds,
+            effectiveMaximumDepth,
+            settings,
+            runtime,
+            effectiveInteractivePreEntry,
+            out Dictionary<long, NetherBattleProjectionPayload> payloads,
+            out Dictionary<long, NetherBattleRouteProjection> combatProjections
+        );
+
+        if (effectiveInteractivePreEntry is { IsSuccess: true }
+            && effectiveInteractivePreEntry.ByFloorNodeId.Count > 0)
+        {
+            ApplyHorizonLookaheadEventFallback(
+                snapshot,
+                serverFloors,
+                necessaryTerminalIds,
+                exactCombatPreEntryIds,
+                effectiveMaximumDepth,
+                settings,
+                runtime,
+                ref effectiveInteractivePreEntry,
+                ref context,
+                ref payloads,
+                ref combatProjections
+            );
+        }
+
+        context = context with
+        {
+            StrategySettings = settings,
+        };
+        NetherRankFiveKeyProcurementDecision[] horizonProcurementDecisions =
+            EvaluateRankFiveHorizonDecisions(snapshot, context, serverFloors, runtime.VisibleMap);
+        context = context with
+        {
+            MandatoryRankFiveKeyObjectiveNodeIds = horizonProcurementDecisions
+                .Where(decision => decision.IsKnown && decision.HasMandatoryObjective)
+                .Select(decision => decision.Objective.ObjectiveNodeId)
+                .Where(nodeId => nodeId > 0)
+                .ToHashSet(),
+            StrategyMode = settings.StrategyMode,
+            PrimaryResearchFamily = settings.ResearchPrimaryFamily,
+            ResearchIncomplete = runtime.ResearchIncomplete,
+            StrategySettings = settings,
+            EventProcurementCommitments = runtime.EventProcurementCommitments,
+            VisibleMap = runtime.VisibleMap,
+            InteractivePreEntry = effectiveInteractivePreEntry,
+        };
+        NetherRoutePlan route = _routePlanner.Plan(snapshot, context);
+        IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget> routeCommitments =
+            BuildRouteOwnedCommitments(
+                snapshot,
+                route,
+                context,
+                runtime,
+                effectiveInteractivePreEntry
+            );
+        bool procurementFixedPoint = false;
+        // Branch-local commitments are discovered from the selected route's exact pre-entry
+        // capture. They must become planner input before the authoritative route audit is built;
+        // otherwise the audit records the provisional count even though the returned plan carries
+        // the newly generated budgets. Replan until the route and its owned commitment map agree,
+        // with a bounded fail-closed guard for an impossible oscillating capture.
+        for (int iteration = 0; iteration < 4; iteration++)
+        {
+            if (ProcurementCommitmentsEqual(context.EventProcurementCommitments, routeCommitments))
+            {
+                procurementFixedPoint = true;
+                break;
+            }
+
+            context = context with
+            {
+                EventProcurementCommitments = routeCommitments,
+            };
+            route = _routePlanner.Plan(snapshot, context);
+            routeCommitments = BuildRouteOwnedCommitments(
+                snapshot,
+                route,
+                context,
+                runtime,
+                effectiveInteractivePreEntry
+            );
+        }
+        if (!procurementFixedPoint
+            && ProcurementCommitmentsEqual(context.EventProcurementCommitments, routeCommitments))
+        {
+            procurementFixedPoint = true;
+        }
+        if (!procurementFixedPoint)
+        {
+            route = route with
+            {
+                SelectedNode = null,
+                SelectedPathNodeIds = Array.Empty<long>(),
+                BranchIdentity = null,
+                PauseReason = NetherPauseReason.UnknownMasterData,
+                PauseDetail = "route-owned-procurement-fixed-point-unavailable",
+            };
+            routeCommitments = new Dictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget>();
+            context = context with
+            {
+                EventProcurementCommitments = routeCommitments,
+            };
+        }
+        if (context.VisibleMap != null && route.OptimalHorizonByFloorId.Count > 0)
+        {
+            var syncedHorizons = new Dictionary<long, NetherRouteHorizonSafetyEvaluation>(
+                context.HorizonEvaluationByFloorId
+            );
+            foreach ((long floorId, NetherRouteHorizonSafetyEvaluation optimal) in route.OptimalHorizonByFloorId)
+            {
+                if (optimal != null)
+                    syncedHorizons[floorId] = optimal;
+            }
+            context = context with
+            {
+                HorizonEvaluationByFloorId = syncedHorizons,
+            };
+        }
+        NetherRankFiveKeyProcurementDecision rankFiveProcurement = EvaluateRankFiveSelectedRoute(
+            snapshot,
+            context,
+            serverFloors,
+            runtime.VisibleMap,
+            route.SelectedPathNodeIds
+        );
+        IReadOnlyDictionary<long, NetherRecoveryBranchSafetyEvidence> recoveryBranchSafety =
+            BuildRecoveryBranchSafetyEvidence(
+                context,
+                route,
+                effectiveInteractivePreEntry,
+                runtime.RecoveryTransformEligibility,
+                snapshot.DifficultyErosionBonus,
+                runtime.ActiveCodeErosion
+            );
+        if (route.SelectedNode is { } selectedNode
+            && IsCombat(selectedNode.NodeType)
+            && context.IsHardSafe(selectedNode.NodeId)
+            && combatProjections.TryGetValue(selectedNode.NodeId, out NetherBattleRouteProjection? selectedProjection)
+            && selectedProjection != null)
+        {
+            payloads[selectedNode.NodeId] = CreatePayload(
+                snapshot,
+                selectedNode,
+                selectedProjection,
+                runtime.ActiveCodeErosion.CodeHash
+            );
+        }
+        return new NetherProductionRouteSafetyPlan
+        {
+            Route = route,
+            Context = context,
+            BattleProjectionByFloorId = payloads,
+            EventProcurementCommitments = routeCommitments,
+            RouteIdentity = route.BranchIdentity,
+            RankFiveKeyProcurement = rankFiveProcurement,
+            RecoveryBranchSafetyByPartId = recoveryBranchSafety,
+            RecoveryTransformEligibility = runtime.RecoveryTransformEligibility,
+            EffectiveInteractivePreEntry = effectiveInteractivePreEntry,
+        };
+    }
+
+    private NetherRouteSafetyContext BuildFloorInputsAndContext(
+        NetherSnapshot snapshot,
+        IReadOnlyList<NetherFloorNode> serverFloors,
+        HashSet<long> necessaryTerminalIds,
+        HashSet<long> exactCombatPreEntryIds,
+        int effectiveMaximumDepth,
+        NetherAutoClimbSettings settings,
+        NetherRuntimeRouteSafetyData runtime,
+        NetherRuntimeInteractivePreEntryInputsResult? interactivePreEntry,
+        out Dictionary<long, NetherBattleProjectionPayload> payloads,
+        out Dictionary<long, NetherBattleRouteProjection> combatProjections
+    )
+    {
         var floorInputs = new List<NetherRouteSafetyFloorInput>(serverFloors.Count);
         var safeExitKnown = new Dictionary<long, bool>();
-        var payloads = new Dictionary<long, NetherBattleProjectionPayload>();
-        var combatProjections = new Dictionary<long, NetherBattleRouteProjection>();
+        payloads = new Dictionary<long, NetherBattleProjectionPayload>();
+        combatProjections = new Dictionary<long, NetherBattleRouteProjection>();
 
         foreach (NetherFloorNode floor in serverFloors)
         {
@@ -627,9 +808,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                     floorInputs.Add(new NetherRouteSafetyFloorInput(
                         floor,
                         interactiveInput,
-                        // Every server-possible row contributes to the pre-click worst case.
-                        // The owned popup flow still validates the exact row/option before it
-                        // mutates state, so this aggregate never replaces identity evidence.
                         ProjectedHpDelta: interactiveProjection.HpDelta,
                         SafeCodeOpportunity: 0
                     )
@@ -669,9 +847,6 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             floorInputs.Add(new NetherRouteSafetyFloorInput(
                 floor,
                 evaluationInput,
-                // Fresh native evidence exposes post-battle HP only on
-                // NetherClearBattleResponseEntity.t_nether_characters. Do not turn the absence
-                // of that future response into a fabricated zero-damage result.
                 ProjectedHpDelta: null,
                 SafeCodeOpportunity: projection.EvaluatorInput == null ? null : 0
             )
@@ -685,7 +860,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 combatProjections[floor.NodeId] = projection;
         }
 
-        NetherRouteSafetyContext context = _contextBuilder.Build(new NetherRouteSafetyContextBuilderInput(
+        return _contextBuilder.Build(new NetherRouteSafetyContextBuilderInput(
             Floors: floorInputs,
             NecessaryTerminalFloorIds: necessaryTerminalIds,
             SafeExitKnownByFloorId: safeExitKnown,
@@ -697,124 +872,358 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             RunKind = snapshot.RunKind,
             MaxErosionPointPeak = snapshot.MaxErosionPoint,
         });
-        context = context with
+    }
+
+    private void ApplyHorizonLookaheadEventFallback(
+        NetherSnapshot snapshot,
+        IReadOnlyList<NetherFloorNode> serverFloors,
+        HashSet<long> necessaryTerminalIds,
+        HashSet<long> exactCombatPreEntryIds,
+        int effectiveMaximumDepth,
+        NetherAutoClimbSettings settings,
+        NetherRuntimeRouteSafetyData runtime,
+        ref NetherRuntimeInteractivePreEntryInputsResult effectivePreEntry,
+        ref NetherRouteSafetyContext context,
+        ref Dictionary<long, NetherBattleProjectionPayload> payloads,
+        ref Dictionary<long, NetherBattleRouteProjection> combatProjections
+    )
+    {
+        const int MaxFallbackStepsPerCandidate = 8;
+        List<NetherFloorNode> frontier = ResolveActiveFrontierCandidates(snapshot, serverFloors);
+        if (frontier.Count == 0)
+            return;
+
+        Dictionary<long, NetherFloorNode> floorByNodeId = serverFloors
+            .Where(floor => floor != null && floor.NodeId > 0)
+            .GroupBy(floor => floor.NodeId)
+            .ToDictionary(group => group.Key, group => group.First());
+
+        var childrenByNodeId = new Dictionary<long, List<long>>();
+        foreach (NetherFloorNode floor in serverFloors)
         {
-            StrategySettings = settings,
-        };
-        NetherRankFiveKeyProcurementDecision[] horizonProcurementDecisions =
-            EvaluateRankFiveHorizonDecisions(snapshot, context, serverFloors, runtime.VisibleMap);
-        context = context with
-        {
-            MandatoryRankFiveKeyObjectiveNodeIds = horizonProcurementDecisions
-                .Where(decision => decision.IsKnown && decision.HasMandatoryObjective)
-                .Select(decision => decision.Objective.ObjectiveNodeId)
-                .Where(nodeId => nodeId > 0)
-                .ToHashSet(),
-            StrategyMode = settings.StrategyMode,
-            PrimaryResearchFamily = settings.ResearchPrimaryFamily,
-            ResearchIncomplete = runtime.ResearchIncomplete,
-            StrategySettings = settings,
-            EventProcurementCommitments = runtime.EventProcurementCommitments,
-            VisibleMap = runtime.VisibleMap,
-            InteractivePreEntry = interactivePreEntry,
-        };
-        NetherRoutePlan route = _routePlanner.Plan(snapshot, context);
-        IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget> routeCommitments =
-            BuildRouteOwnedCommitments(
-                snapshot,
-                route,
-                context,
-                runtime,
-                interactivePreEntry
-            );
-        bool procurementFixedPoint = false;
-        // Branch-local commitments are discovered from the selected route's exact pre-entry
-        // capture. They must become planner input before the authoritative route audit is built;
-        // otherwise the audit records the provisional count even though the returned plan carries
-        // the newly generated budgets. Replan until the route and its owned commitment map agree,
-        // with a bounded fail-closed guard for an impossible oscillating capture.
-        for (int iteration = 0; iteration < 4; iteration++)
-        {
-            if (ProcurementCommitmentsEqual(context.EventProcurementCommitments, routeCommitments))
+            if (floor == null || floor.NodeId <= 0 || floor.PreviousFloorIds == null)
+                continue;
+            foreach (long prevId in floor.PreviousFloorIds)
             {
-                procurementFixedPoint = true;
-                break;
+                if (prevId <= 0)
+                    continue;
+                if (!childrenByNodeId.TryGetValue(prevId, out List<long>? children))
+                {
+                    children = new List<long>();
+                    childrenByNodeId[prevId] = children;
+                }
+                if (!children.Contains(floor.NodeId))
+                    children.Add(floor.NodeId);
+            }
+        }
+
+        NetherRouteSafetyContext initialContext = context;
+        var eligibleFrontierIds = frontier
+            .Where(node => initialContext.EligibleHorizons(node.NodeId).Count > 0)
+            .Select(node => node.NodeId)
+            .ToHashSet();
+
+        foreach (NetherFloorNode candidate in frontier)
+        {
+            if (eligibleFrontierIds.Contains(candidate.NodeId))
+                continue;
+
+            List<long> reachableEventIds = CollectReachableEventNodeIds(
+                candidate.NodeId,
+                floorByNodeId,
+                childrenByNodeId
+            );
+            if (reachableEventIds.Count == 0)
+                continue;
+
+            NetherRuntimeInteractivePreEntryInputsResult trialPreEntry = effectivePreEntry;
+            NetherRouteSafetyContext trialContext = context;
+            Dictionary<long, NetherBattleProjectionPayload> trialPayloads = payloads;
+            Dictionary<long, NetherBattleRouteProjection> trialCombatProjections = combatProjections;
+            bool becameEligible = false;
+
+            for (int step = 0; step < MaxFallbackStepsPerCandidate; step++)
+            {
+                if (!TryDowngradeOneReachableEventOption(
+                        snapshot,
+                        settings,
+                        runtime,
+                        reachableEventIds,
+                        trialPreEntry,
+                        out NetherRuntimeInteractivePreEntryInputsResult downgradedPreEntry
+                    ))
+                {
+                    break;
+                }
+
+                trialPreEntry = downgradedPreEntry;
+                trialContext = BuildFloorInputsAndContext(
+                    snapshot,
+                    serverFloors,
+                    necessaryTerminalIds,
+                    exactCombatPreEntryIds,
+                    effectiveMaximumDepth,
+                    settings,
+                    runtime,
+                    trialPreEntry,
+                    out trialPayloads,
+                    out trialCombatProjections
+                );
+
+                bool preservesPreviouslyEligible = eligibleFrontierIds.All(
+                    id => trialContext.EligibleHorizons(id).Count > 0
+                );
+                if (!preservesPreviouslyEligible)
+                    break;
+
+                if (trialContext.EligibleHorizons(candidate.NodeId).Count > 0)
+                {
+                    becameEligible = true;
+                    break;
+                }
             }
 
-            context = context with
+            if (becameEligible)
             {
-                EventProcurementCommitments = routeCommitments,
-            };
-            route = _routePlanner.Plan(snapshot, context);
-            routeCommitments = BuildRouteOwnedCommitments(
-                snapshot,
-                route,
-                context,
-                runtime,
-                interactivePreEntry
-            );
+                effectivePreEntry = trialPreEntry;
+                context = trialContext;
+                payloads = trialPayloads;
+                combatProjections = trialCombatProjections;
+                eligibleFrontierIds.Add(candidate.NodeId);
+            }
         }
-        if (!procurementFixedPoint
-            && ProcurementCommitmentsEqual(context.EventProcurementCommitments, routeCommitments))
+    }
+
+    private static List<NetherFloorNode> ResolveActiveFrontierCandidates(
+        NetherSnapshot snapshot,
+        IReadOnlyList<NetherFloorNode> serverFloors
+    )
+    {
+        var validFloors = serverFloors
+            .Where(floor => floor != null && floor.FloorId > 0 && floor.NodeId > 0 && floor.IsUnlocked)
+            .ToList();
+        if (validFloors.Count == 0)
+            return new List<NetherFloorNode>();
+
+        if (snapshot.CurrentNodeId > 0)
         {
-            procurementFixedPoint = true;
+            var nextByNode = validFloors
+                .Where(floor => floor.PreviousFloorIds != null
+                    && floor.PreviousFloorIds.Contains(snapshot.CurrentNodeId))
+                .ToList();
+            if (nextByNode.Count > 0)
+                return nextByNode;
+
+            var current = validFloors
+                .Where(floor => floor.NodeId == snapshot.CurrentNodeId)
+                .ToList();
+            if (current.Count > 0)
+                return current;
         }
-        if (!procurementFixedPoint)
+
+        if (snapshot.CurrentFloorId > 0)
         {
-            route = route with
+            var nextByFloor = validFloors
+                .Where(floor => floor.PreviousFloorIds != null
+                    && floor.PreviousFloorIds.Contains(snapshot.CurrentFloorId))
+                .ToList();
+            if (nextByFloor.Count > 0)
+                return nextByFloor;
+        }
+
+        int minLevel = validFloors.Min(floor => floor.FloorLevel);
+        return validFloors
+            .Where(floor => floor.PreviousFloorIds == null || floor.PreviousFloorIds.Count == 0 || floor.FloorLevel == minLevel)
+            .ToList();
+    }
+
+    private static List<long> CollectReachableEventNodeIds(
+        long startNodeId,
+        IReadOnlyDictionary<long, NetherFloorNode> floorByNodeId,
+        IReadOnlyDictionary<long, List<long>> childrenByNodeId
+    )
+    {
+        var result = new List<long>();
+        var visited = new HashSet<long> { startNodeId };
+        var queue = new Queue<long>();
+        queue.Enqueue(startNodeId);
+        while (queue.Count > 0)
+        {
+            long nodeId = queue.Dequeue();
+            if (floorByNodeId.TryGetValue(nodeId, out NetherFloorNode? node)
+                && node.NodeType == NetherFloorNodeType.Event)
             {
-                SelectedNode = null,
-                SelectedPathNodeIds = Array.Empty<long>(),
-                BranchIdentity = null,
-                PauseReason = NetherPauseReason.UnknownMasterData,
-                PauseDetail = "route-owned-procurement-fixed-point-unavailable",
-            };
-            routeCommitments = new Dictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget>();
-            context = context with
+                result.Add(nodeId);
+            }
+            if (!childrenByNodeId.TryGetValue(nodeId, out List<long>? children))
+                continue;
+            foreach (long childId in children)
             {
-                EventProcurementCommitments = routeCommitments,
-            };
+                if (visited.Add(childId))
+                    queue.Enqueue(childId);
+            }
         }
-        NetherRankFiveKeyProcurementDecision rankFiveProcurement = EvaluateRankFiveSelectedRoute(
-            snapshot,
-            context,
-            serverFloors,
-            runtime.VisibleMap,
-            route.SelectedPathNodeIds
-        );
-        IReadOnlyDictionary<long, NetherRecoveryBranchSafetyEvidence> recoveryBranchSafety =
-            BuildRecoveryBranchSafetyEvidence(
-                context,
-                route,
-                interactivePreEntry,
-                runtime.RecoveryTransformEligibility,
-                snapshot.DifficultyErosionBonus,
-                runtime.ActiveCodeErosion
-            );
-        if (route.SelectedNode is { } selectedNode
-            && IsCombat(selectedNode.NodeType)
-            && context.IsHardSafe(selectedNode.NodeId)
-            && combatProjections.TryGetValue(selectedNode.NodeId, out NetherBattleRouteProjection? selectedProjection)
-            && selectedProjection != null)
+        return result;
+    }
+
+    private static bool TryDowngradeOneReachableEventOption(
+        NetherSnapshot snapshot,
+        NetherAutoClimbSettings settings,
+        NetherRuntimeRouteSafetyData runtime,
+        IReadOnlyList<long> reachableEventIds,
+        NetherRuntimeInteractivePreEntryInputsResult currentPreEntry,
+        out NetherRuntimeInteractivePreEntryInputsResult updatedPreEntry
+    )
+    {
+        updatedPreEntry = currentPreEntry;
+        var eventPolicy = new NetherEventPolicy();
+
+        foreach (long eventNodeId in reachableEventIds)
         {
-            payloads[selectedNode.NodeId] = CreatePayload(
-                snapshot,
-                selectedNode,
-                selectedProjection,
-                runtime.ActiveCodeErosion.CodeHash
-            );
+            if (!currentPreEntry.ByFloorNodeId.TryGetValue(eventNodeId, out NetherRuntimeInteractivePreEntryCaptureResult? capture)
+                || capture is not { IsCaptured: true, Safety: { IsSafe: true } safety })
+            {
+                continue;
+            }
+
+            foreach ((long eventId, int currentOptionNumber) in safety.SafeOptionNumberByEventId.OrderBy(pair => pair.Key))
+            {
+                if (!safety.SafeOptionProjectionByEventId.TryGetValue(eventId, out NetherInteractiveOptionProjection? currentProjection)
+                    || currentProjection == null)
+                {
+                    continue;
+                }
+
+                var eventEntries = safety.OptionProjectionByKey
+                    .Where(pair => pair.Key.EventId == eventId && pair.Value != null)
+                    .ToList();
+                var alternatives = eventEntries
+                    .Where(pair =>
+                        !(pair.Key.EventPartId == currentProjection.EventPartId
+                            && pair.Key.OptionNumber == currentOptionNumber)
+                        && pair.Value.IsKnown
+                        && pair.Value.HasRouteSafetyEvidence
+                        && pair.Value.RouteSafetyAllowed
+                        && (pair.Value.ErosionDelta < currentProjection.ErosionDelta
+                            || pair.Value.HpDelta > currentProjection.HpDelta))
+                    .ToList();
+                if (alternatives.Count == 0)
+                    continue;
+
+                // Mark the failing selected option disallowed for downstream horizon safety.
+                var newOptionProjectionByKey = new Dictionary<NetherInteractiveEventOptionKey, NetherInteractiveOptionProjection>(
+                    safety.OptionProjectionByKey
+                );
+                var currentKey = new NetherInteractiveEventOptionKey(
+                    eventId,
+                    currentProjection.EventPartId,
+                    currentOptionNumber
+                );
+                if (newOptionProjectionByKey.TryGetValue(currentKey, out NetherInteractiveOptionProjection? existingCurrent))
+                {
+                    newOptionProjectionByKey[currentKey] = existingCurrent with
+                    {
+                        RouteSafetyAllowed = false,
+                        IsSelected = false,
+                        FirstFailingHardGate = NetherInteractiveOptionHardGate.RouteSafety,
+                        RouteSafetyUnknownReason = "event-option-downstream-horizon-unsafe",
+                    };
+                }
+
+                // Rank remaining allowed options via NetherEventPolicy.DecideEvent to preserve strategy order.
+                var remainingOptions = new List<NetherEventOption>();
+                var keyByOptionNumber = new Dictionary<int, NetherInteractiveEventOptionKey>();
+                foreach ((NetherInteractiveEventOptionKey key, NetherInteractiveOptionProjection proj) in eventEntries)
+                {
+                    if (key == currentKey)
+                        continue;
+                    if (!proj.IsKnown || !proj.HasRouteSafetyEvidence || !proj.RouteSafetyAllowed)
+                        continue;
+                    remainingOptions.Add(new NetherEventOption(key.OptionNumber, proj.ExpectedEffects ?? Array.Empty<NetherEffect>())
+                    {
+                        EventId = key.EventId,
+                        EventPartId = key.EventPartId,
+                    });
+                    keyByOptionNumber[key.OptionNumber] = key;
+                }
+                if (remainingOptions.Count == 0)
+                    continue;
+
+                NetherEventStrategyEvidence? strategyEvidence =
+                    NetherInteractiveFloorPreEntrySafety.BuildPreEntryStrategyEvidence(
+                        settings,
+                        capture.Input?.ResearchIncomplete
+                    );
+                IReadOnlyList<NetherErosionModifier> modifiers = runtime.ActiveCodeErosion?.ErosionProjectionKnown == true
+                    && NetherCodeEffectModifierMapper.TryMapModifiers(
+                        runtime.ActiveCodeErosion.ErosionEffects,
+                        out IReadOnlyList<NetherErosionModifier>? mappedModifiers,
+                        out _
+                    )
+                    && mappedModifiers != null
+                    ? mappedModifiers
+                    : Array.Empty<NetherErosionModifier>();
+
+                NetherEventDecision chosen = eventPolicy.DecideEvent(
+                    snapshot,
+                    remainingOptions,
+                    settings,
+                    modifiers,
+                    strategyEvidence: strategyEvidence
+                );
+                NetherInteractiveEventOptionKey chosenKey;
+                if (chosen.Kind == NetherEventDecisionKind.Select
+                    && keyByOptionNumber.TryGetValue(chosen.OptionNumber, out NetherInteractiveEventOptionKey rankedKey))
+                {
+                    chosenKey = rankedKey;
+                }
+                else
+                {
+                    chosenKey = alternatives
+                        .OrderBy(pair => pair.Value.ErosionDelta)
+                        .ThenByDescending(pair => pair.Value.HpDelta)
+                        .ThenBy(pair => pair.Key.OptionNumber)
+                        .First()
+                        .Key;
+                }
+
+                NetherInteractiveOptionProjection chosenProjection = newOptionProjectionByKey[chosenKey] with
+                {
+                    IsSelected = true,
+                };
+                newOptionProjectionByKey[chosenKey] = chosenProjection;
+
+                var newSafeOptionNumberByEventId = new Dictionary<long, int>(safety.SafeOptionNumberByEventId)
+                {
+                    [eventId] = chosenKey.OptionNumber,
+                };
+                var newSafeOptionProjectionByEventId = new Dictionary<long, NetherInteractiveOptionProjection>(
+                    safety.SafeOptionProjectionByEventId
+                )
+                {
+                    [eventId] = chosenProjection,
+                };
+                int worstErosion = newSafeOptionProjectionByEventId.Values.Max(p => p.ErosionDelta);
+                int worstHp = newSafeOptionProjectionByEventId.Values.Min(p => p.HpDelta);
+                var newSafety = safety with
+                {
+                    SafeOptionNumberByEventId = newSafeOptionNumberByEventId,
+                    SafeOptionProjectionByEventId = newSafeOptionProjectionByEventId,
+                    OptionProjectionByKey = newOptionProjectionByKey,
+                    WorstCaseProjection = new NetherInteractiveWorstCaseProjection(worstErosion, worstHp),
+                };
+
+                var newByFloorNodeId = new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>(
+                    currentPreEntry.ByFloorNodeId
+                )
+                {
+                    [eventNodeId] = capture with { Safety = newSafety },
+                };
+                updatedPreEntry = currentPreEntry with { ByFloorNodeId = newByFloorNodeId };
+                return true;
+            }
         }
-        return new NetherProductionRouteSafetyPlan
-        {
-            Route = route,
-            Context = context,
-            BattleProjectionByFloorId = payloads,
-            EventProcurementCommitments = routeCommitments,
-            RouteIdentity = route.BranchIdentity,
-            RankFiveKeyProcurement = rankFiveProcurement,
-            RecoveryBranchSafetyByPartId = recoveryBranchSafety,
-            RecoveryTransformEligibility = runtime.RecoveryTransformEligibility,
-        };
+        return false;
     }
 
     private static IReadOnlyDictionary<NetherInteractiveEventOptionKey, NetherEventProcurementBudget>
@@ -880,14 +1289,18 @@ internal sealed class NetherRouteSafetyProductionCoordinator
     {
         if (visibleMap == null || visibleMap.ContentRows == null)
             return Array.Empty<NetherRankFiveKeyProcurementDecision>();
-        return context.HorizonEvaluationByFloorId
-            .Where(pair => pair.Value != null && pair.Value.IsEligible && pair.Value.Steps.Count > 0)
-            .Select(pair => EvaluateRankFivePath(
+        IEnumerable<NetherRouteHorizonSafetyEvaluation> horizons =
+            context.EligibleHorizonsByFloorId.Count > 0
+                ? context.EligibleHorizonsByFloorId.Values.SelectMany(list => list)
+                : context.HorizonEvaluationByFloorId.Values;
+        return horizons
+            .Where(horizon => horizon != null && horizon.IsEligible && horizon.Steps.Count > 0)
+            .Select(horizon => EvaluateRankFivePath(
                 snapshot,
                 context,
                 floors,
                 visibleMap,
-                pair.Value.Steps.Select(step => step.NodeId).ToArray()
+                horizon.Steps.Select(step => step.NodeId).ToArray()
             ))
             .ToArray();
     }
@@ -955,7 +1368,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         if (context == null || floors == null || visibleMap?.ContentRows == null || path == null)
             return new RankFiveBattleEntryProjection(null, false);
 
-        NetherRouteHorizonSafetyEvaluation? horizon = context.HorizonEvaluationByFloorId.Values
+        NetherRouteHorizonSafetyEvaluation? horizon = context.EligibleHorizonsByFloorId.Values
+            .SelectMany(list => list)
+            .Concat(context.HorizonEvaluationByFloorId.Values)
             .Where(candidate => candidate != null
                 && candidate.IsEligible
                 && candidate.HorizonSteps != null
@@ -1107,7 +1522,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 || capture.Input.FloorNodeId != nodeId
                 || nodeId != selectedNodeId)
                 continue;
-            NetherRouteHorizonSafetyEvaluation? horizon = context.HorizonEvaluation(nodeId);
+            NetherRouteHorizonSafetyEvaluation? horizon = context.EligibleHorizons(nodeId)
+                .FirstOrDefault(candidate => IsSelectedCompleteHorizon(route.SelectedPathNodeIds, nodeId, candidate))
+                ?? context.HorizonEvaluation(nodeId);
             bool complete = IsSelectedCompleteHorizon(route.SelectedPathNodeIds, nodeId, horizon);
             NetherCodeTransformEligibilityEvidence? branchTransformEligibility =
                 BuildRecoveryTransformEligibility(
