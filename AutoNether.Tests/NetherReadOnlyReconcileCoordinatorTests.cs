@@ -94,7 +94,7 @@ public class NetherReadOnlyReconcileCoordinatorTests
     public void Runtime_bridge_polls_read_only_refresh_task_independently_of_result_scene_and_resets_stale_result_on_authoritative_floor_replacement()
     {
         string repoRoot = FindRepositoryRoot();
-        string bridge = File.ReadAllText(Path.Combine(repoRoot, "AutoNether", "Services", "NetherRuntimeBridge.cs"));
+        string bridge = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
 
         int beginStart = bridge.IndexOf("public NetherNativeActionResult BeginGetOnlyRefresh()", StringComparison.Ordinal);
         int pollStart = bridge.IndexOf("public NetherNativeActionResult PollGetOnlyRefresh()", beginStart, StringComparison.Ordinal);

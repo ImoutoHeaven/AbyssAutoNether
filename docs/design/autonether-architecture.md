@@ -69,4 +69,12 @@ Deploy only the verified DLL to `BepInEx/plugins/AutoNether/` and compare SHA-25
 
 ## Source navigation
 
-All runtime and policy services are under `AutoNether/Services/`; regression and contract tests are under `AutoNether.Tests/`. Start with `Plugin.cs` for startup, `NetherNativeCompatibilityPreflight.cs` for bindings, `NetherRunBoundaryPolicy.cs` for run limits, `NetherCodePolicy.cs` and `NetherResearchObjectivePolicy.cs` for offers, and `NetherRouteEncounterVectorPolicy.cs` / `NetherEventPolicy.cs` for route and interaction rules.
+Source files under `AutoNether/` follow a strictly lower-triangular 7-layer axiomatic layout (`AutoNether.Tests/AxiomaticArchitectureMatrixTests.cs` enforces compiled-IL and source-level compliance); regression and contract tests are under `AutoNether.Tests/`:
+
+- `AutoNether/Domain/` (`L1`): Pure immutable records, enums, value structs, and runtime callback seams (`NetherRuntimeSeams.cs`, `NetherAutoClimbModels.cs`, `NetherStrategyEvidence.cs`, `NetherShopProcurementCommitment.cs`).
+- `AutoNether/Semantics/` (`L2`): Deterministic game mechanics, erosion arithmetic, semantic mappers, and MasterData catalogs (`NetherErosionPolicy.cs`, `NetherCanonicalRewardTierProvider.cs`, `NetherResearchObjectivePolicy.cs`, `NetherStrategyEvidenceMapper.cs`).
+- `AutoNether/Safety/` (`L3`): Single-floor, projection, and complete-horizon survival/erosion safety evaluators (`NetherFloorSafetyEvaluator.cs`, `NetherRouteHorizonSafetyPolicy.cs`).
+- `AutoNether/Strategy/` (`L4`): Code valuation/policy, event/treasure/shop policy, run-boundary/checkpoint policies, and route planning (`NetherCodePolicy.cs`, `NetherEventPolicy.cs`, `NetherRouteEncounterVectorPolicy.cs`, `NetherRoutePlanner.cs`, `NetherRunBoundaryPolicy.cs`).
+- `AutoNether/Orchestration/` (`L5`): State machines, coordinators, leases, transaction composers, reconcile policies, and audits (`NetherRouteSafetyProductionCoordinator.cs`, `NetherBattleSettingsLease.cs`, `NetherPopupDispatchPolicy.cs`, `NetherAutoClimbDiagnostics.cs`).
+- `AutoNether/Interop/` (`L6`): IL2CPP/Unity/`Project.dll` adapters, task invokers/pollers, preflight, and split `NetherRuntimeBridge*.cs` partials (`NetherInteropTargetCatalog.cs`, `NetherNativeCompatibilityPreflight.cs`).
+- `AutoNether/Core/` and `AutoNether/Patches/` (`L7`): Plugin lifecycle, config, hotkey, controller loop, and Harmony patches (`Plugin.cs`, `NetherAutoClimbController.cs`, `PatchManager.cs`).

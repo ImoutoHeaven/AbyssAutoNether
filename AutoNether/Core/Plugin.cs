@@ -29,12 +29,14 @@ public sealed class Plugin : BasePlugin
         Log = base.Log;
         Logger.Bind(Log);
 
+        NetherInteropTargetCatalog.RegisterPatchTypes(PatchManager.PatchTypes);
         NetherNativeCompatibilityReport compatibility =
             NetherNativeCompatibilityPreflight.Validate(AppDomain.CurrentDomain.GetAssemblies());
         if (!compatibility.IsCompatible)
         {
             foreach (string failure in compatibility.Failures)
                 Log.LogError("[AutoNether precheck] " + failure);
+            NetherInteropTargetCatalog.RegisterPatchTypes(Array.Empty<Type>());
             Logger.Unbind(Log);
             throw new InvalidOperationException(
                 $"AutoNether native compatibility precheck failed: "
@@ -49,6 +51,8 @@ public sealed class Plugin : BasePlugin
             + $"compiled={compatibility.CheckedCompiledReferenceCount}."
         );
 
+        NetherAutoClimbController.WireRuntimeSeams();
+        NetherRuntimeSeams.ConfigPathProvider = static () => Paths.ConfigPath;
         ConfigFile = base.Config;
         AutoNether.Config.Initialize();
         Instance = AddComponent<Hotkey>();

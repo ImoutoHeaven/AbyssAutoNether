@@ -1586,7 +1586,7 @@ public sealed class Nether2CoreDomainTests
         );
 
         // 1. NetherStrategyEvidenceAudit.Create keeps Nether2 Research Active despite >= 20,000 Nether1 wallets.
-        NetherStrategyEvidenceAudit n2Audit = NetherStrategyEvidenceAudit.Create(
+        NetherStrategyEvidenceAudit n2Audit = NetherStrategyEvidenceAuditFactory.Create(
             identity,
             evidenceVersion: 1,
             settings.StrategyMode,
@@ -1603,7 +1603,7 @@ public sealed class Nether2CoreDomainTests
         Assert.True(NetherResearchObjectivePolicy.ToRouteIncomplete(n2Audit));
 
         // 1b. Nether1 with the same capped wallets still resolves Complete.
-        NetherStrategyEvidenceAudit n1Audit = NetherStrategyEvidenceAudit.Create(
+        NetherStrategyEvidenceAudit n1Audit = NetherStrategyEvidenceAuditFactory.Create(
             identity,
             evidenceVersion: 1,
             settings.StrategyMode,
@@ -1618,7 +1618,7 @@ public sealed class Nether2CoreDomainTests
         Assert.False(NetherResearchObjectivePolicy.ToRouteIncomplete(n1Audit));
 
         // 1c. Nether2 Research stays Active even when Nether1 research evidence is unavailable.
-        NetherStrategyEvidenceAudit n2MissingResearchAudit = NetherStrategyEvidenceAudit.Create(
+        NetherStrategyEvidenceAudit n2MissingResearchAudit = NetherStrategyEvidenceAuditFactory.Create(
             identity,
             evidenceVersion: 1,
             settings.StrategyMode,

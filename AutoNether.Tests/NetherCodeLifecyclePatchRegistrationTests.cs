@@ -57,7 +57,7 @@ public class NetherCodeLifecyclePatchRegistrationTests
     public void Lifecycle_patch_targets_delegate_to_the_same_versioned_packaged_bindings()
     {
         string root = FindRepositoryRoot();
-        string bridge = File.ReadAllText(Path.Combine(root, "AutoNether", "Services", "NetherRuntimeBridge.cs"));
+        string bridge = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
         string patch = File.ReadAllText(Path.Combine(root, "AutoNether", "Patches", "NetherAutoClimbPatch.cs"));
 
         string listInitializationTarget = ExtractMethod(
@@ -147,12 +147,7 @@ public class NetherCodeLifecyclePatchRegistrationTests
     [Fact]
     public void Keep_cancel_starts_and_retains_the_exact_task_without_callback_observer()
     {
-        string bridge = File.ReadAllText(Path.Combine(
-            FindRepositoryRoot(),
-            "AutoNether",
-            "Services",
-            "NetherRuntimeBridge.cs"
-        ));
+        string bridge = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
         int start = bridge.IndexOf(
             "NetherNativeActionResult INetherOwnedPopupNativeStagePort.InvokeCodeKeepCancel(",
             StringComparison.Ordinal
@@ -175,12 +170,7 @@ public class NetherCodeLifecyclePatchRegistrationTests
     [Fact]
     public void Replacement_waits_for_initialized_owned_list_before_reading_models_or_advancing()
     {
-        string bridge = File.ReadAllText(Path.Combine(
-            FindRepositoryRoot(),
-            "AutoNether",
-            "Services",
-            "NetherRuntimeBridge.cs"
-        ));
+        string bridge = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
 
         const string readiness =
             "NetherNativeActionResult initialization = PollCodeListInitializationTask(registration);";

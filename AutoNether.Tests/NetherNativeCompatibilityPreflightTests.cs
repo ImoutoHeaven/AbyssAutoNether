@@ -106,6 +106,7 @@ public sealed class NetherNativeCompatibilityPreflightTests
     [Fact]
     public void Current_packaged_game_passes_required_metadata_contracts_before_patching()
     {
+        NetherInteropTargetCatalog.RegisterPatchTypes(AutoNether.Patches.PatchManager.PatchTypes);
         using var packaged = PackagedInteropAssemblies.Load();
 
         NetherNativeCompatibilityReport report =
@@ -305,12 +306,7 @@ public sealed class NetherNativeCompatibilityPreflightTests
     [Fact]
     public void Runtime_bridge_cannot_introduce_an_uncataloged_reflection_method_descriptor()
     {
-        string source = File.ReadAllText(Path.Combine(
-            FindRepositoryRoot(),
-            "AutoNether",
-            "Services",
-            "NetherRuntimeBridge.cs"
-        ));
+        string source = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
 
         Assert.DoesNotContain("new NetherNativeMethodDescriptor", source, StringComparison.Ordinal);
         Assert.DoesNotContain("NetherNativeMethodDescriptor descriptor = new", source, StringComparison.Ordinal);
@@ -334,9 +330,8 @@ public sealed class NetherNativeCompatibilityPreflightTests
         Assert.NotEmpty(firstDownloadTables);
         Assert.DoesNotContain("MNetherFloorEventRelations", firstDownloadTables);
 
-        string servicesDir = Path.Combine(FindRepositoryRoot(), "AutoNether", "Services");
         var missingFromFirstDownload = new List<string>();
-        foreach (string file in Directory.GetFiles(servicesDir, "*.cs"))
+        foreach (string file in AutoNetherSourceLocator.EnumeratePluginSourceFiles())
         {
             string source = File.ReadAllText(file);
             foreach (Match match in Regex.Matches(source, @"\bGetCache<(\w+)>\s*\("))
@@ -351,12 +346,30 @@ public sealed class NetherNativeCompatibilityPreflightTests
 
         Assert.Empty(missingFromFirstDownload);
 
-        string bridgeSource = File.ReadAllText(Path.Combine(servicesDir, "NetherRuntimeBridge.cs"));
+        string bridgeSource = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
         Assert.Contains(
             "TryGetOptionalMasterCache<MNetherFloorEventRelations>",
             bridgeSource,
             StringComparison.Ordinal
         );
+    }
+
+    [Fact]
+    public void Empty_patch_type_catalog_fails_closed()
+    {
+        var previous = NetherInteropTargetCatalog.PatchTypes;
+        try
+        {
+            NetherInteropTargetCatalog.RegisterPatchTypes(Array.Empty<Type>());
+            NetherNativeCompatibilityReport report =
+                NetherNativeCompatibilityPreflight.Validate(Array.Empty<Assembly>());
+            Assert.False(report.IsCompatible);
+            Assert.Contains("empty-patch-type-catalog", report.Failures);
+        }
+        finally
+        {
+            NetherInteropTargetCatalog.RegisterPatchTypes(previous);
+        }
     }
 
     private static string FindRepositoryRoot()
@@ -374,6 +387,7 @@ public sealed class NetherNativeCompatibilityPreflightTests
     [Fact]
     public void Buff_strategy_enum_contracts_match_packaged_Project_dll()
     {
+        NetherInteropTargetCatalog.RegisterPatchTypes(AutoNether.Patches.PatchManager.PatchTypes);
         using var packaged = PackagedInteropAssemblies.Load();
         Assembly project = packaged.Assemblies.Single(assembly => assembly.GetName().Name == "Project");
 

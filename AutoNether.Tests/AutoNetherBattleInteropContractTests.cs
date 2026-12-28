@@ -283,7 +283,7 @@ public sealed class AutoNetherBattleInteropContractTests
     }
 
     private static string Read(params string[] path) =>
-        File.ReadAllText(Path.Combine(new[] { FindRepositoryRoot() }.Concat(path).ToArray()));
+        AutoNetherSourceLocator.ReadSource(path);
 
     private static string FindRepositoryRoot()
     {

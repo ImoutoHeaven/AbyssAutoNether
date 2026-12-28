@@ -29,15 +29,11 @@ public sealed class NetherBattleLifecyclePatchSafetyTests
         string terminalPatch = File.ReadAllText(
             Path.Combine(root, "AutoNether", "Patches", "NetherBattleTerminalPatch.cs")
         );
-        string bridge = File.ReadAllText(
-            Path.Combine(root, "AutoNether", "Services", "NetherRuntimeBridge.cs")
-        );
+        string bridge = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
         string plugin = File.ReadAllText(
             Path.Combine(root, "AutoNether", "Core", "Plugin.cs")
         );
-        string nativeCatalog = File.ReadAllText(
-            Path.Combine(root, "AutoNether", "Services", "NetherNativeCompatibilityPreflight.cs")
-        );
+        string nativeCatalog = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherNativeCompatibilityPreflight.cs");
 
         Assert.DoesNotContain("NetherAutoClimbBattleStartLifecyclePatch", autoClimbPatch);
         Assert.DoesNotContain("NetherAutoClimbBattleClearLifecyclePatch", autoClimbPatch);

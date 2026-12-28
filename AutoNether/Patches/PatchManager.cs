@@ -22,6 +22,7 @@ public static class PatchManager
 
     public static void Initialize()
     {
+        NetherInteropTargetCatalog.RegisterPatchTypes(PatchTypes);
         NetherBattleStartTaskCapturePatch.PreparedTarget battleStartTarget =
             NetherBattleStartTaskCapturePatch.Prepare();
 

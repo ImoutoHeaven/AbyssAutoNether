@@ -32,12 +32,7 @@ public sealed class NetherNativeTaskStatusPollerTests
     [Fact]
     public void Runtime_bridge_routes_native_status_getter_through_containing_boundary()
     {
-        string bridge = File.ReadAllText(Path.Combine(
-            FindRepositoryRoot(),
-            "AutoNether",
-            "Services",
-            "NetherRuntimeBridge.cs"
-        ));
+        string bridge = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
         int start = bridge.IndexOf(
             "private static NetherNativeActionResult PollResultTask(object task)",
             StringComparison.Ordinal

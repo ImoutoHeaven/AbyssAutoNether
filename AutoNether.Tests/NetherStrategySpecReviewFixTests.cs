@@ -12,12 +12,7 @@ public sealed class NetherStrategySpecReviewFixTests
     [Fact]
     public void Current_native_visible_capture_never_requests_residual_treasure_cache()
     {
-        string source = File.ReadAllText(Path.Combine(
-            FindRepositoryRoot(),
-            "AutoNether",
-            "Services",
-            "NetherRuntimeBridge.cs"
-        ));
+        string source = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
         int start = source.IndexOf(
             "private static bool TryMapStrategyVisibleEvidence(",
             StringComparison.Ordinal
@@ -41,7 +36,7 @@ public sealed class NetherStrategySpecReviewFixTests
         string source = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(),
             "AutoNether",
-            "Services",
+            "Interop",
             "NetherNativeMechanicProductionCapture.cs"
         ));
 
@@ -69,7 +64,7 @@ public sealed class NetherStrategySpecReviewFixTests
         string source = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(),
             "AutoNether",
-            "Services",
+            "Interop",
             "NetherNativeMechanicProductionCapture.cs"
         ));
 
@@ -116,7 +111,7 @@ public sealed class NetherStrategySpecReviewFixTests
         string capture = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(),
             "AutoNether",
-            "Services",
+            "Interop",
             "NetherNativeMechanicProductionCapture.cs"
         ));
         Assert.Contains(

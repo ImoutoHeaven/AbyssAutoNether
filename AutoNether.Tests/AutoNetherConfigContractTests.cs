@@ -9,10 +9,7 @@ public sealed class AutoNetherConfigContractTests
     [Fact]
     public void Controller_reads_checkpoint_ids_from_AutoNether_config()
     {
-        string root = FindRepositoryRoot();
-        string controller = File.ReadAllText(
-            Path.Combine(root, "AutoNether", "Services", "NetherAutoClimbController.cs")
-        );
+        string controller = AutoNetherSourceLocator.ReadSource("AutoNether", "Core", "NetherAutoClimbController.cs");
 
         Assert.Contains("Config.CheckpointPreserveItemIds.Value", controller);
         Assert.DoesNotContain("Config.BattleSessionAutoSLNetherPreserveItemIds.Value", controller);
@@ -21,10 +18,7 @@ public sealed class AutoNetherConfigContractTests
     [Fact]
     public void Controller_builds_explicit_strategy_mode_and_research_family_settings()
     {
-        string root = FindRepositoryRoot();
-        string controller = File.ReadAllText(
-            Path.Combine(root, "AutoNether", "Services", "NetherAutoClimbController.cs")
-        );
+        string controller = AutoNetherSourceLocator.ReadSource("AutoNether", "Core", "NetherAutoClimbController.cs");
 
         Assert.Contains("StrategyMode = Config.NetherAutoClimbStrategyMode.Value", controller);
         Assert.Contains("ResearchPrimaryFamily = Config.NetherAutoClimbResearchPrimaryFamily.Value", controller);

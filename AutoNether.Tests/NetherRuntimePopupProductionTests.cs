@@ -177,9 +177,7 @@ public sealed class NetherRuntimePopupProductionTests
     public void Native_popup_fallback_keeps_raw_item_fields_out_of_reward_semantics()
     {
         string root = FindRepositoryRoot();
-        string bridgeSource = File.ReadAllText(
-            Path.Combine(root, "AutoNether", "Services", "NetherRuntimeBridge.cs")
-        );
+        string bridgeSource = AutoNetherSourceLocator.ReadSource("AutoNether", "Interop", "NetherRuntimeBridge.cs");
         int mapperStart = bridgeSource.IndexOf(
             "private static bool TryMapEventPart(",
             StringComparison.Ordinal
