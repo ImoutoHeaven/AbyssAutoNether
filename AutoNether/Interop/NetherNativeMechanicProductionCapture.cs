@@ -62,19 +62,8 @@ internal static class NetherNativeMechanicProductionCapture
                 .ToDictionary(group => group.Key, group => group.First());
         MNetherCodeEffectGroups[]? effectGroupRows =
             NetherRuntimeBridge.TryGetOptionalMasterCache<MNetherCodeEffectGroups>(masterDataStore);
-        NetherCodeEffectGroupMasterInput[]? effectGroupInputs = effectGroupRows == null
-            ? null
-            : effectGroupRows
-                .Where(row => row != null)
-                .Select(row => new NetherCodeEffectGroupMasterInput(
-                    row.group_id,
-                    row.effect_type,
-                    row.effect_parameter_1,
-                    row.effect_parameter_2,
-                    row.effect_parameter_3,
-                    row.power
-                ))
-                .ToArray();
+        NetherCodeEffectGroupMasterInput[]? effectGroupInputs =
+            NetherRuntimeActiveCodeErosionExtractor.ExtractEffectGroupInputs(effectGroupRows);
         Project.NetherCodeAbilityAssetDataStore? netherAbilityStore =
             Engine.Get<Project.NetherCodeAbilityAssetDataStore>();
         Project.AbilityAssetDataStore? commonAbilityStore = Engine.Get<Project.AbilityAssetDataStore>();

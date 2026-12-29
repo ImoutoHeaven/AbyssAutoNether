@@ -6428,33 +6428,33 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
             }
             else
             {
-            Project.IAbilityEffectData? ability = row.effect_type switch
-            {
-                (int)NetherCodeMasterEffectType.NetherAbility =>
-                    abilityStore?.GetAbilityEffectAsset(row.effect_parameter_1),
-                (int)NetherCodeMasterEffectType.CommonAbility =>
-                    commonAbilityStore?.GetAbilityEffectAsset(row.effect_parameter_1),
-                _ => null,
-            };
-            if (ability != null)
-            {
-                abilityId = ability.ID;
-                effectLevelType = ability.EffectLevelType.ToString();
-                scopeType = RuntimeTypeIdentifier(ability.Scope);
-                targetType = RuntimeTypeIdentifier(ability.Target);
-                situationTypes = string.Join(
-                    "|",
-                    Enumerate(ability.Situations)
-                        .Select(RuntimeTypeIdentifier)
-                );
-                if (string.IsNullOrEmpty(situationTypes))
-                    situationTypes = "none";
-                abilityEffectType = row.effect_parameter_2 is > 0 and <= int.MaxValue
-                    ? RuntimeTypeIdentifier(
-                        ability.GetAbilityEffect(checked((int)row.effect_parameter_2), 0)
-                    )
-                    : "invalid-ability-level";
-            }
+                Project.IAbilityEffectData? ability = row.effect_type switch
+                {
+                    (int)NetherCodeMasterEffectType.NetherAbility =>
+                        abilityStore?.GetAbilityEffectAsset(row.effect_parameter_1),
+                    (int)NetherCodeMasterEffectType.CommonAbility =>
+                        commonAbilityStore?.GetAbilityEffectAsset(row.effect_parameter_1),
+                    _ => null,
+                };
+                if (ability != null)
+                {
+                    abilityId = ability.ID;
+                    effectLevelType = ability.EffectLevelType.ToString();
+                    scopeType = RuntimeTypeIdentifier(ability.Scope);
+                    targetType = RuntimeTypeIdentifier(ability.Target);
+                    situationTypes = string.Join(
+                        "|",
+                        Enumerate(ability.Situations)
+                            .Select(RuntimeTypeIdentifier)
+                    );
+                    if (string.IsNullOrEmpty(situationTypes))
+                        situationTypes = "none";
+                    abilityEffectType = row.effect_parameter_2 is > 0 and <= int.MaxValue
+                        ? RuntimeTypeIdentifier(
+                            ability.GetAbilityEffect(checked((int)row.effect_parameter_2), 0)
+                        )
+                        : "invalid-ability-level";
+                }
             }
         }
         catch (Exception ex)

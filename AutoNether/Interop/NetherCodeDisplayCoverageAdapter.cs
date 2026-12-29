@@ -28,7 +28,7 @@ internal static class NetherCodeDisplayCoverageAdapter
     private const BindingFlags InstanceFlags =
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    private static ResolvedAdapter? _active;
+    private static volatile ResolvedAdapter? _active;
 
     internal sealed record ResolvedAdapter(
         MethodInfo CreateModelMethod,

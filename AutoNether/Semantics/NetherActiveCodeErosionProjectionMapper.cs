@@ -110,8 +110,8 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
             groupRowsByGroupId = new Dictionary<long, List<NetherCodeEffectGroupMasterInput>>();
             foreach (NetherCodeEffectGroupMasterInput groupRow in effectGroupRows)
             {
-                if (!groupRow.HasRequiredFields || groupRow.GroupId <= 0)
-                    return Unknown("missing-or-invalid-nether-code-effect-group");
+                if (groupRow.GroupId <= 0)
+                    continue;
                 if (!groupRowsByGroupId.TryGetValue(groupRow.GroupId, out List<NetherCodeEffectGroupMasterInput>? list))
                 {
                     list = new List<NetherCodeEffectGroupMasterInput>();
@@ -196,43 +196,21 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                     effects.Add(effect);
                     break;
                 case (int)NetherCodeMasterEffectType.Group:
-                    if (!TryExpandGroupRows(
+                    if (!TryExpandGroupErosionEffects(
+                            master.CodeId,
                             parameter1,
                             groupRowsByGroupId,
+                            effects,
+                            unknownTypePrefix: "unknown-nether-code-effect-type:",
+                            sourceSuffix: ":" + possession.CodeId,
                             out IReadOnlyList<NetherCodeEffectGroupMasterInput> expandedRows,
                             out string groupError
                         ))
+                    {
                         return Unknown(groupError);
+                    }
                     expandedCodeGroups ??= new Dictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>();
                     expandedCodeGroups[possession.CodeId] = expandedRows;
-                    foreach (NetherCodeEffectGroupMasterInput child in expandedRows)
-                    {
-                        switch (child.EffectType)
-                        {
-                            case 1:
-                            case 2:
-                            case 12:
-                                break;
-                            case 6:
-                            case 7:
-                            case 8:
-                            case 9:
-                                if (!TryMapErosionEffect(
-                                        master.CodeId,
-                                        child.EffectType,
-                                        child.Parameter1,
-                                        child.Parameter2,
-                                        child.Parameter3,
-                                        out NetherCodeEffect childEffect,
-                                        out string childError
-                                    ))
-                                    return Unknown(childError + ":" + possession.CodeId);
-                                effects.Add(childEffect);
-                                break;
-                            default:
-                                return Unknown("unknown-nether-code-effect-type:" + child.EffectType);
-                        }
-                    }
                     break;
                 default:
                     return Unknown("unknown-nether-code-effect-type:" + effectType);
@@ -314,48 +292,21 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                             effects.Add(effect);
                         break;
                     case (int)NetherCodeMasterEffectType.Group:
-                        if (!TryExpandGroupRows(
+                        if (!TryExpandGroupErosionEffects(
+                                skill.SkillId,
                                 skill.EffectParameter1,
                                 groupRowsByGroupId,
+                                activeNetherId == 2 ? optionalCategoryEffects : effects,
+                                unknownTypePrefix: "unknown-nether-code-category-skill-effect-type:",
+                                sourceSuffix: ":category-skill:" + skill.SkillId,
                                 out IReadOnlyList<NetherCodeEffectGroupMasterInput> expandedSkillRows,
                                 out string skillGroupError
                             ))
+                        {
                             return Unknown(skillGroupError);
+                        }
                         expandedSkillGroups ??= new Dictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>();
                         expandedSkillGroups[skill.SkillId] = expandedSkillRows;
-                        foreach (NetherCodeEffectGroupMasterInput child in expandedSkillRows)
-                        {
-                            switch (child.EffectType)
-                            {
-                                case 1:
-                                case 2:
-                                case 12:
-                                    break;
-                                case 6:
-                                case 7:
-                                case 8:
-                                case 9:
-                                    if (!TryMapErosionEffect(
-                                            skill.SkillId,
-                                            child.EffectType,
-                                            child.Parameter1,
-                                            child.Parameter2,
-                                            child.Parameter3,
-                                            out NetherCodeEffect childEffect,
-                                            out string childError
-                                        ))
-                                    {
-                                        return Unknown(childError + ":category-skill:" + skill.SkillId);
-                                    }
-                                    if (activeNetherId == 2)
-                                        optionalCategoryEffects.Add(childEffect);
-                                    else
-                                        effects.Add(childEffect);
-                                    break;
-                                default:
-                                    return Unknown("unknown-nether-code-category-skill-effect-type:" + child.EffectType);
-                            }
-                        }
                         break;
                     default:
                         return Unknown("unknown-nether-code-category-skill-effect-type:" + skill.EffectType);
@@ -366,6 +317,56 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         }
 
         return Known(entries, effects, categoryEntries, optionalCategoryEffects, expandedCodeGroups, expandedSkillGroups);
+    }
+
+    private static bool TryExpandGroupErosionEffects(
+        long sourceId,
+        long groupId,
+        Dictionary<long, List<NetherCodeEffectGroupMasterInput>>? groupRowsByGroupId,
+        List<NetherCodeEffect> targetEffects,
+        string unknownTypePrefix,
+        string sourceSuffix,
+        out IReadOnlyList<NetherCodeEffectGroupMasterInput> expanded,
+        out string error
+    )
+    {
+        if (!TryExpandGroupRows(groupId, groupRowsByGroupId, out expanded, out error))
+            return false;
+
+        foreach (NetherCodeEffectGroupMasterInput child in expanded)
+        {
+            switch (child.EffectType)
+            {
+                case 1:
+                case 2:
+                case 12:
+                    break;
+                case 6:
+                case 7:
+                case 8:
+                case 9:
+                    if (!TryMapErosionEffect(
+                            sourceId,
+                            child.EffectType,
+                            child.Parameter1,
+                            child.Parameter2,
+                            child.Parameter3,
+                            out NetherCodeEffect childEffect,
+                            out string childError
+                        ))
+                    {
+                        error = childError + sourceSuffix;
+                        return false;
+                    }
+                    targetEffects.Add(childEffect);
+                    break;
+                default:
+                    error = unknownTypePrefix + child.EffectType;
+                    return false;
+            }
+        }
+        error = string.Empty;
+        return true;
     }
 
     private static bool TryExpandGroupRows(
@@ -386,7 +387,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         }
         foreach (NetherCodeEffectGroupMasterInput child in matches)
         {
-            if (child.EffectType == (int)NetherCodeMasterEffectType.Group)
+            if (!child.HasRequiredFields || child.EffectType == (int)NetherCodeMasterEffectType.Group)
             {
                 error = "missing-or-invalid-nether-code-effect-group";
                 return false;

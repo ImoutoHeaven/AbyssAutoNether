@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
+using Project.Master.NoaMessagePack;
 
 namespace AutoNether.Services;
 
@@ -18,6 +20,22 @@ internal sealed class NetherRuntimeActiveCodeErosionExtractor
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     private readonly NetherActiveCodeErosionProjectionMapper _mapper = new();
+
+    public static NetherCodeEffectGroupMasterInput[]? ExtractEffectGroupInputs(
+        MNetherCodeEffectGroups[]? rows
+    ) => rows == null
+        ? null
+        : rows
+            .Where(row => row != null)
+            .Select(row => new NetherCodeEffectGroupMasterInput(
+                row.group_id,
+                row.effect_type,
+                row.effect_parameter_1,
+                row.effect_parameter_2,
+                row.effect_parameter_3,
+                row.power
+            ))
+            .ToArray();
 
     public NetherActiveCodeErosionProjection Extract(object? rawPossessionCodes, object? rawMasterRows)
         => ExtractCore(rawPossessionCodes, rawMasterRows, null, 0, null, null, includeCategorySkills: false);

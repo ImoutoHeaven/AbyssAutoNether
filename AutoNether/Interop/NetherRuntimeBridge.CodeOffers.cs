@@ -116,19 +116,8 @@ internal sealed partial class NetherRuntimeBridge
             );
             MNetherCodeEffectGroups[]? effectGroupRows =
                 TryGetOptionalMasterCache<MNetherCodeEffectGroups>(masterDataStore);
-            NetherCodeEffectGroupMasterInput[]? effectGroupInputs = effectGroupRows == null
-                ? null
-                : effectGroupRows
-                    .Where(row => row != null)
-                    .Select(row => new NetherCodeEffectGroupMasterInput(
-                        row.group_id,
-                        row.effect_type,
-                        row.effect_parameter_1,
-                        row.effect_parameter_2,
-                        row.effect_parameter_3,
-                        row.power
-                    ))
-                    .ToArray();
+            NetherCodeEffectGroupMasterInput[]? effectGroupInputs =
+                NetherRuntimeActiveCodeErosionExtractor.ExtractEffectGroupInputs(effectGroupRows);
 
             var possessedLevelById = new Dictionary<long, int>();
             foreach (NetherCodeData code in Enumerate(dataStore.GetPossessionNetherCodeDataEnumerable(netherType))
@@ -190,20 +179,14 @@ internal sealed partial class NetherRuntimeBridge
                     out long candidateParam3,
                     out int candidatePower
                 );
-                if (candidateEffectType == (int)NetherCodeMasterEffectType.Group
-                    && NetherCodeCategorySemantics.TryExpandSingleAbilityGroup(
-                        candidateParam1,
-                        effectGroupInputs,
-                        out NetherCodeEffectGroupMasterInput candidateGroupChild,
-                        out _
-                    ))
-                {
-                    candidateEffectType = candidateGroupChild.EffectType;
-                    candidateParam1 = candidateGroupChild.Parameter1;
-                    candidateParam2 = candidateGroupChild.Parameter2;
-                    candidateParam3 = candidateGroupChild.Parameter3;
-                    candidatePower = candidateGroupChild.Power;
-                }
+                ExpandSingleAbilityGroupIfNeeded(
+                    effectGroupInputs,
+                    ref candidateEffectType,
+                    ref candidateParam1,
+                    ref candidateParam2,
+                    ref candidateParam3,
+                    ref candidatePower
+                );
                 NetherCodeCandidate candidate = NetherCodeRuntimeSemanticMapper.MapCandidate(
                     row.id,
                     row.category,
@@ -254,20 +237,14 @@ internal sealed partial class NetherRuntimeBridge
                             out long ownedParam3,
                             out int ownedPower
                         );
-                        if (ownedEffectType == (int)NetherCodeMasterEffectType.Group
-                            && NetherCodeCategorySemantics.TryExpandSingleAbilityGroup(
-                                ownedParam1,
-                                effectGroupInputs,
-                                out NetherCodeEffectGroupMasterInput ownedGroupChild,
-                                out _
-                            ))
-                        {
-                            ownedEffectType = ownedGroupChild.EffectType;
-                            ownedParam1 = ownedGroupChild.Parameter1;
-                            ownedParam2 = ownedGroupChild.Parameter2;
-                            ownedParam3 = ownedGroupChild.Parameter3;
-                            ownedPower = ownedGroupChild.Power;
-                        }
+                        ExpandSingleAbilityGroupIfNeeded(
+                            effectGroupInputs,
+                            ref ownedEffectType,
+                            ref ownedParam1,
+                            ref ownedParam2,
+                            ref ownedParam3,
+                            ref ownedPower
+                        );
                         NetherCodeState current = NetherCodeRuntimeSemanticMapper.MapState(
                             master.id,
                             master.category,
@@ -1906,4 +1883,28 @@ private NetherNativeActionResult PollCodeListInitializationTask(
         return true;
     }
 
+    private static void ExpandSingleAbilityGroupIfNeeded(
+        NetherCodeEffectGroupMasterInput[]? effectGroupInputs,
+        ref int effectType,
+        ref long param1,
+        ref long param2,
+        ref long param3,
+        ref int power
+    )
+    {
+        if (effectType == (int)NetherCodeMasterEffectType.Group
+            && NetherCodeCategorySemantics.TryExpandSingleAbilityGroup(
+                param1,
+                effectGroupInputs,
+                out NetherCodeEffectGroupMasterInput groupChild,
+                out _
+            ))
+        {
+            effectType = groupChild.EffectType;
+            param1 = groupChild.Parameter1;
+            param2 = groupChild.Parameter2;
+            param3 = groupChild.Parameter3;
+            power = groupChild.Power;
+        }
+    }
 }
