@@ -8,6 +8,13 @@ using HarmonyLib;
 
 namespace AutoNether.Services;
 
+internal enum NetherEnumContractMode
+{
+    ExactSet,
+    SubsetAuditAdditive,
+    SubsetQuiet,
+}
+
 internal sealed record NetherNativeCompatibilityReport(
     int CheckedMethodCount,
     int CheckedGeneratedMethodCount,
@@ -16,6 +23,8 @@ internal sealed record NetherNativeCompatibilityReport(
     IReadOnlyList<string> Failures
 )
 {
+    public IReadOnlyList<string> SelfHealed { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
     public bool IsCompatible => Failures.Count == 0;
 }
 
@@ -133,7 +142,7 @@ internal static class NetherNativeBindingCatalog
     public static NetherInteropPatchBinding FloorEventSequenceStateMachineMoveNext { get; } = Instance(
         NetherFloorEventSequenceNativeBinding.StateMachineTypeName,
         NetherFloorEventSequenceNativeBinding.StateMachineMoveNextDescriptor
-    );
+    ) with { AllowStateMachineAnchorSelfHeal = true };
 
     public static NetherInteropPatchBinding StartRun { get; } = Static(
         NetherUtilityType,
@@ -174,7 +183,7 @@ internal static class NetherNativeBindingCatalog
         "<SetupPopupEvent>b__20_4",
         new[] { "UniRx.Unit", EventPopupType, "System.Int32" },
         "System.Void"
-    ) { IsStatic = false };
+    ) { IsStatic = false, AllowAnchorSelfHeal = true };
     public static NetherInteropPatchBinding EventExecute { get; } = Instance(
         EventControllerType,
         "ExecuteEvent",
@@ -579,6 +588,13 @@ internal static class NetherNativeBindingCatalog
             ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_2", "System.Int64"),
             ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "effect_parameter_3", "System.Int64"),
             ("Project.Master.NoaMessagePack.MNetherCodeLevelEffects", "power", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherCodeEffectGroups", "id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeEffectGroups", "group_id", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeEffectGroups", "effect_type", "System.Int32"),
+            ("Project.Master.NoaMessagePack.MNetherCodeEffectGroups", "effect_parameter_1", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeEffectGroups", "effect_parameter_2", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeEffectGroups", "effect_parameter_3", "System.Int64"),
+            ("Project.Master.NoaMessagePack.MNetherCodeEffectGroups", "power", "System.Int32"),
             ("Project.Master.NoaMessagePack.MNetherMapDifficulties", "m_nether_map_id", "System.Int64"),
             ("Project.Master.NoaMessagePack.MNetherMapDifficulties", "difficulty", "System.Int32"),
             ("Project.Master.NoaMessagePack.MNetherMapDifficulties", "type", "System.Int32"),
@@ -707,22 +723,35 @@ internal static class NetherNativeCompatibilityPreflight
         Assembly[] loaded = assemblies?.Where(assembly => assembly != null).Distinct().ToArray()
             ?? Array.Empty<Assembly>();
         var failures = new List<string>();
+        var selfHealed = new List<string>();
+        var warnings = new List<string>();
+        var resolvedTypeOverrides = new Dictionary<string, Type>(StringComparer.Ordinal);
 
         foreach (NetherInteropPatchBinding binding in NetherNativeBindingCatalog.RequiredMethods)
         {
             try
             {
-                if (!NetherLifecycleInteropBindings.TryResolve(
+                if (!NetherLifecycleInteropBindings.TryResolveMethod(
                         loaded,
                         binding,
+                        out MethodInfo? method,
                         out string error,
-                        out MethodInfo? method
+                        out string? methodSelfHealed,
+                        out Type? resolvedDeclaringType
                     ))
                 {
                     failures.Add(binding.TypeName + "." + binding.Method.Name + " => " + error);
                 }
                 else
+                {
+                    if (methodSelfHealed != null)
+                    {
+                        selfHealed.Add(methodSelfHealed);
+                        if (resolvedDeclaringType != null)
+                            resolvedTypeOverrides[binding.TypeName] = resolvedDeclaringType;
+                    }
                     ValidateTaskStatus(method!, failures);
+                }
             }
             catch (Exception ex)
             {
@@ -754,6 +783,7 @@ internal static class NetherNativeCompatibilityPreflight
                 bool resolved;
                 string error;
                 MethodInfo? method;
+                string? callbackSelfHealed;
                 if (inspectGeneratedInstances)
                 {
                     resolved = NetherCodePopupInteropResolver.TryResolveGeneratedCallback(
@@ -761,7 +791,8 @@ internal static class NetherNativeCompatibilityPreflight
                         contract.Method,
                         out error,
                         out _,
-                        out method
+                        out method,
+                        out callbackSelfHealed
                     );
                 }
                 else
@@ -771,13 +802,18 @@ internal static class NetherNativeCompatibilityPreflight
                         contract.Method,
                         out error,
                         out _,
-                        out method
+                        out method,
+                        out callbackSelfHealed
                     );
                 }
                 if (!resolved)
                     failures.Add(contract.TypeName + "." + contract.Method.ManagedName + " => " + error);
                 else
+                {
+                    if (callbackSelfHealed != null)
+                        selfHealed.Add(callbackSelfHealed);
                     ValidateTaskStatus(method!, failures);
+                }
             }
             catch (Exception ex)
             {
@@ -794,8 +830,9 @@ internal static class NetherNativeCompatibilityPreflight
         }
 
         ValidateTypes(loaded, failures);
-        ValidateMembers(loaded, failures);
-        ValidateEnumContracts(loaded, failures);
+        ValidateMembers(loaded, resolvedTypeOverrides, failures);
+        ValidateEnumContracts(loaded, failures, warnings);
+        NetherCodeDisplayCoverageAdapter.Validate(loaded, warnings);
         int checkedClosureTasks = 0;
         checkedClosureTasks += ValidateCodeOfferClosureTask(
             loaded,
@@ -821,7 +858,11 @@ internal static class NetherNativeCompatibilityPreflight
                 + NetherNativeBindingCatalog.RequiredStaticMembers.Count,
             compiledReferences,
             failures
-        );
+        )
+        {
+            SelfHealed = selfHealed,
+            Warnings = warnings,
+        };
     }
 
     private static void ValidateTaskStatus(MethodInfo method, List<string> failures)
@@ -862,10 +903,11 @@ internal static class NetherNativeCompatibilityPreflight
         }
     }
 
-    private static readonly (string TypeName, (string Name, int Value)[] Members)[] RequiredEnumContracts =
+    private static readonly (string TypeName, NetherEnumContractMode Mode, (string Name, int Value)[] Members)[] RequiredEnumContracts =
     {
         (
             "Project.Ingame.StatusPriorityType",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Invalid", -1),
@@ -879,6 +921,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Ingame.BuffEffectType",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Buff", 0),
@@ -888,6 +931,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Ingame.BuffCoexistenceType",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Allow", 0),
@@ -901,6 +945,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.NetherFloorType",
+            NetherEnumContractMode.SubsetAuditAdditive,
             new[]
             {
                 ("None", 0),
@@ -918,6 +963,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.NetherType",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Nether1", 1),
@@ -926,6 +972,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.User.NetherStatusType",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Locked", 0),
@@ -940,6 +987,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.DropRarityLevel",
+            NetherEnumContractMode.SubsetAuditAdditive,
             new[]
             {
                 ("NoEffect", 0),
@@ -952,6 +1000,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.NetherFloorEventType",
+            NetherEnumContractMode.SubsetAuditAdditive,
             new[]
             {
                 ("None", 0),
@@ -977,6 +1026,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.NetherEventConditionType",
+            NetherEnumContractMode.SubsetAuditAdditive,
             new[]
             {
                 ("None", 0),
@@ -988,6 +1038,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.NetherCodeCategoryType",
+            NetherEnumContractMode.SubsetAuditAdditive,
             new[]
             {
                 ("Technique", 1),
@@ -998,6 +1049,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.NetherCodeEffectType",
+            NetherEnumContractMode.SubsetAuditAdditive,
             new[]
             {
                 ("NetherAbility", 1),
@@ -1006,10 +1058,12 @@ internal static class NetherNativeCompatibilityPreflight
                 ("ErosionAdditionDown", 7),
                 ("ErosionRateUp", 8),
                 ("ErosionRateDown", 9),
+                ("Group", 100),
             }
         ),
         (
             "Project.Nether.NetherAbyssCodeListPopup.AbyssCodeListPopupType",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Normal", 0),
@@ -1019,6 +1073,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.CharacterPartyPositionFlag",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Front", 2),
@@ -1028,18 +1083,16 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.ManaTypeFlag",
+            NetherEnumContractMode.ExactSet,
             new[]
             {
                 ("Passion", 4),
                 ("Impact", 8),
             }
         ),
-    };
-
-    private static readonly (string TypeName, (string Name, int Value)[] Members)[] RequiredEnumMemberContracts =
-    {
         (
             "Project.Api.BattleQuestType",
+            NetherEnumContractMode.SubsetQuiet,
             new[]
             {
                 ("Nether1", 110),
@@ -1048,6 +1101,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.ContentType",
+            NetherEnumContractMode.SubsetQuiet,
             new[]
             {
                 ("Item", 30),
@@ -1060,6 +1114,7 @@ internal static class NetherNativeCompatibilityPreflight
         ),
         (
             "Project.Master.ItemType",
+            NetherEnumContractMode.SubsetQuiet,
             new[]
             {
                 ("NetherItem", 90),
@@ -1069,20 +1124,23 @@ internal static class NetherNativeCompatibilityPreflight
         ),
     };
 
-    private static void ValidateEnumContracts(Assembly[] loaded, List<string> failures)
+    private static void ValidateEnumContracts(
+        Assembly[] loaded,
+        List<string> failures,
+        List<string> warnings
+    )
     {
-        foreach (var (typeName, expectedMembers) in RequiredEnumContracts)
-            ValidateEnumContract(loaded, typeName, expectedMembers, requireExactSet: true, failures);
-        foreach (var (typeName, expectedMembers) in RequiredEnumMemberContracts)
-            ValidateEnumContract(loaded, typeName, expectedMembers, requireExactSet: false, failures);
+        foreach (var (typeName, mode, expectedMembers) in RequiredEnumContracts)
+            ValidateEnumContract(loaded, typeName, expectedMembers, mode, failures, warnings);
     }
 
-    private static void ValidateEnumContract(
+    internal static void ValidateEnumContract(
         Assembly[] loaded,
         string typeName,
         (string Name, int Value)[] expectedMembers,
-        bool requireExactSet,
-        List<string> failures
+        NetherEnumContractMode mode,
+        List<string> failures,
+        List<string> warnings
     )
     {
         try
@@ -1100,7 +1158,7 @@ internal static class NetherNativeCompatibilityPreflight
                     name => Convert.ToInt32(Enum.Parse(type, name), System.Globalization.CultureInfo.InvariantCulture),
                     StringComparer.Ordinal
                 );
-            bool matches = !requireExactSet || actual.Count == expectedMembers.Length;
+            bool matches = mode != NetherEnumContractMode.ExactSet || actual.Count == expectedMembers.Length;
             if (matches)
             {
                 foreach (var (name, value) in expectedMembers)
@@ -1118,6 +1176,24 @@ internal static class NetherNativeCompatibilityPreflight
                 string actualText = string.Join(",", actual.OrderBy(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal)
                     .Select(p => p.Key + "=" + p.Value));
                 failures.Add(typeName + " => enum-contract-mismatch:expected[" + expectedText + "]:actual[" + actualText + "]");
+                return;
+            }
+
+            if (mode == NetherEnumContractMode.SubsetAuditAdditive)
+            {
+                var expectedNames = expectedMembers.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+                string[] extras = actual
+                    .Where(entry => !expectedNames.Contains(entry.Key))
+                    .OrderBy(entry => entry.Value)
+                    .ThenBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Select(entry => entry.Key + "=" + entry.Value)
+                    .ToArray();
+                if (extras.Length > 0)
+                {
+                    warnings.Add(
+                        typeName + " => additive-enum-members:[" + string.Join(",", extras) + "]"
+                    );
+                }
             }
         }
         catch (Exception ex)
@@ -1126,17 +1202,22 @@ internal static class NetherNativeCompatibilityPreflight
         }
     }
 
-    private static void ValidateMembers(Assembly[] loaded, List<string> failures)
+    private static void ValidateMembers(
+        Assembly[] loaded,
+        IReadOnlyDictionary<string, Type> resolvedTypeOverrides,
+        List<string> failures
+    )
     {
         const BindingFlags instanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         const BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        ValidateMemberEntries(loaded, NetherNativeBindingCatalog.RequiredMembers, instanceFlags, instanceFlags, failures);
-        ValidateMemberEntries(loaded, NetherNativeBindingCatalog.RequiredStaticMembers, staticFlags, instanceFlags, failures);
+        ValidateMemberEntries(loaded, NetherNativeBindingCatalog.RequiredMembers, resolvedTypeOverrides, instanceFlags, instanceFlags, failures);
+        ValidateMemberEntries(loaded, NetherNativeBindingCatalog.RequiredStaticMembers, resolvedTypeOverrides, staticFlags, instanceFlags, failures);
     }
 
     private static void ValidateMemberEntries(
         Assembly[] loaded,
         IReadOnlyList<(string TypeName, string Path, string ValueType)> bindings,
+        IReadOnlyDictionary<string, Type> resolvedTypeOverrides,
         BindingFlags firstSegmentFlags,
         BindingFlags instanceFlags,
         List<string> failures
@@ -1146,24 +1227,21 @@ internal static class NetherNativeCompatibilityPreflight
         {
             try
             {
-                Type? type = NetherLifecycleInteropBindings.ResolveType(loaded, binding.TypeName);
-                string[] segments = binding.Path.Split('.');
-                for (int index = 0; index < segments.Length; index++)
+                Type? rootType = resolvedTypeOverrides.TryGetValue(binding.TypeName, out Type? overridden)
+                    ? overridden
+                    : NetherLifecycleInteropBindings.ResolveType(loaded, binding.TypeName);
+                if (rootType == null
+                    || !NetherLifecycleInteropBindings.TryResolveMemberPathType(
+                        rootType,
+                        binding.Path,
+                        firstSegmentFlags,
+                        instanceFlags,
+                        out Type? resolvedType
+                    )
+                    || !string.Equals(NetherLifecycleInteropBindings.TypeName(resolvedType!), binding.ValueType, StringComparison.Ordinal))
                 {
-                    if (type == null)
-                        break;
-                    BindingFlags flags = index == 0 ? firstSegmentFlags : instanceFlags;
-                    string name = segments[index];
-                    PropertyInfo? property = type.GetProperty(name, flags);
-                    if (property != null && property.GetMethod != null && property.GetIndexParameters().Length == 0)
-                        type = property.PropertyType;
-                    else
-                        type = type.GetMethod("get_" + name, flags, null, Type.EmptyTypes, null)?.ReturnType
-                            ?? type.GetField(name, flags)?.FieldType
-                            ?? type.GetField("<" + name + ">k__BackingField", flags)?.FieldType;
-                }
-                if (type == null || !string.Equals(NetherLifecycleInteropBindings.TypeName(type), binding.ValueType, StringComparison.Ordinal))
                     failures.Add(binding.TypeName + "." + binding.Path + " => missing-or-incompatible-member:" + binding.ValueType);
+                }
             }
             catch (Exception ex)
             {

@@ -31,6 +31,12 @@ internal sealed record NetherCodePopupInteropMethodBinding(
     /// member with the exact return and ordered parameter types.
     /// </summary>
     public bool SignatureOnly { get; init; }
+
+    /// <summary>
+    /// When set, allows Tier-2 unique outer-method anchor matching if the exact generated ordinal
+    /// drifted. Keep false for same-signature sibling callback pairs (e.g. Confirm vs Cancel).
+    /// </summary>
+    public bool AllowAnchorSelfHeal { get; init; }
 }
 
 internal sealed record NetherCodeOfferClosureBinding(
@@ -90,6 +96,15 @@ internal static class NetherCodePopupInteropResolver
         out string error,
         out object? singleton,
         out MethodInfo? method
+    ) => TryResolveGeneratedCallback(controllerType, binding, out error, out singleton, out method, out _);
+
+    public static bool TryResolveGeneratedCallback(
+        Type controllerType,
+        NetherCodePopupInteropMethodBinding binding,
+        out string error,
+        out object? singleton,
+        out MethodInfo? method,
+        out string? selfHealed
     )
     {
         singleton = null;
@@ -98,7 +113,8 @@ internal static class NetherCodePopupInteropResolver
                 binding,
                 out error,
                 out MemberInfo? singletonMember,
-                out method
+                out method,
+                out selfHealed
             ))
             return false;
 
@@ -146,10 +162,20 @@ internal static class NetherCodePopupInteropResolver
         out string error,
         out MemberInfo? singletonMember,
         out MethodInfo? method
+    ) => TryResolveGeneratedCallbackTarget(controllerType, binding, out error, out singletonMember, out method, out _);
+
+    public static bool TryResolveGeneratedCallbackTarget(
+        Type controllerType,
+        NetherCodePopupInteropMethodBinding binding,
+        out string error,
+        out MemberInfo? singletonMember,
+        out MethodInfo? method,
+        out string? selfHealed
     )
     {
         singletonMember = null;
         method = null;
+        selfHealed = null;
         if (controllerType == null)
         {
             error = "binding-unavailable:null-code-popup-controller";
@@ -178,7 +204,7 @@ internal static class NetherCodePopupInteropResolver
         if (!TryResolveSingletonMember(holder, out error, out singletonMember))
             return false;
 
-        return TryResolveMethod(holder, binding, DeclaredInstanceFlags, out error, out method);
+        return TryResolveMethod(holder, binding, DeclaredInstanceFlags, out error, out method, out selfHealed);
     }
 
     internal static bool TryResolveInstanceMethodExactIdentity(
@@ -186,7 +212,7 @@ internal static class NetherCodePopupInteropResolver
         NetherCodePopupInteropMethodBinding binding,
         out string error,
         out MethodInfo? method
-    ) => TryResolveMethod(type, binding, DeclaredInstanceFlags, out error, out method);
+    ) => TryResolveMethod(type, binding, DeclaredInstanceFlags, out error, out method, out _);
 
     internal static bool TryResolveOfferClosure(
         Type controllerType,
@@ -603,10 +629,12 @@ internal static class NetherCodePopupInteropResolver
         NetherCodePopupInteropMethodBinding binding,
         BindingFlags flags,
         out string error,
-        out MethodInfo? method
+        out MethodInfo? method,
+        out string? selfHealed
     )
     {
         method = null;
+        selfHealed = null;
         if (type == null)
         {
             error = "binding-unavailable:null-type";
@@ -618,7 +646,8 @@ internal static class NetherCodePopupInteropResolver
             return false;
         }
 
-        MethodInfo[] candidates = type.GetMethods(flags)
+        MethodInfo[] declaredMethods = type.GetMethods(flags);
+        MethodInfo[] candidates = declaredMethods
             .Where(candidate => MatchesMethod(candidate, binding))
             .ToArray();
         if (candidates.Length == 1)
@@ -634,6 +663,40 @@ internal static class NetherCodePopupInteropResolver
                 + ":"
                 + binding.ManagedName
                 + ":ambiguous-exact-versioned-signature";
+            return false;
+        }
+
+        if (!binding.SignatureOnly
+            && binding.AllowAnchorSelfHeal
+            && NetherGeneratedMemberSelfHealer.TryParseClosureOuterMethod(
+                binding.ManagedName,
+                binding.ObfuscatedName,
+                out string outerMethod
+            ))
+        {
+            MethodInfo[] anchorMatches = declaredMethods
+                .Where(candidate =>
+                    NetherGeneratedMemberSelfHealer.MatchesClosureOuterMethod(candidate, outerMethod)
+                    && MatchesSignature(candidate, binding)
+                )
+                .ToArray();
+            if (NetherGeneratedMemberSelfHealer.TrySelectUnique(anchorMatches, out method, out string anchorError))
+            {
+                selfHealed = NetherGeneratedMemberSelfHealer.FormatGeneratedMethodSelfHeal(
+                    type,
+                    binding.ManagedName,
+                    method!.Name
+                );
+                error = string.Empty;
+                return true;
+            }
+
+            error = "binding-unavailable:"
+                + (type.FullName ?? type.Name)
+                + ":"
+                + binding.ManagedName
+                + ":"
+                + anchorError;
             return false;
         }
 

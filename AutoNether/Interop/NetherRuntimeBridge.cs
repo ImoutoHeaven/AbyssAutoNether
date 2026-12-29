@@ -620,34 +620,23 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
         string family
     )
     {
-        Type? type = ResolveLoadedType(binding.TypeName);
-        if (type == null)
-        {
-            NetherRuntimeSeams.LogDiagnostic(
-                "binding",
-                new("family", family),
-                new("outcome", "missing-type"),
-                new("type", binding.TypeName),
-                new("method", binding.Method.Name)
-            );
-            return null;
-        }
-
-        MethodInfo? method = TryResolveExactMethod(
-            type,
-            binding.Method,
-            binding.Flags,
-            out string error
+        bool resolved = NetherLifecycleInteropBindings.TryResolveMethod(
+            AppDomain.CurrentDomain.GetAssemblies(),
+            binding,
+            out MethodInfo? method,
+            out string error,
+            out string? selfHealed,
+            out Type? resolvedDeclaringType
         );
         NetherRuntimeSeams.LogDiagnostic(
             "binding",
             new("family", family),
-            new("outcome", method != null ? "resolved" : "missing-method"),
-            new("type", binding.TypeName),
+            new("outcome", resolved ? (selfHealed != null ? "self-healed" : "resolved") : "missing-method"),
+            new("type", resolvedDeclaringType?.FullName ?? binding.TypeName),
             new("method", binding.Method.Name),
-            new("detail", method != null ? "exact-signature" : error)
+            new("detail", resolved ? (selfHealed ?? "exact-signature") : error)
         );
-        return method;
+        return resolved ? method : null;
     }
 
     internal static MethodBase? GetStartStatusTaskPatchTarget()
@@ -1668,17 +1657,17 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
         try
         {
             var characters = partyModel.GetValidCharacterModels();
-            Project.Nether.NetherCodeModel? codeModel =
-                Project.Nether.NetherCodeModel.CreateModel(codeId, codeLevel);
-            if (characters == null || codeModel == null)
+            if (characters == null
+                || !NetherCodeDisplayCoverageAdapter.TryGetDisplayCoverage(
+                    codeId,
+                    codeLevel,
+                    characters,
+                    out int mappedCoverage
+                )
+                || mappedCoverage < 0)
+            {
                 return false;
-
-            int mappedCoverage = Project.Nether.NetherAbyssCodePowerCalculator.GetBuffTargetCount(
-                codeModel,
-                characters
-            );
-            if (mappedCoverage < 0)
-                return false;
+            }
 
             lock (_gate)
             {

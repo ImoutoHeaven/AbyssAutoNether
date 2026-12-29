@@ -113,6 +113,8 @@ public sealed class NetherNativeCompatibilityPreflightTests
             NetherNativeCompatibilityPreflight.ValidateMetadata(packaged.Assemblies, packaged.PluginAssembly);
 
         Assert.True(report.IsCompatible, string.Join(Environment.NewLine, report.Failures));
+        Assert.Empty(report.SelfHealed);
+        Assert.Empty(report.Warnings);
         Assert.Equal(71, report.CheckedMethodCount);
         Assert.Equal(22, report.CheckedGeneratedMethodCount);
         Assembly project = packaged.Assemblies.Single(assembly => assembly.GetName().Name == "Project");
@@ -488,7 +490,8 @@ public sealed class NetherNativeCompatibilityPreflightTests
             ("ErosionAdditionUp", 6),
             ("ErosionAdditionDown", 7),
             ("ErosionRateUp", 8),
-            ("ErosionRateDown", 9)
+            ("ErosionRateDown", 9),
+            ("Group", 100)
         );
         AssertEnumExact(
             project,

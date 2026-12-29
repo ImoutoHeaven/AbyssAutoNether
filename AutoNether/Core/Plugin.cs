@@ -43,12 +43,18 @@ public sealed class Plugin : BasePlugin
                 + string.Join(" | ", compatibility.Failures)
             );
         }
+        foreach (string item in compatibility.SelfHealed)
+            Log.LogWarning("[AutoNether precheck][self-healed] " + item);
+        foreach (string warning in compatibility.Warnings)
+            Log.LogWarning("[AutoNether precheck][warning] " + warning);
         Log.LogInfo(
             $"AutoNether native compatibility precheck passed: "
             + $"methods={compatibility.CheckedMethodCount}, "
             + $"generated={compatibility.CheckedGeneratedMethodCount}, "
             + $"members={compatibility.CheckedMemberCount}, "
-            + $"compiled={compatibility.CheckedCompiledReferenceCount}."
+            + $"compiled={compatibility.CheckedCompiledReferenceCount}, "
+            + $"selfHealed={compatibility.SelfHealed.Count}, "
+            + $"warnings={compatibility.Warnings.Count}."
         );
 
         NetherAutoClimbController.WireRuntimeSeams();

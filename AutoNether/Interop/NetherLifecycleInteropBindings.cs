@@ -11,7 +11,10 @@ internal readonly record struct NetherInteropPatchBinding(
     string TypeName,
     NetherNativeMethodDescriptor Method,
     BindingFlags Flags
-);
+)
+{
+    public bool AllowStateMachineAnchorSelfHeal { get; init; }
+}
 
 /// <summary>
 /// Exact lifecycle contracts for the BepInEx IL2CPP interop assembly shipped with the game.
@@ -83,7 +86,19 @@ internal static class NetherLifecycleInteropBindings
         "MoveNext",
         Array.Empty<string>(),
         "System.Void"
-    );
+    ) with { AllowStateMachineAnchorSelfHeal = true };
+
+    internal static readonly (string Path, string ValueType)[] StateMachineRequiredMembers =
+    {
+        ("__4__this", "Project.Nether.FloorSelection.SubViewController"),
+        ("__t__builder", "Cysharp.Threading.Tasks.CompilerServices.AsyncUniTaskMethodBuilder"),
+        ("__t__builder.Task", UniTaskTypeName),
+        ("__1__state", "System.Int32"),
+        ("__t__builder.runnerPromise", "Cysharp.Threading.Tasks.CompilerServices.IStateMachineRunnerPromise"),
+        ("__t__builder.ex", "Il2CppSystem.Exception"),
+        ("__t__builder.Task.Status", "Cysharp.Threading.Tasks.UniTaskStatus"),
+        ("__t__builder.Task.source", "Cysharp.Threading.Tasks.IUniTaskSource"),
+    };
 
     public static IReadOnlyList<NetherInteropPatchBinding> All { get; } = new[]
     {
@@ -334,15 +349,131 @@ internal static class NetherLifecycleInteropBindings
         out MethodInfo? method
     )
     {
-        Type? type = ResolveType(assemblies, binding.TypeName);
-        if (type == null)
+        Assembly[] loaded = assemblies as Assembly[]
+            ?? assemblies?.Where(assembly => assembly != null).ToArray()
+            ?? Array.Empty<Assembly>();
+        return TryResolveMethod(loaded, binding, out method, out error, out _, out _);
+    }
+
+    /// <summary>
+    /// Stateless two-tier resolver shared by preflight and runtime Harmony patch registration.
+    /// Zero global cache so offline <c>ValidateMetadata</c> calls with different assembly sets
+    /// never leak state into each other or runtime.
+    /// </summary>
+    public static bool TryResolveMethod(
+        Assembly[] loaded,
+        NetherInteropPatchBinding binding,
+        out MethodInfo? method,
+        out string error,
+        out string? selfHealed,
+        out Type? resolvedDeclaringType
+    )
+    {
+        method = null;
+        selfHealed = null;
+        resolvedDeclaringType = null;
+
+        Type? type = ResolveType(loaded, binding.TypeName);
+        if (type != null)
         {
-            method = null;
+            resolvedDeclaringType = type;
+            return TryResolveExactMethod(type, binding.Method, binding.Flags, out error, out method);
+        }
+
+        if (!binding.AllowStateMachineAnchorSelfHeal
+            || !NetherGeneratedMemberSelfHealer.TryParseStateMachineAnchor(
+                binding.TypeName,
+                out string declaringTypeName,
+                out string outerMethod
+            ))
+        {
             error = "binding-unavailable:" + binding.TypeName + ":missing-type";
             return false;
         }
 
-        return TryResolveExactMethod(type, binding.Method, binding.Flags, out error, out method);
+        Type? declaringType = ResolveType(loaded, declaringTypeName);
+        if (declaringType == null)
+        {
+            error = "binding-unavailable:" + binding.TypeName + ":missing-declaring-type:" + declaringTypeName;
+            return false;
+        }
+
+        var candidates = new List<(Type Type, MethodInfo MoveNext)>();
+        foreach (Type nested in declaringType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (!NetherGeneratedMemberSelfHealer.MatchesStateMachineOuterMethod(nested, outerMethod))
+                continue;
+            if (!TryResolveExactMethod(nested, binding.Method, binding.Flags, out _, out MethodInfo? moveNext))
+                continue;
+            if (!HasAllRequiredStateMachineMembers(nested))
+                continue;
+            candidates.Add((nested, moveNext!));
+        }
+
+        if (!NetherGeneratedMemberSelfHealer.TrySelectUnique(
+                candidates.ToArray(),
+                out var selected,
+                out string anchorError
+            ))
+        {
+            error = "binding-unavailable:" + binding.TypeName + ":" + anchorError;
+            return false;
+        }
+
+        resolvedDeclaringType = selected!.Type;
+        method = selected.MoveNext;
+        selfHealed = NetherGeneratedMemberSelfHealer.FormatStateMachineSelfHeal(
+            binding.TypeName,
+            selected.Type.FullName ?? selected.Type.Name
+        );
+        error = string.Empty;
+        return true;
+    }
+
+    internal static bool HasAllRequiredStateMachineMembers(Type stateMachineType)
+    {
+        foreach (var (path, expectedValueType) in StateMachineRequiredMembers)
+        {
+            if (!TryResolveMemberPathType(
+                    stateMachineType,
+                    path,
+                    InstanceFlags,
+                    InstanceFlags,
+                    out Type? resolvedType
+                )
+                || !string.Equals(TypeName(resolvedType!), expectedValueType, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    internal static bool TryResolveMemberPathType(
+        Type rootType,
+        string path,
+        BindingFlags firstSegmentFlags,
+        BindingFlags instanceFlags,
+        out Type? resolvedType
+    )
+    {
+        resolvedType = rootType;
+        string[] segments = path.Split('.');
+        for (int index = 0; index < segments.Length; index++)
+        {
+            if (resolvedType == null)
+                return false;
+            BindingFlags flags = index == 0 ? firstSegmentFlags : instanceFlags;
+            string name = segments[index];
+            PropertyInfo? property = resolvedType.GetProperty(name, flags);
+            if (property != null && property.GetMethod != null && property.GetIndexParameters().Length == 0)
+                resolvedType = property.PropertyType;
+            else
+                resolvedType = resolvedType.GetMethod("get_" + name, flags, null, Type.EmptyTypes, null)?.ReturnType
+                    ?? resolvedType.GetField(name, flags)?.FieldType
+                    ?? resolvedType.GetField("<" + name + ">k__BackingField", flags)?.FieldType;
+        }
+        return resolvedType != null;
     }
 
     public static bool TryResolveExactMethod(
