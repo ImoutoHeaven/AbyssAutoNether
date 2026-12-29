@@ -73,6 +73,7 @@ public class NetherCodeCategorySemanticsTests
     [InlineData(7)]
     [InlineData(8)]
     [InlineData(9)]
+    [InlineData(100)]
     public void Current_native_effect_types_are_explicitly_bounded(int effectType)
     {
         Assert.True(NetherCodeCategorySemantics.IsKnownEffectType(effectType));
@@ -82,6 +83,7 @@ public class NetherCodeCategorySemanticsTests
     public void Research_point_bonus_effect_type_twelve_is_known_and_unmapped_types_stay_unknown()
     {
         Assert.True(NetherCodeCategorySemantics.IsKnownEffectType(12));
+        Assert.Equal(100, (int)NetherCodeMasterEffectType.Group);
         Assert.False(NetherCodeCategorySemantics.IsKnownEffectType(13));
         Assert.False(NetherCodeCategorySemantics.IsKnownEffectType(99));
     }

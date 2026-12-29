@@ -432,6 +432,8 @@ internal sealed partial class NetherRuntimeBridge
                 masterDataStore?.GetCache<MNetherCodeCategorySkills>();
             MNetherCodeLevelEffects[]? levelEffectRows =
                 masterDataStore?.GetCache<MNetherCodeLevelEffects>();
+            MNetherCodeEffectGroups[]? effectGroupRows =
+                TryGetOptionalMasterCache<MNetherCodeEffectGroups>(masterDataStore);
             if (dataStore == null
                 || !TryResolveNetherType(dataStore, out NetherType netherType))
             {
@@ -446,7 +448,8 @@ internal sealed partial class NetherRuntimeBridge
                 masterRows,
                 categorySkillRows,
                 netherData.MNetherId,
-                levelEffectRows
+                levelEffectRows,
+                effectGroupRows
             );
         }
         catch (Exception ex)

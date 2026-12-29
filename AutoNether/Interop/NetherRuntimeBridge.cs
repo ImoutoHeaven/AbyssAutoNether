@@ -6422,6 +6422,12 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
         string abilityEffectType = "unavailable";
         try
         {
+            if (row.effect_type == (int)NetherCodeMasterEffectType.Group)
+            {
+                abilityEffectType = "group:" + row.effect_parameter_1;
+            }
+            else
+            {
             Project.IAbilityEffectData? ability = row.effect_type switch
             {
                 (int)NetherCodeMasterEffectType.NetherAbility =>
@@ -6448,6 +6454,7 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
                         ability.GetAbilityEffect(checked((int)row.effect_parameter_2), 0)
                     )
                     : "invalid-ability-level";
+            }
             }
         }
         catch (Exception ex)

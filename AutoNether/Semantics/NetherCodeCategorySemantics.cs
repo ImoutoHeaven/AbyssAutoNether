@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 
 namespace AutoNether.Services;
 
@@ -122,7 +123,81 @@ internal static class NetherCodeCategorySemantics
         or (int)NetherCodeMasterEffectType.ErosionAdditionDown
         or (int)NetherCodeMasterEffectType.ErosionRateUp
         or (int)NetherCodeMasterEffectType.ErosionRateDown
-        or (int)NetherCodeMasterEffectType.ResearchPointBonus;
+        or (int)NetherCodeMasterEffectType.ResearchPointBonus
+        or (int)NetherCodeMasterEffectType.Group;
+
+    /// <summary>
+    /// Single-level expansion of a <see cref="NetherCodeMasterEffectType.Group"/> (100) code
+    /// for single-ability callers. Succeeds only when the group yields exactly one ability child
+    /// (type 1/2) and all other children are known non-ability effects.
+    /// </summary>
+    public static bool TryExpandSingleAbilityGroup(
+        long groupId,
+        IReadOnlyList<NetherCodeEffectGroupMasterInput>? effectGroupRows,
+        out NetherCodeEffectGroupMasterInput abilityChild,
+        out string error
+    )
+    {
+        abilityChild = default;
+        if (effectGroupRows == null || groupId <= 0)
+        {
+            error = "missing-or-invalid-nether-code-effect-group";
+            return false;
+        }
+
+        int matchCount = 0;
+        int abilityCount = 0;
+        NetherCodeEffectGroupMasterInput found = default;
+        for (int index = 0; index < effectGroupRows.Count; index++)
+        {
+            NetherCodeEffectGroupMasterInput row = effectGroupRows[index];
+            if (row.GroupId != groupId)
+                continue;
+            if (!row.HasRequiredFields)
+            {
+                error = "missing-or-invalid-nether-code-effect-group";
+                return false;
+            }
+            matchCount++;
+            if (row.EffectType == (int)NetherCodeMasterEffectType.Group)
+            {
+                error = "nested-nether-code-effect-group";
+                return false;
+            }
+            if (row.EffectType is (int)NetherCodeMasterEffectType.NetherAbility
+                or (int)NetherCodeMasterEffectType.CommonAbility)
+            {
+                abilityCount++;
+                found = row;
+                continue;
+            }
+            if (!IsKnownEffectType(row.EffectType))
+            {
+                error = "unknown-nether-code-group-child-effect-type:" + row.EffectType;
+                return false;
+            }
+        }
+
+        if (matchCount == 0)
+        {
+            error = "missing-or-invalid-nether-code-effect-group";
+            return false;
+        }
+        if (abilityCount == 0)
+        {
+            error = "non-ability-code-group";
+            return false;
+        }
+        if (abilityCount >= 2)
+        {
+            error = "composite-multi-ability-code-group";
+            return false;
+        }
+
+        abilityChild = found;
+        error = string.Empty;
+        return true;
+    }
 
     private static NetherCodeMasterSemantic Unknown() => new(
         NetherCodeCategory.Unknown,

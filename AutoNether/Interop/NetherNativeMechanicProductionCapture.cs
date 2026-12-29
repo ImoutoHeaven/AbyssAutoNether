@@ -60,6 +60,21 @@ internal static class NetherNativeMechanicProductionCapture
                 .Where(row => row != null && row.m_nether_code_id > 0 && row.level > 0)
                 .GroupBy(row => (row.m_nether_code_id, row.level))
                 .ToDictionary(group => group.Key, group => group.First());
+        MNetherCodeEffectGroups[]? effectGroupRows =
+            NetherRuntimeBridge.TryGetOptionalMasterCache<MNetherCodeEffectGroups>(masterDataStore);
+        NetherCodeEffectGroupMasterInput[]? effectGroupInputs = effectGroupRows == null
+            ? null
+            : effectGroupRows
+                .Where(row => row != null)
+                .Select(row => new NetherCodeEffectGroupMasterInput(
+                    row.group_id,
+                    row.effect_type,
+                    row.effect_parameter_1,
+                    row.effect_parameter_2,
+                    row.effect_parameter_3,
+                    row.power
+                ))
+                .ToArray();
         Project.NetherCodeAbilityAssetDataStore? netherAbilityStore =
             Engine.Get<Project.NetherCodeAbilityAssetDataStore>();
         Project.AbilityAssetDataStore? commonAbilityStore = Engine.Get<Project.AbilityAssetDataStore>();
@@ -84,6 +99,49 @@ internal static class NetherNativeMechanicProductionCapture
             string sourceTypeIdentity = levelRow != null
                 ? "Project.Master.NoaMessagePack.MNetherCodeLevelEffects"
                 : "Project.Master.NoaMessagePack.MNetherCodes";
+            if (rawEffectType == (int)NetherCodeMasterEffectType.Group)
+            {
+                if (!NetherCodeCategorySemantics.TryExpandSingleAbilityGroup(
+                        effectParam1,
+                        effectGroupInputs,
+                        out NetherCodeEffectGroupMasterInput groupChild,
+                        out string groupError
+                    ))
+                {
+                    string groupReason = groupError + ":" + row.id;
+                    capturedByCodeId[row.id] = new NetherStrategyNativeMechanic(
+                        row.id,
+                        NetherCodeMasterEffectType.Group,
+                        new[] { UnknownStrategyTrigger(groupReason) },
+                        UnknownStrategyTarget(groupReason)
+                    )
+                    {
+                        Scope = new NetherStrategyAbilityScopeEvidence(
+                            NetherStrategyAbilityScopeKind.Unknown
+                        )
+                        {
+                            ParametersKnown = false,
+                            UnknownReason = groupReason,
+                        },
+                        ResearchRateOverwrite = NetherStrategyResearchRateOverwriteEvidence.NotPresent,
+                        AbilityEffect = UnknownStrategyAbilityEffect(groupReason),
+                        BuffStrategies = Array.Empty<NetherStrategyBuffEvidence>(),
+                        MasterEffectParameter1 = effectParam1,
+                        MasterEffectParameter2 = effectParam2,
+                        MasterEffectParameter3 = effectParam3,
+                        PartyCoverageKnown = code.PartyCoverageKnown,
+                        PartyCoverage = code.PartyCoverage,
+                        IsKnown = false,
+                        UnknownReason = groupReason,
+                    };
+                    continue;
+                }
+                rawEffectType = groupChild.EffectType;
+                effectParam1 = groupChild.Parameter1;
+                effectParam2 = groupChild.Parameter2;
+                effectParam3 = groupChild.Parameter3;
+                sourceTypeIdentity = "Project.Master.NoaMessagePack.MNetherCodeEffectGroups";
+            }
             NetherCodeMasterEffectType sourceEffectType = MapStrategySourceEffectType(rawEffectType);
             Project.IAbilityEffectData? ability = rawEffectType switch
             {

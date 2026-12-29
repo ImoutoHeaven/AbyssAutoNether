@@ -387,6 +387,23 @@ internal enum NetherCodeMasterEffectType
     ErosionRateUp = 8,
     ErosionRateDown = 9,
     ResearchPointBonus = 12,
+    Group = 100,
+}
+
+/// <summary>
+/// Single row from <c>MNetherCodeEffectGroups</c> used for single-level expansion of
+/// <see cref="NetherCodeMasterEffectType.Group"/> (effect_type = 100).
+/// </summary>
+internal readonly record struct NetherCodeEffectGroupMasterInput(
+    long GroupId,
+    int EffectType,
+    long Parameter1,
+    long Parameter2,
+    long Parameter3,
+    int Power = 0
+)
+{
+    public bool HasRequiredFields { get; init; } = true;
 }
 
 /// <summary>

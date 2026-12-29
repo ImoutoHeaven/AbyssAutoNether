@@ -12,22 +12,31 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
     public NetherActiveCodeErosionProjection Map(
         IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
         IReadOnlyList<NetherCodeErosionMasterInput>? masters
-    ) => MapCore(possessions, masters, null, 0, null, includeCategorySkills: false);
+    ) => MapCore(possessions, masters, null, 0, null, null, includeCategorySkills: false);
 
     public NetherActiveCodeErosionProjection Map(
         IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
         IReadOnlyList<NetherCodeErosionMasterInput>? masters,
         IReadOnlyList<NetherCodeCategoryErosionMasterInput>? categorySkills,
         long activeNetherId
-    ) => MapCore(possessions, masters, categorySkills, activeNetherId, null, includeCategorySkills: true);
+    ) => MapCore(possessions, masters, categorySkills, activeNetherId, null, null, includeCategorySkills: true);
 
     public NetherActiveCodeErosionProjection Map(
         IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
         IReadOnlyList<NetherCodeErosionMasterInput>? masters,
         IReadOnlyList<NetherCodeCategoryErosionMasterInput>? categorySkills,
         long activeNetherId,
-        IReadOnlyList<NetherCodeLevelEffectErosionMasterInput>? levelEffects
-    ) => MapCore(possessions, masters, categorySkills, activeNetherId, levelEffects, includeCategorySkills: true);
+        IReadOnlyList<NetherCodeLevelEffectErosionMasterInput>? levelEffects,
+        IReadOnlyList<NetherCodeEffectGroupMasterInput>? effectGroupRows = null
+    ) => MapCore(
+        possessions,
+        masters,
+        categorySkills,
+        activeNetherId,
+        levelEffects,
+        effectGroupRows,
+        includeCategorySkills: true
+    );
 
     private static NetherActiveCodeErosionProjection MapCore(
         IReadOnlyList<NetherPossessionCodeErosionInput>? possessions,
@@ -35,6 +44,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         IReadOnlyList<NetherCodeCategoryErosionMasterInput>? categorySkills,
         long activeNetherId,
         IReadOnlyList<NetherCodeLevelEffectErosionMasterInput>? levelEffects,
+        IReadOnlyList<NetherCodeEffectGroupMasterInput>? effectGroupRows,
         bool includeCategorySkills
     )
     {
@@ -94,8 +104,26 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
             }
         }
 
+        Dictionary<long, List<NetherCodeEffectGroupMasterInput>>? groupRowsByGroupId = null;
+        if (effectGroupRows != null)
+        {
+            groupRowsByGroupId = new Dictionary<long, List<NetherCodeEffectGroupMasterInput>>();
+            foreach (NetherCodeEffectGroupMasterInput groupRow in effectGroupRows)
+            {
+                if (!groupRow.HasRequiredFields || groupRow.GroupId <= 0)
+                    return Unknown("missing-or-invalid-nether-code-effect-group");
+                if (!groupRowsByGroupId.TryGetValue(groupRow.GroupId, out List<NetherCodeEffectGroupMasterInput>? list))
+                {
+                    list = new List<NetherCodeEffectGroupMasterInput>();
+                    groupRowsByGroupId.Add(groupRow.GroupId, list);
+                }
+                list.Add(groupRow);
+            }
+        }
+
         var entries = new List<NetherActiveCodeErosionEntry>(possessionById.Count);
         var effects = new List<NetherCodeEffect>();
+        Dictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>? expandedCodeGroups = null;
         foreach (NetherPossessionCodeErosionInput possession in possessionById.Values.OrderBy(code => code.CodeId))
         {
             if (!mastersByActiveCodeId.TryGetValue(possession.CodeId, out List<NetherCodeErosionMasterInput>? matches)
@@ -167,6 +195,45 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                         return Unknown(error + ":" + possession.CodeId);
                     effects.Add(effect);
                     break;
+                case (int)NetherCodeMasterEffectType.Group:
+                    if (!TryExpandGroupRows(
+                            parameter1,
+                            groupRowsByGroupId,
+                            out IReadOnlyList<NetherCodeEffectGroupMasterInput> expandedRows,
+                            out string groupError
+                        ))
+                        return Unknown(groupError);
+                    expandedCodeGroups ??= new Dictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>();
+                    expandedCodeGroups[possession.CodeId] = expandedRows;
+                    foreach (NetherCodeEffectGroupMasterInput child in expandedRows)
+                    {
+                        switch (child.EffectType)
+                        {
+                            case 1:
+                            case 2:
+                            case 12:
+                                break;
+                            case 6:
+                            case 7:
+                            case 8:
+                            case 9:
+                                if (!TryMapErosionEffect(
+                                        master.CodeId,
+                                        child.EffectType,
+                                        child.Parameter1,
+                                        child.Parameter2,
+                                        child.Parameter3,
+                                        out NetherCodeEffect childEffect,
+                                        out string childError
+                                    ))
+                                    return Unknown(childError + ":" + possession.CodeId);
+                                effects.Add(childEffect);
+                                break;
+                            default:
+                                return Unknown("unknown-nether-code-effect-type:" + child.EffectType);
+                        }
+                    }
+                    break;
                 default:
                     return Unknown("unknown-nether-code-effect-type:" + effectType);
             }
@@ -174,6 +241,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
 
         var categoryEntries = new List<NetherActiveCodeCategoryErosionEntry>();
         var optionalCategoryEffects = new List<NetherCodeEffect>();
+        Dictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>? expandedSkillGroups = null;
         if (includeCategorySkills)
         {
             // Native CreateBenefitLevelSumByCategoryFromNetherCodeModels sums NetherCodeLevel per category.
@@ -245,6 +313,50 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                         else
                             effects.Add(effect);
                         break;
+                    case (int)NetherCodeMasterEffectType.Group:
+                        if (!TryExpandGroupRows(
+                                skill.EffectParameter1,
+                                groupRowsByGroupId,
+                                out IReadOnlyList<NetherCodeEffectGroupMasterInput> expandedSkillRows,
+                                out string skillGroupError
+                            ))
+                            return Unknown(skillGroupError);
+                        expandedSkillGroups ??= new Dictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>();
+                        expandedSkillGroups[skill.SkillId] = expandedSkillRows;
+                        foreach (NetherCodeEffectGroupMasterInput child in expandedSkillRows)
+                        {
+                            switch (child.EffectType)
+                            {
+                                case 1:
+                                case 2:
+                                case 12:
+                                    break;
+                                case 6:
+                                case 7:
+                                case 8:
+                                case 9:
+                                    if (!TryMapErosionEffect(
+                                            skill.SkillId,
+                                            child.EffectType,
+                                            child.Parameter1,
+                                            child.Parameter2,
+                                            child.Parameter3,
+                                            out NetherCodeEffect childEffect,
+                                            out string childError
+                                        ))
+                                    {
+                                        return Unknown(childError + ":category-skill:" + skill.SkillId);
+                                    }
+                                    if (activeNetherId == 2)
+                                        optionalCategoryEffects.Add(childEffect);
+                                    else
+                                        effects.Add(childEffect);
+                                    break;
+                                default:
+                                    return Unknown("unknown-nether-code-category-skill-effect-type:" + child.EffectType);
+                            }
+                        }
+                        break;
                     default:
                         return Unknown("unknown-nether-code-category-skill-effect-type:" + skill.EffectType);
                 }
@@ -253,7 +365,41 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
                 return Unknown("missing-active-nether-code-category-skills:" + activeNetherId);
         }
 
-        return Known(entries, effects, categoryEntries, optionalCategoryEffects);
+        return Known(entries, effects, categoryEntries, optionalCategoryEffects, expandedCodeGroups, expandedSkillGroups);
+    }
+
+    private static bool TryExpandGroupRows(
+        long groupId,
+        Dictionary<long, List<NetherCodeEffectGroupMasterInput>>? groupRowsByGroupId,
+        out IReadOnlyList<NetherCodeEffectGroupMasterInput> expanded,
+        out string error
+    )
+    {
+        expanded = Array.Empty<NetherCodeEffectGroupMasterInput>();
+        if (groupRowsByGroupId == null
+            || groupId <= 0
+            || !groupRowsByGroupId.TryGetValue(groupId, out List<NetherCodeEffectGroupMasterInput>? matches)
+            || matches.Count == 0)
+        {
+            error = "missing-or-invalid-nether-code-effect-group";
+            return false;
+        }
+        foreach (NetherCodeEffectGroupMasterInput child in matches)
+        {
+            if (child.EffectType == (int)NetherCodeMasterEffectType.Group)
+            {
+                error = "missing-or-invalid-nether-code-effect-group";
+                return false;
+            }
+        }
+        expanded = matches
+            .OrderBy(row => row.EffectType)
+            .ThenBy(row => row.Parameter1)
+            .ThenBy(row => row.Parameter2)
+            .ThenBy(row => row.Parameter3)
+            .ToArray();
+        error = string.Empty;
+        return true;
     }
 
     private static bool TryMapErosionEffect(
@@ -330,7 +476,9 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         IReadOnlyList<NetherActiveCodeErosionEntry> entries,
         IReadOnlyList<NetherCodeEffect> effects,
         IReadOnlyList<NetherActiveCodeCategoryErosionEntry> categoryEntries,
-        IReadOnlyList<NetherCodeEffect>? optionalCategoryEffects = null
+        IReadOnlyList<NetherCodeEffect>? optionalCategoryEffects = null,
+        IReadOnlyDictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>? expandedCodeGroups = null,
+        IReadOnlyDictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>? expandedSkillGroups = null
     ) => new()
     {
         ErosionProjectionKnown = true,
@@ -339,7 +487,7 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
         CategorySkillEntries = categoryEntries,
         ErosionEffects = effects,
         OptionalCategoryErosionEffects = optionalCategoryEffects ?? Array.Empty<NetherCodeEffect>(),
-        CodeHash = CreateCodeHash(entries, categoryEntries),
+        CodeHash = CreateCodeHash(entries, categoryEntries, expandedCodeGroups, expandedSkillGroups),
         Detail = string.Empty,
     };
 
@@ -357,42 +505,74 @@ internal sealed class NetherActiveCodeErosionProjectionMapper
 
     private static string CreateCodeHash(
         IReadOnlyList<NetherActiveCodeErosionEntry> entries,
-        IReadOnlyList<NetherActiveCodeCategoryErosionEntry> categoryEntries
+        IReadOnlyList<NetherActiveCodeCategoryErosionEntry> categoryEntries,
+        IReadOnlyDictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>? expandedCodeGroups,
+        IReadOnlyDictionary<long, IReadOnlyList<NetherCodeEffectGroupMasterInput>>? expandedSkillGroups
     )
     {
         if (entries.Count == 0)
             return "nether-codes:none";
         string codes = string.Join(
             ";",
-            entries.Select(entry => string.Join(
-                ":",
-                entry.CodeId.ToString(CultureInfo.InvariantCulture),
-                entry.PossessionAmount.ToString(CultureInfo.InvariantCulture),
-                entry.EffectType.ToString(CultureInfo.InvariantCulture),
-                entry.EffectParameter1.ToString(CultureInfo.InvariantCulture),
-                entry.EffectParameter2.ToString(CultureInfo.InvariantCulture),
-                entry.EffectParameter3.ToString(CultureInfo.InvariantCulture),
-                "n" + entry.NetherId.ToString(CultureInfo.InvariantCulture),
-                "c" + entry.Category.ToString(CultureInfo.InvariantCulture)
-            ))
+            entries.Select(entry =>
+            {
+                string basePart = string.Join(
+                    ":",
+                    entry.CodeId.ToString(CultureInfo.InvariantCulture),
+                    entry.PossessionAmount.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectType.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectParameter1.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectParameter2.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectParameter3.ToString(CultureInfo.InvariantCulture),
+                    "n" + entry.NetherId.ToString(CultureInfo.InvariantCulture),
+                    "c" + entry.Category.ToString(CultureInfo.InvariantCulture)
+                );
+                return entry.EffectType == (int)NetherCodeMasterEffectType.Group
+                    && expandedCodeGroups != null
+                    && expandedCodeGroups.TryGetValue(entry.CodeId, out IReadOnlyList<NetherCodeEffectGroupMasterInput>? groupRows)
+                    ? basePart + FormatExpandedGroupSignature(groupRows)
+                    : basePart;
+            })
         );
         if (categoryEntries.Count == 0)
             return codes;
         string skills = string.Join(
             ";",
-            categoryEntries.Select(entry => string.Join(
-                ":",
-                entry.SkillId.ToString(CultureInfo.InvariantCulture),
-                entry.NetherId.ToString(CultureInfo.InvariantCulture),
-                entry.Counter.ToString(CultureInfo.InvariantCulture),
-                entry.Category.ToString(CultureInfo.InvariantCulture),
-                entry.EffectType.ToString(CultureInfo.InvariantCulture),
-                entry.EffectParameter1.ToString(CultureInfo.InvariantCulture),
-                entry.EffectParameter2.ToString(CultureInfo.InvariantCulture),
-                entry.EffectParameter3.ToString(CultureInfo.InvariantCulture),
-                entry.IsActive ? "1" : "0"
-            ))
+            categoryEntries.Select(entry =>
+            {
+                string basePart = string.Join(
+                    ":",
+                    entry.SkillId.ToString(CultureInfo.InvariantCulture),
+                    entry.NetherId.ToString(CultureInfo.InvariantCulture),
+                    entry.Counter.ToString(CultureInfo.InvariantCulture),
+                    entry.Category.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectType.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectParameter1.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectParameter2.ToString(CultureInfo.InvariantCulture),
+                    entry.EffectParameter3.ToString(CultureInfo.InvariantCulture),
+                    entry.IsActive ? "1" : "0"
+                );
+                return entry.IsActive
+                    && entry.EffectType == (int)NetherCodeMasterEffectType.Group
+                    && expandedSkillGroups != null
+                    && expandedSkillGroups.TryGetValue(entry.SkillId, out IReadOnlyList<NetherCodeEffectGroupMasterInput>? groupRows)
+                    ? basePart + FormatExpandedGroupSignature(groupRows)
+                    : basePart;
+            })
         );
         return codes + "|category-skills:" + skills;
     }
+
+    private static string FormatExpandedGroupSignature(
+        IReadOnlyList<NetherCodeEffectGroupMasterInput> groupRows
+    ) => ":g[" + string.Join(
+        ",",
+        groupRows.Select(row => string.Join(
+            ":",
+            row.EffectType.ToString(CultureInfo.InvariantCulture),
+            row.Parameter1.ToString(CultureInfo.InvariantCulture),
+            row.Parameter2.ToString(CultureInfo.InvariantCulture),
+            row.Parameter3.ToString(CultureInfo.InvariantCulture)
+        ))
+    ) + "]";
 }
