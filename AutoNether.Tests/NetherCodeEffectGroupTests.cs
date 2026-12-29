@@ -40,8 +40,8 @@ public class NetherCodeEffectGroupTests
 
         Assert.True(projection.ErosionProjectionKnown, projection.Detail);
         Assert.Equal(2, projection.ErosionEffects.Count);
-        Assert.Contains(projection.ErosionEffects, e => e.Kind == NetherCodeEffectKind.ErosionAdditionDown && e.Amount == 3);
-        Assert.Contains(projection.ErosionEffects, e => e.Kind == NetherCodeEffectKind.ErosionAdditionUp && e.Amount == 1);
+        Assert.Contains(projection.ErosionEffects, e => e.EffectKind == NetherCodeEffectKind.ErosionAdditionDown && e.Amount == 3);
+        Assert.Contains(projection.ErosionEffects, e => e.EffectKind == NetherCodeEffectKind.ErosionAdditionUp && e.Amount == 1);
     }
 
     [Fact]
