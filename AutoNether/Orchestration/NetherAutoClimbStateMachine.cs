@@ -157,15 +157,7 @@ internal sealed class NetherAutoClimbStateMachine
             // Result owns a scene-global task which normally outlives FloorSelection.  A
             // temporary lack of that floor controller must not erase the task or let an
             // off→on repeat start a fresh session before Result reaches a terminal state.
-            if (HasDrainEvidence() && IsDrainPhase(Phase))
-            {
-                IsEnabled = false;
-                return;
-            }
-            IsEnabled = false;
-            Phase = NetherAutoClimbPhase.Disabled;
-            PauseReason = NetherPauseReason.NotInNether;
-            PauseDetail = "not-in-nether";
+            DisablePreservingDrain(NetherPauseReason.NotInNether, "not-in-nether");
             return;
         }
 
@@ -203,6 +195,32 @@ internal sealed class NetherAutoClimbStateMachine
         Phase = NetherAutoClimbPhase.Reconciling;
         PauseReason = NetherPauseReason.None;
         PauseDetail = string.Empty;
+    }
+
+    /// <summary>
+    /// Rejects an F12 enable attempt when the player is already inside Nether but the
+    /// pre-enable snapshot failed.  Preserves active drain evidence just like
+    /// <see cref="Toggle"/>(false) so an in-flight task/handoff is never clobbered.
+    /// </summary>
+    public void RejectEnableBeforeSnapshot(NetherPauseReason reason, string detail)
+    {
+        DisablePreservingDrain(
+            reason == NetherPauseReason.None ? NetherPauseReason.UnknownStatus : reason,
+            string.IsNullOrEmpty(detail) ? "snapshot-before-enable-failed" : detail
+        );
+    }
+
+    private void DisablePreservingDrain(NetherPauseReason reason, string detail)
+    {
+        if (HasDrainEvidence() && IsDrainPhase(Phase))
+        {
+            IsEnabled = false;
+            return;
+        }
+        IsEnabled = false;
+        Phase = NetherAutoClimbPhase.Disabled;
+        PauseReason = reason;
+        PauseDetail = detail;
     }
 
     public void BeginReconcile()

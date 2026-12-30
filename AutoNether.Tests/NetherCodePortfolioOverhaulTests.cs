@@ -112,6 +112,55 @@ public sealed class NetherCodePortfolioOverhaulTests
         Assert.Equal(360, resolved.BossDurationSeconds);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(30)]
+    public void Battle_result_excludes_nether2_out_of_progression_event_boss_918_from_stage_duration(
+        int floorLevel
+    )
+    {
+        NetherSnapshot snapshot = BaseSnapshot(NetherRunKind.Nether2) with
+        {
+            MapId = 2,
+            FloorLevel = floorLevel,
+            MasterMaxFloorLevel = 30,
+            Floors = Array.Empty<NetherFloorNode>(),
+        };
+        NetherCodePolicyBossFloorRow[] mapBossRows =
+        [
+            new(2, 776, 10),
+            new(2, 845, 20),
+            new(2, 914, 30),
+            new(2, 918, 200),
+        ];
+        NetherStrategyBattleMasterRow[] battles =
+        [
+            new(7760, 776, 2, 201, 500),
+            new(8450, 845, 2, 202, 500),
+            new(9140, 914, 2, 203, 500),
+            new(9180, 918, 2, 206, 0),
+        ];
+        NetherCodePolicyBattleStageRow[] stages =
+        [
+            new(201, 360),
+            new(202, 360),
+            new(203, 360),
+            new(206, 60),
+        ];
+
+        NetherCodePolicyRouteEvidence resolved =
+            NetherCodePolicyRouteEvidenceMapper.MapBattleResultBeforeFloorRebind(
+                snapshot,
+                battles,
+                stages,
+                mapBossRows
+            );
+
+        Assert.True(resolved.BossDurationKnown, resolved.BossDurationUnknownReason);
+        Assert.Equal(360, resolved.BossDurationSeconds);
+    }
+
     [Fact]
     public void Battle_result_fails_closed_when_candidate_boss_stages_disagree()
     {

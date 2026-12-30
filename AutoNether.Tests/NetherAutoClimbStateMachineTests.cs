@@ -18,6 +18,74 @@ public class NetherAutoClimbStateMachineTests
     }
 
     [Fact]
+    public void RejectEnableBeforeSnapshot_records_reason_and_detail_without_not_in_nether()
+    {
+        var machine = new NetherAutoClimbStateMachine();
+
+        machine.RejectEnableBeforeSnapshot(
+            NetherPauseReason.UnknownMasterData,
+            "snapshot-before-enable-failed:run-boundary-master:non-exact-authoritative-boss-order:910"
+        );
+
+        Assert.False(machine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Disabled, machine.Phase);
+        Assert.Equal(NetherPauseReason.UnknownMasterData, machine.PauseReason);
+        Assert.Equal(
+            "snapshot-before-enable-failed:run-boundary-master:non-exact-authoritative-boss-order:910",
+            machine.PauseDetail
+        );
+    }
+
+    [Fact]
+    public void RejectEnableBeforeSnapshot_defaults_none_reason_and_empty_detail_safely()
+    {
+        var machine = new NetherAutoClimbStateMachine();
+
+        machine.RejectEnableBeforeSnapshot(NetherPauseReason.None, string.Empty);
+
+        Assert.False(machine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Disabled, machine.Phase);
+        Assert.Equal(NetherPauseReason.UnknownStatus, machine.PauseReason);
+        Assert.Equal("snapshot-before-enable-failed", machine.PauseDetail);
+    }
+
+    [Fact]
+    public void RejectEnableBeforeSnapshot_preserves_active_drain_evidence()
+    {
+        var machine = StableMachine();
+        NetherSnapshotFingerprint fingerprint = Fingerprint(NetherSessionStatus.Play, 10);
+
+        Assert.True(machine.TryBegin(new NetherPlannedAction(NetherActionKind.SelectFloor), fingerprint));
+        machine.RejectEnableBeforeSnapshot(
+            NetherPauseReason.UnknownMasterData,
+            "snapshot-before-enable-failed:run-boundary-master:invalid"
+        );
+
+        Assert.False(machine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.ExecutingNativeAction, machine.Phase);
+        Assert.Equal(NetherActionKind.SelectFloor, machine.PendingAction!.Value.Kind);
+        Assert.Equal(NetherPauseReason.None, machine.PauseReason);
+        Assert.Equal(string.Empty, machine.PauseDetail);
+    }
+
+    [Fact]
+    public void RejectEnableBeforeSnapshot_clears_reason_and_detail_when_later_enabled()
+    {
+        var machine = new NetherAutoClimbStateMachine();
+
+        machine.RejectEnableBeforeSnapshot(
+            NetherPauseReason.BindingUnavailable,
+            "snapshot-before-enable-failed:missing-floor-selection-nether-model"
+        );
+        machine.Toggle(isInNether: true);
+
+        Assert.True(machine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Reconciling, machine.Phase);
+        Assert.Equal(NetherPauseReason.None, machine.PauseReason);
+        Assert.Equal(string.Empty, machine.PauseDetail);
+    }
+
+    [Fact]
     public void One_in_flight_action_rejects_a_second_action()
     {
         var machine = StableMachine();

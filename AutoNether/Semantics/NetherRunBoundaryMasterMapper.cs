@@ -47,6 +47,9 @@ internal sealed record NetherRunBoundaryMasterMapResult
 /// <summary>
 /// Pure adapter for the exact current-client master fields. BattleBoss is raw native value 2;
 /// an exact Boss boundary exists only when its MNetherMapFloors min/max order agree.
+/// Exact BattleBoss templates placed strictly above a map's max_floor_num (e.g. Nether 2
+/// event-only trial stage id=918 at order [200, 200] with max_floor_num=30) are excluded
+/// from progression boundaries only when that map still has at least one in-range progression Boss.
 /// </summary>
 internal static class NetherRunBoundaryMasterMapper
 {
@@ -87,6 +90,8 @@ internal static class NetherRunBoundaryMasterMapper
         );
 
         var bosses = new SortedSet<int>();
+        var mapsWithInRangeBoss = new HashSet<long>();
+        var firstOutOfCapExactBossIdByMapId = new Dictionary<long, long>();
         foreach (NetherRunBoundaryFloorMasterRow? row in floors)
         {
             if (row == null
@@ -99,14 +104,32 @@ internal static class NetherRunBoundaryMasterMapper
                 || row.RawType != BattleBossRawType)
                 continue;
             if (row.MinimumOrder < 1
-                || row.MinimumOrder != row.MaximumOrder
-                || row.MaximumOrder > mapMaxFloorLevel)
+                || row.MinimumOrder != row.MaximumOrder)
             {
                 return Failure(
                     "non-exact-authoritative-boss-order:" + row.FloorMasterId
                 );
             }
-            bosses.Add(row.MaximumOrder);
+            if (row.MaximumOrder > mapMaxFloorLevel)
+            {
+                if (!firstOutOfCapExactBossIdByMapId.ContainsKey(row.MapId))
+                    firstOutOfCapExactBossIdByMapId[row.MapId] = row.FloorMasterId;
+                continue;
+            }
+            mapsWithInRangeBoss.Add(row.MapId);
+            if (row.MaximumOrder <= currentMap.MaxFloorLevel)
+                bosses.Add(row.MaximumOrder);
+        }
+
+        foreach (NetherRunBoundaryMapMasterRow map in netherMaps)
+        {
+            if (!mapsWithInRangeBoss.Contains(map.MapId)
+                && firstOutOfCapExactBossIdByMapId.TryGetValue(map.MapId, out long outOfCapBossId))
+            {
+                return Failure(
+                    "non-exact-authoritative-boss-order:" + outOfCapBossId
+                );
+            }
         }
 
         if (bosses.Count == 0)

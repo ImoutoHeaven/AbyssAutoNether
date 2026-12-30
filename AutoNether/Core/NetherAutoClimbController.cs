@@ -351,13 +351,22 @@ internal static class NetherAutoClimbController
             return;
         if (!captured.IsSuccess)
         {
-            State.Toggle(isInNether: false);
-            LogTransition("OFF snapshot-before-enable-failed:" + captured.Detail);
+            NetherPauseReason rejectionReason = ClassifyPreEnableSnapshotFailure(captured.Detail);
+            string rejectionDetail = string.IsNullOrEmpty(captured.Detail)
+                ? "snapshot-before-enable-failed"
+                : "snapshot-before-enable-failed:" + captured.Detail;
+            if (rejectionReason == NetherPauseReason.NotInNether)
+                State.Toggle(isInNether: false);
+            else
+                State.RejectEnableBeforeSnapshot(rejectionReason, rejectionDetail);
+            LogTransition("OFF " + rejectionDetail);
             LogDiagnostic(
                 "toggle-result",
                 new("outcome", "rejected"),
                 new("reason", "snapshot-before-enable-failed"),
                 new("detail", captured.Detail),
+                new("pauseReason", State.PauseReason.ToString()),
+                new("pauseDetail", State.PauseDetail),
                 new("phase", State.Phase.ToString())
             );
             return;
@@ -410,6 +419,39 @@ internal static class NetherAutoClimbController
             new("shopMode", settings.ShopMode.ToString()),
             new("detailedLogging", settings.DetailedLogging.ToString())
         );
+    }
+
+    private static NetherPauseReason ClassifyPreEnableSnapshotFailure(string? detail)
+    {
+        if (string.IsNullOrEmpty(detail))
+            return NetherPauseReason.UnknownStatus;
+        if (string.Equals(detail, "not-in-nether", StringComparison.Ordinal))
+            return NetherPauseReason.NotInNether;
+        if (detail.StartsWith("run-boundary-master:", StringComparison.Ordinal)
+            || detail.StartsWith("transition-master:", StringComparison.Ordinal)
+            || detail.Contains("master-data", StringComparison.Ordinal)
+            || detail.Contains("nether-master-cache", StringComparison.Ordinal)
+            || detail.StartsWith("missing-transition-datastore-or-master", StringComparison.Ordinal)
+            || detail.StartsWith("missing-m-nether-code:", StringComparison.Ordinal)
+            || detail.StartsWith("missing-m-item:", StringComparison.Ordinal)
+            || detail.StartsWith("invalid-m-item-type:", StringComparison.Ordinal)
+            || detail.StartsWith("current-runtime-node-master-mismatch:", StringComparison.Ordinal))
+        {
+            return NetherPauseReason.UnknownMasterData;
+        }
+        if (detail.StartsWith("missing-floor-selection-", StringComparison.Ordinal)
+            || detail.StartsWith("missing-user-data", StringComparison.Ordinal)
+            || detail.StartsWith("missing-nether-data-store", StringComparison.Ordinal)
+            || detail.StartsWith("missing-nether-model-member", StringComparison.Ordinal)
+            || detail.StartsWith("missing-nether-party-model", StringComparison.Ordinal)
+            || detail.StartsWith("missing-nether-character-member", StringComparison.Ordinal)
+            || detail.StartsWith("missing-map-floor-model-list", StringComparison.Ordinal)
+            || detail.StartsWith("missing-floor-model-member", StringComparison.Ordinal)
+            || detail.StartsWith("missing-runtime-floor-node-identity", StringComparison.Ordinal))
+        {
+            return NetherPauseReason.BindingUnavailable;
+        }
+        return NetherPauseReason.UnknownStatus;
     }
 
     private static bool TryCaptureEnableBoundary(out NetherRuntimeSnapshotResult captured)

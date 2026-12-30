@@ -19,6 +19,72 @@ public sealed class NetherControllerRuntimeCollection
 public class NetherAutoClimbControllerEndToEndTests
 {
     [Theory]
+    [InlineData(
+        "run-boundary-master:non-exact-authoritative-boss-order:910",
+        (int)NetherPauseReason.UnknownMasterData,
+        "snapshot-before-enable-failed:run-boundary-master:non-exact-authoritative-boss-order:910"
+    )]
+    [InlineData(
+        "missing-nether-master-cache",
+        (int)NetherPauseReason.UnknownMasterData,
+        "snapshot-before-enable-failed:missing-nether-master-cache"
+    )]
+    [InlineData(
+        "empty-nether-master-cache",
+        (int)NetherPauseReason.UnknownMasterData,
+        "snapshot-before-enable-failed:empty-nether-master-cache"
+    )]
+    [InlineData(
+        "missing-floor-selection-nether-model",
+        (int)NetherPauseReason.BindingUnavailable,
+        "snapshot-before-enable-failed:missing-floor-selection-nether-model"
+    )]
+    [InlineData(
+        "unexpected-runtime-error",
+        (int)NetherPauseReason.UnknownStatus,
+        "snapshot-before-enable-failed:unexpected-runtime-error"
+    )]
+    [InlineData(
+        "not-in-nether",
+        (int)NetherPauseReason.NotInNether,
+        "not-in-nether"
+    )]
+    public void Production_controller_preserves_pre_enable_snapshot_rejection_reason_instead_of_not_in_nether(
+        string failureDetail,
+        int expectedReason,
+        string expectedDetail
+    )
+    {
+        var bridge = new ScriptedRuntimeBridge
+        {
+            SnapshotFailureDetail = failureDetail,
+        };
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(
+            new RecordingLeaseDriver(),
+            retryIntervalUpdates: 1
+        );
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(
+            bridge,
+            lifecycle
+        );
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.Toggle();
+
+            Assert.False(NetherAutoClimbController.IsEnabled);
+            Assert.Equal(NetherAutoClimbPhase.Disabled, NetherAutoClimbController.Phase);
+            Assert.Equal((NetherPauseReason)expectedReason, NetherAutoClimbController.PauseReason);
+            Assert.Equal(expectedDetail, NetherAutoClimbController.PauseDetail);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Theory]
     [InlineData((int)NetherStrategyMode.Research, 95, 80, 60)]
     [InlineData((int)NetherStrategyMode.Research, 95, 20, 20)]
     [InlineData((int)NetherStrategyMode.Research, 95, 0, 0)]
@@ -6930,7 +6996,11 @@ public class NetherAutoClimbControllerEndToEndTests
         }
 
         public NetherRuntimeSnapshotResult TryCaptureSnapshot() =>
-            NetherRuntimeSnapshotResult.Success(CaptureSnapshotWithCurrentNode());
+            string.IsNullOrEmpty(SnapshotFailureDetail)
+                ? NetherRuntimeSnapshotResult.Success(CaptureSnapshotWithCurrentNode())
+                : NetherRuntimeSnapshotResult.Failure(SnapshotFailureDetail);
+
+        public string? SnapshotFailureDetail { get; set; }
 
         private NetherSnapshot CaptureSnapshotWithCurrentNode()
         {

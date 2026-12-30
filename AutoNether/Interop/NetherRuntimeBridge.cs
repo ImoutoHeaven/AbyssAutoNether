@@ -1567,8 +1567,14 @@ internal sealed partial class NetherRuntimeBridge : NetherOwnedPopupStageBridgeA
             if (!captureFloorRouteEvidence)
             {
                 MNetherMapFloors[]? nativeMapFloors = masterDataStore.GetCache<MNetherMapFloors>();
+                int maxFloorLevel = snapshot.MasterMaxFloorLevel;
                 NetherCodePolicyBossFloorRow[]? mapBossFloorRows = nativeMapFloors?
-                    .Where(row => row != null && row.type == (int)NetherFloorNodeType.Boss)
+                    .Where(row => row != null
+                        && row.type == (int)NetherFloorNodeType.Boss
+                        && (snapshot.MapId <= 0 || row.m_nether_map_id == snapshot.MapId)
+                        && row.min_order >= 1
+                        && row.min_order == row.max_order
+                        && (maxFloorLevel <= 0 || row.max_order <= maxFloorLevel))
                     .Select(row => new NetherCodePolicyBossFloorRow(
                         row.m_nether_map_id,
                         row.id,

@@ -166,7 +166,10 @@ internal static class NetherCodePolicyRouteEvidenceMapper
 
         NetherCodePolicyBossFloorRow[] mapBossRows = mapFloorRows
             .Where(row => row.FloorMasterId > 0
-                && (snapshot.MapId <= 0 || row.MapId == snapshot.MapId))
+                && row.FloorLevel >= 1
+                && (snapshot.MapId <= 0 || row.MapId == snapshot.MapId)
+                && (snapshot.MasterMaxFloorLevel <= 0
+                    || row.FloorLevel <= snapshot.MasterMaxFloorLevel))
             .ToArray();
         if (mapBossRows.Length == 0)
             return Array.Empty<long>();
