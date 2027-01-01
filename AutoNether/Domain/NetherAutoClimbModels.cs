@@ -611,6 +611,7 @@ internal sealed record NetherAutoClimbSettings
     /// Code. The default remains false.
     /// </summary>
     public bool EquipmentRecoveryCodeTransformEnabled { get; init; }
+    public bool MonthlyCodeCollectionEnabled { get; init; }
     public bool DetailedLogging { get; init; } = true;
     public int Nether2MaxDepth { get; init; } = 30;
     public int Nether2DifficultyLevel { get; init; } = 0;

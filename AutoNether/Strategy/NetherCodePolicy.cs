@@ -91,6 +91,7 @@ internal sealed record NetherCodePolicyEvidence
     public int ProjectedMaximumErosion { get; init; }
     public bool RecoverableToFiftySeventyBand { get; init; }
     public NetherRunKind RunKind { get; init; } = NetherRunKind.Nether1;
+    public NetherMonthlyCodeCollectionSnapshot? MonthlyCodeCollection { get; init; }
 }
 
 internal readonly record struct NetherRuntimeCodePolicyEvidenceResult(
@@ -213,6 +214,21 @@ internal sealed class NetherCodePolicy
             && (portfolio.IsPendingHappeningOffer || uniqueCandidates.All(candidate => candidate.IsHappening)))
         {
             return DecideLeastHarmfulHappening(portfolio, uniqueCandidates, settings, evidence, lane);
+        }
+
+        if (settings.StrategyMode == NetherStrategyMode.Equipment
+            && settings.MonthlyCodeCollectionEnabled
+            && evidence.MonthlyCodeCollection != null)
+        {
+            NetherCodeDecision? monthlyDecision = NetherMonthlyCodeCollectionPolicy.TryDecide(
+                portfolio,
+                uniqueCandidates,
+                settings,
+                evidence,
+                lane
+            );
+            if (monthlyDecision != null)
+                return monthlyDecision;
         }
 
         if (settings.StrategyMode == NetherStrategyMode.Research)
@@ -433,6 +449,8 @@ internal sealed class NetherCodePolicy
 
     private static NetherCodeDecisionTier ResolveDecisionTier(string detail)
     {
+        if (detail.Contains("monthly-collection;", StringComparison.Ordinal))
+            return NetherCodeDecisionTier.MonthlyCodeCollection;
         if (detail.Contains("native-retained-portfolio", StringComparison.Ordinal))
             return NetherCodeDecisionTier.RetainedPortfolioStrictImprovement;
         if (detail.Contains("same-family-strict-combat-swap", StringComparison.Ordinal))
@@ -1436,7 +1454,7 @@ internal sealed class NetherCodePolicy
             && recipients.All(member => CrestOf(member) == requiredCrest);
     }
 
-    private static NetherCodeFamily Opposing(NetherCodeFamily family) => family switch
+    internal static NetherCodeFamily Opposing(NetherCodeFamily family) => family switch
     {
         NetherCodeFamily.Rush => NetherCodeFamily.Impact,
         NetherCodeFamily.Impact => NetherCodeFamily.Rush,
@@ -1468,7 +1486,7 @@ internal sealed class NetherCodePolicy
         return TryGetNativeDisplayPower(candidate, out _);
     }
 
-    private static bool TryGetNativeDisplayPower(
+    internal static bool TryGetNativeDisplayPower(
         NetherCodeCandidate code,
         out long power
     ) => TryGetNativeDisplayPower(
@@ -1478,7 +1496,7 @@ internal sealed class NetherCodePolicy
         out power
     );
 
-    private static bool TryGetNativeDisplayPower(
+    internal static bool TryGetNativeDisplayPower(
         NetherCodeState code,
         out long power
     ) => TryGetNativeDisplayPower(
@@ -1665,7 +1683,7 @@ internal sealed class NetherCodePolicy
         .GroupBy(code => code.CodeId)
         .Select(group => group.First());
 
-    private static bool TryGetIncompatibleThresholdFamily(
+    internal static bool TryGetIncompatibleThresholdFamily(
         IReadOnlyList<NetherCodeState> codes,
         IReadOnlyList<NetherStrategyPartyMember>? party,
         NetherRunKind runKind,
@@ -1721,7 +1739,7 @@ internal sealed class NetherCodePolicy
     }
 
     // Nether1 is the default enum value; prefer whichever source explicitly carries Nether2.
-    private static NetherRunKind ResolveRunKind(
+    internal static NetherRunKind ResolveRunKind(
         NetherCodePortfolio portfolio,
         NetherCodePolicyEvidence evidence
     ) => portfolio.RunKind != NetherRunKind.Nether1
@@ -1780,16 +1798,16 @@ internal sealed class NetherCodePolicy
         return true;
     }
 
-    private static NetherCrestIdentity CrestForFamily(NetherCodeFamily family) => family switch
+    internal static NetherCrestIdentity CrestForFamily(NetherCodeFamily family) => family switch
     {
         NetherCodeFamily.Rush => NetherCrestIdentity.Passion,
         NetherCodeFamily.Impact => NetherCrestIdentity.Impact,
         _ => NetherCrestIdentity.Unknown,
     };
 
-    private static NetherCrestIdentity CrestOf(NetherStrategyPartyMember member) => member.Crest;
+    internal static NetherCrestIdentity CrestOf(NetherStrategyPartyMember member) => member.Crest;
 
-    private static NetherPartyPosition PartyPositionOf(NetherStrategyPartyMember member) =>
+    internal static NetherPartyPosition PartyPositionOf(NetherStrategyPartyMember member) =>
         member.PartyPosition;
 
     internal static IReadOnlyList<long> GetReplaceableCodeIds(IReadOnlyList<NetherCodeState> codes)
@@ -1932,14 +1950,14 @@ internal sealed class NetherCodePolicy
         return currentLevel < maxLevel;
     }
 
-    private static bool AllowsNether2HighErosionRisk(
+    internal static bool AllowsNether2HighErosionRisk(
         NetherCodePortfolio portfolio,
         NetherAutoClimbSettings settings,
         NetherCodePolicyEvidence evidence
     ) => (portfolio.RunKind == NetherRunKind.Nether2 || evidence.RunKind == NetherRunKind.Nether2)
         && settings.Nether2MaxErosionLimit >= 100;
 
-    private static bool IsConditionalRiskAllowed(
+    internal static bool IsConditionalRiskAllowed(
         NetherCodePortfolio portfolio,
         NetherAutoClimbSettings settings,
         NetherCodePolicyEvidence evidence
@@ -1952,7 +1970,7 @@ internal sealed class NetherCodePolicy
         return evidence.ProjectedMaximumErosion <= 70 && evidence.RecoverableToFiftySeventyBand;
     }
 
-    private static IReadOnlyList<NetherCodeState> ApplyDecision(
+    internal static IReadOnlyList<NetherCodeState> ApplyDecision(
         IReadOnlyList<NetherCodeState> current,
         NetherCodeCandidate candidate,
         long removeCodeId

@@ -270,6 +270,7 @@ internal enum NetherCodeDecisionTier
     ResearchCapacityReplacement,
     ResearchStrictCombatSwap,
     ThresholdRepair,
+    MonthlyCodeCollection,
 }
 
 internal readonly record struct NetherCodeCandidateAudit(
