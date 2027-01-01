@@ -1789,14 +1789,13 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             .OrderBy(character => character.CharacterId)
             .ToArray();
         int[] postEventActiveHp = new int[activeCharacters.Length];
-        bool anyPostEventDead = activeCharacters.Length == 0;
+        bool anyLivingActive = activeCharacters.Any(character => character.HpPermille > 0);
+        bool anyPostEventDead = activeCharacters.Length == 0 || !anyLivingActive;
         for (int i = 0; i < activeCharacters.Length; i++)
         {
             int updatedHp = Math.Clamp(activeCharacters[i].HpPermille + decision.HpDelta, 0, 1000);
             postEventActiveHp[i] = updatedHp;
-            if (settings.MinimumCharacterHpPermille == 0
-                ? (activeCharacters[i].HpPermille > 0 && updatedHp <= 0)
-                : updatedHp <= 0)
+            if (DoesHpDeltaFailSafety(activeCharacters[i].HpPermille, updatedHp, settings.MinimumCharacterHpPermille))
                 anyPostEventDead = true;
         }
         if (anyPostEventDead)
@@ -2004,20 +2003,30 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
                     character.IsActive && checked(character.HpPermille + hpDelta) > 0
                 );
             }
+            bool anyLivingActive = false;
             foreach (NetherCharacterState character in snapshot.Characters)
             {
-                if (character.IsActive
-                    && (minimumHpPermille > 0 || character.HpPermille > 0)
-                    && checked(character.HpPermille + hpDelta) <= 0)
+                if (!character.IsActive)
+                    continue;
+                if (character.HpPermille > 0)
+                    anyLivingActive = true;
+                int updatedHp = checked(character.HpPermille + hpDelta);
+                if (DoesHpDeltaFailSafety(character.HpPermille, updatedHp, minimumHpPermille))
                     return false;
             }
-            return true;
+            return anyLivingActive;
         }
         catch (OverflowException)
         {
             return false;
         }
     }
+
+    private static bool DoesHpDeltaFailSafety(
+        int currentHpPermille,
+        int updatedHpPermille,
+        int minimumHpPermille
+    ) => (minimumHpPermille > 0 || currentHpPermille > 0) && updatedHpPermille <= 0;
 
     private static void CaptureMoreSpecificRejection(
         NetherEventDecision decision,

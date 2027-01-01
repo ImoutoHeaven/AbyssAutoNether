@@ -141,7 +141,7 @@ internal sealed class NetherRouteHorizonSafetyPolicy
         int erosion = input.CurrentErosion;
         int peak = erosion;
         var hp = input.ActiveCharacterHpPermille.ToArray();
-        int minimumHp = hp.Min();
+        int minimumHp = hp.Where(value => value > 0).DefaultIfEmpty(0).Min();
         var audits = new List<NetherRouteHorizonStepAudit>(input.Steps.Count);
         var recoveryIndexes = new List<int>();
         int lastHighIndex = erosion >= RiskOperatingMaximum ? -1 : int.MinValue;

@@ -494,6 +494,104 @@ public sealed class NetherSoftSafetyFallbackTests
         Assert.Equal(NetherRouteSafetyFallbackKind.None, plan.Route.SafetyFallback);
     }
 
+    [Fact]
+    public void AllDeadParty_IsRejectedByInteractivePreEntryAndHorizonPolicy_EvenWhenMinHpIsZero()
+    {
+        var settings = new NetherAutoClimbSettings { MinimumCharacterHpPermille = 0, Nether2MaxErosionLimit = 999 };
+        NetherFloorEventMasterRow[] eventRows = [new(100, 2, 1, 1001, 0, 0, 0) { Type = 1 }];
+        NetherFloorEventPartMasterRow[] partRows = [new(1001, 1, -100, 0, 0, 0, 0, 0, 0, 0)];
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Event,
+            2,
+            [new NetherFloorMasterBoundsRow(2, 0, 10000000)],
+            eventRows,
+            partRows,
+            20,
+            new[] { 0, 0 },
+            0,
+            0,
+            settings
+        )
+        {
+            FloorNodeId = 2,
+            RunKind = NetherRunKind.Nether2,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+        };
+        NetherInteractiveFloorPreEntrySafetyResult preEntryResult =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.False(preEntryResult.IsSafe);
+
+        var horizonPolicy = new NetherRouteHorizonSafetyPolicy();
+        NetherRouteHorizonSafetyEvaluation horizonResult = horizonPolicy.Evaluate(
+            new NetherRouteHorizonSafetyInput(
+                CurrentErosion: 20,
+                ActiveCharacterHpPermille: [0, 0],
+                Steps:
+                [
+                    new NetherRouteHorizonStep(
+                        NodeId: 2,
+                        NodeType: NetherFloorNodeType.Boss,
+                        BaseErosionDelta: 5,
+                        HpDeltaPermille: null,
+                        ErosionModifiers: Array.Empty<NetherErosionModifier>()
+                    )
+                    {
+                        IsTerminalBoss = true,
+                        MinimumCombatEntryHpPermille = 0,
+                    },
+                ],
+                SoftErosionLimit: 999,
+                HardErosionLimit: 1000
+            )
+            {
+                IsVisibleHorizonComplete = true,
+                RunKind = NetherRunKind.Nether2,
+            }
+        );
+        Assert.False(horizonResult.IsEligible);
+        Assert.Equal("invalid-route-horizon-active-hp", horizonResult.RejectionDetail);
+    }
+
+    [Fact]
+    public void HorizonPolicy_WithOneDeadAndOneLivingMember_TracksLivingMinimumHp()
+    {
+        var horizonPolicy = new NetherRouteHorizonSafetyPolicy();
+        NetherRouteHorizonSafetyEvaluation eval = horizonPolicy.Evaluate(
+            new NetherRouteHorizonSafetyInput(
+                CurrentErosion: 20,
+                ActiveCharacterHpPermille: [0, 600],
+                Steps:
+                [
+                    new NetherRouteHorizonStep(
+                        NodeId: 2,
+                        NodeType: NetherFloorNodeType.Boss,
+                        BaseErosionDelta: 5,
+                        HpDeltaPermille: null,
+                        ErosionModifiers: Array.Empty<NetherErosionModifier>()
+                    )
+                    {
+                        IsTerminalBoss = true,
+                        MinimumCombatEntryHpPermille = 0,
+                    },
+                ],
+                SoftErosionLimit: 999,
+                HardErosionLimit: 1000
+            )
+            {
+                IsVisibleHorizonComplete = true,
+                RunKind = NetherRunKind.Nether2,
+            }
+        );
+
+        Assert.True(eval.IsEligible, eval.RejectionDetail);
+        Assert.Equal(600, eval.MinimumActiveCharacterHpPermille);
+    }
+
     private static NetherRuntimeInteractivePreEntryInputsResult CaptureRecoveryPreEntry(
         NetherSnapshot snapshot,
         NetherAutoClimbSettings settings,
