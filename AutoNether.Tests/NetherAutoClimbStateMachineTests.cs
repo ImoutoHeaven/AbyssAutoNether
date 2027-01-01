@@ -691,6 +691,96 @@ public class NetherAutoClimbStateMachineTests
     }
 
     [Fact]
+    public void F12_enable_from_battle_result_or_recovered_code_offer_retires_stale_pending_action_when_disabled_or_paused()
+    {
+        NetherPlannedAction staleEvent = new()
+        {
+            Kind = NetherActionKind.SelectEventOption,
+            FloorId = 728,
+            FloorLevel = 4,
+            FloorIndex = 0,
+            OptionNumber = 3,
+            ExpectedBeforeStatus = NetherSessionStatus.Wait,
+            ExpectedAfterStatus = NetherSessionStatus.Battle,
+        };
+        NetherSnapshotFingerprint wait = Fingerprint(NetherSessionStatus.Wait, 4);
+
+        var pausedMachine = new NetherAutoClimbStateMachine();
+        pausedMachine.Toggle(isInNether: true);
+        pausedMachine.ObserveStable(wait);
+        Assert.True(pausedMachine.TryBegin(staleEvent, wait));
+        pausedMachine.Pause(NetherPauseReason.NotInNether, "registered-nether-runtime-lost");
+        Assert.Equal(NetherAutoClimbPhase.Paused, pausedMachine.Phase);
+        Assert.Equal(NetherActionKind.SelectEventOption, pausedMachine.PendingAction!.Value.Kind);
+        Assert.False(pausedMachine.EnableFromBattleResult()); // Still IsEnabled=true until F12 OFF
+
+        pausedMachine.Toggle(isInNether: true); // Paused -> Disabled keeping stale pending action
+        Assert.False(pausedMachine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Disabled, pausedMachine.Phase);
+        Assert.Equal(NetherActionKind.SelectEventOption, pausedMachine.PendingAction!.Value.Kind);
+
+        Assert.True(pausedMachine.EnableFromBattleResult());
+        Assert.True(pausedMachine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.AwaitingBattleResultContinuation, pausedMachine.Phase);
+        Assert.Null(pausedMachine.PendingAction);
+        Assert.Equal(NetherPauseReason.None, pausedMachine.PauseReason);
+        Assert.Equal(string.Empty, pausedMachine.PauseDetail);
+
+        var disabledMachine = new NetherAutoClimbStateMachine();
+        disabledMachine.Toggle(isInNether: true);
+        disabledMachine.ObserveStable(wait);
+        Assert.True(disabledMachine.TryBegin(staleEvent, wait));
+        disabledMachine.Pause(NetherPauseReason.NotInNether, "registered-nether-runtime-lost");
+        disabledMachine.Toggle(isInNether: true); // Paused -> Disabled keeping stale pending action
+        Assert.Equal(NetherAutoClimbPhase.Disabled, disabledMachine.Phase);
+        Assert.Equal(NetherActionKind.SelectEventOption, disabledMachine.PendingAction!.Value.Kind);
+
+        Assert.True(disabledMachine.EnableFromRecoveredCodeOffer());
+        Assert.True(disabledMachine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Stable, disabledMachine.Phase);
+        Assert.Null(disabledMachine.PendingAction);
+        Assert.Equal(NetherPauseReason.None, disabledMachine.PauseReason);
+        Assert.Equal(string.Empty, disabledMachine.PauseDetail);
+    }
+
+    [Fact]
+    public void F12_enable_from_battle_result_or_recovered_code_offer_still_rejects_active_drain_phases()
+    {
+        NetherPlannedAction pendingEvent = new()
+        {
+            Kind = NetherActionKind.SelectEventOption,
+            FloorId = 728,
+            FloorLevel = 4,
+            FloorIndex = 0,
+            OptionNumber = 3,
+            ExpectedBeforeStatus = NetherSessionStatus.Wait,
+            ExpectedAfterStatus = NetherSessionStatus.Battle,
+        };
+        NetherSnapshotFingerprint wait = Fingerprint(NetherSessionStatus.Wait, 4);
+
+        var executing = StableMachine();
+        Assert.True(executing.TryBegin(pendingEvent, wait));
+        executing.Toggle(isInNether: true); // F12 off keeps ExecutingNativeAction drain
+        Assert.False(executing.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.ExecutingNativeAction, executing.Phase);
+        Assert.False(executing.EnableFromBattleResult());
+        Assert.False(executing.EnableFromRecoveredCodeOffer());
+        Assert.Equal(NetherAutoClimbPhase.ExecutingNativeAction, executing.Phase);
+        Assert.Equal(NetherActionKind.SelectEventOption, executing.PendingAction!.Value.Kind);
+
+        var reconciling = StableMachine();
+        Assert.True(reconciling.TryBegin(pendingEvent, wait));
+        reconciling.ObserveUnknownOutcome();
+        reconciling.Toggle(isInNether: true); // F12 off keeps Reconciling drain
+        Assert.False(reconciling.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Reconciling, reconciling.Phase);
+        Assert.False(reconciling.EnableFromBattleResult());
+        Assert.False(reconciling.EnableFromRecoveredCodeOffer());
+        Assert.Equal(NetherAutoClimbPhase.Reconciling, reconciling.Phase);
+        Assert.Equal(NetherActionKind.SelectEventOption, reconciling.PendingAction!.Value.Kind);
+    }
+
+    [Fact]
     public void F12_off_awaiting_result_scene_keeps_result_observation_and_blocks_reenable()
     {
         var machine = new NetherAutoClimbStateMachine();

@@ -531,8 +531,20 @@ internal sealed class NetherAutoClimbStateMachine
 
     private bool EnableFromForeground(NetherAutoClimbPhase phase)
     {
-        if (IsEnabled || _pendingAction != null || IsDrainPhase(Phase))
+        if (IsEnabled || IsDrainPhase(Phase))
             return false;
+
+        if (_pendingAction != null)
+        {
+            if (Phase is not (NetherAutoClimbPhase.Disabled or NetherAutoClimbPhase.Paused))
+                return false;
+
+            _pendingAction = null;
+            _preActionFingerprint = null;
+            _preActionSnapshot = null;
+            _knownNotAppliedAction = null;
+            _knownNotAppliedFingerprint = null;
+        }
 
         IsEnabled = true;
         Phase = phase;

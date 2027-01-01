@@ -613,19 +613,23 @@ internal static class NetherAutoClimbController
         if (State.PendingAction is NetherPlannedAction combatSelection
             && combatSelection.BattleProjection != null
             && (combatSelection.Kind == NetherActionKind.SelectFloor
-                    && State.Phase is (
-                        NetherAutoClimbPhase.ExecutingNativeAction
-                        or NetherAutoClimbPhase.AwaitingBattleSceneHandoff
-                    )
-                || IsEventOptionBattleAction(combatSelection)
-                    && (State.Phase == NetherAutoClimbPhase.AwaitingBattleSceneHandoff
-                        || State.Phase == NetherAutoClimbPhase.ExecutingNativeAction
-                            && BattleIngressFlow.IsActive)))
+                || IsEventOptionBattleAction(combatSelection))
+            && State.Phase is (
+                NetherAutoClimbPhase.ExecutingNativeAction
+                or NetherAutoClimbPhase.AwaitingBattleSceneHandoff
+            ))
         {
             if (State.Phase == NetherAutoClimbPhase.ExecutingNativeAction)
-                PollFloorParentNativeAction();
+            {
+                if (combatSelection.Kind == NetherActionKind.SelectFloor)
+                    PollFloorParentNativeAction();
+                else
+                    PollPendingNativeAction();
+            }
             else
+            {
                 ObserveBattleIngress();
+            }
             return;
         }
 
@@ -935,6 +939,19 @@ internal static class NetherAutoClimbController
                         NetherPauseReason.ResultLifecycleFault,
                         "finish-parent-terminal-unproven:" + native.Detail
                     );
+                    return;
+                }
+                if (State.PendingAction is NetherPlannedAction pendingCanceledBattleEvent
+                    && IsEventOptionBattleAction(pendingCanceledBattleEvent)
+                    && pendingCanceledBattleEvent.BattleProjection != null
+                    && string.Equals(
+                        native.Detail,
+                        "floor-event-sequence-terminal-unverified:Canceled",
+                        StringComparison.Ordinal
+                    )
+                    && !_bridge.HasRegisteredFloorSelection)
+                {
+                    TryBeginBattleSceneHandoff(pendingCanceledBattleEvent, native.Detail);
                     return;
                 }
                 State.ObserveUnknownOutcome();

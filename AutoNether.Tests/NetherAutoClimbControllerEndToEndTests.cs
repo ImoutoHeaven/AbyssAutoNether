@@ -6379,6 +6379,222 @@ public class NetherAutoClimbControllerEndToEndTests
     }
 
     [Fact]
+    public void Production_controller_hands_off_standalone_event_option_battle_when_floor_selection_unregisters_before_start_quest()
+    {
+        NetherSnapshot waitSnapshot = new ScriptedRuntimeBridge().WaitForInteractivePopup with
+        {
+            CurrentFloorId = 2,
+            CurrentNodeId = 2,
+            FloorLevel = 2,
+            FloorIndex = 2,
+            NetherGold = 10,
+            TreasureKeyCount = 1,
+            ErosionPoint = 0,
+            MaxErosionPoint = 0,
+            CodeHash = "nether-codes:none",
+            MapHash = "standalone-event-battle-handoff",
+        };
+        NetherSnapshot battleEntered = waitSnapshot with
+        {
+            Status = NetherSessionStatus.Battle,
+            MapHash = "standalone-event-battle-handoff-active",
+        };
+        NetherSnapshot settled = waitSnapshot with
+        {
+            Status = NetherSessionStatus.Play,
+            ErosionPoint = 5,
+            MaxErosionPoint = 5,
+            MapHash = "standalone-event-battle-handoff-settled",
+        };
+        NetherEffect[] effects =
+        [
+            new NetherEffect(NetherEffectKind.Battle, 793),
+        ];
+        var battleEvidence = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var commitment = new NetherEventCommitment(704, 7041, 3, effects, 0, 0)
+        {
+            FloorId = 2,
+            NodeId = 2,
+            Battle = battleEvidence,
+            ProjectedNetherGold = 10,
+            ProjectedTreasureKeys = 1,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = waitSnapshot,
+            FloorSelectionDispatchSnapshot = battleEntered,
+            BattleSettlementSnapshotOverride = settled,
+            EventNativeTerminalOverride = NetherNativeActionResult.Started("awaiting-native-floor-event-sequence-state-machine"),
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+            ActivePopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.None,
+                HasRecoveredFloorEventTaskEvidence = true,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 2,
+                NodeId = 2,
+                ExpectedEventCommitment = commitment,
+                Options = new[]
+                {
+                    new NetherEventOption(3, effects)
+                    {
+                        EventId = 704,
+                        EventPartId = 7041,
+                        FloorId = 2,
+                        NodeId = 2,
+                        RequiresExactBinding = true,
+                        BattleEvidence = battleEvidence,
+                        ProjectedErosion = 0,
+                        ProjectedHpDelta = 0,
+                        ProjectedNetherGold = 10,
+                        ProjectedTreasureKeys = 1,
+                    },
+                },
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectEventOption(MiniBossBattle) -> ExecutingNativeAction
+            Assert.Equal(new[] { NetherActionKind.SelectEventOption }, bridge.Invocations.Take(1));
+            Assert.Equal(NetherAutoClimbPhase.ExecutingNativeAction, NetherAutoClimbController.Phase);
+            Assert.True(bridge.BattleStartExpectCount >= 1);
+
+            // Simulate live race: FloorSelection unregisters while still in ExecutingNativeAction
+            // and before BattleIngressFlow.IsActive becomes true.
+            bridge.HasRegisteredFloorSelection = false;
+            bridge.ActivePopup = null;
+            NetherAutoClimbController.OnNetherFloorSelectionTerminated();
+            NetherAutoClimbController.Update(); // Must NOT FailClosed(NotInNether)
+            Assert.Equal(NetherPauseReason.None, NetherAutoClimbController.PauseReason);
+            Assert.Equal(NetherAutoClimbPhase.ExecutingNativeAction, NetherAutoClimbController.Phase);
+
+            // Simulate recovered floor-event sequence canceling during battle scene teardown.
+            bridge.EventNativeTerminalOverride = NetherNativeActionResult.UnknownOutcome(
+                "floor-event-sequence-terminal-unverified:Canceled"
+            );
+            NetherAutoClimbController.Update(); // Transitions to AwaitingBattleSceneHandoff
+            Assert.Equal(NetherPauseReason.None, NetherAutoClimbController.PauseReason);
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattleSceneHandoff, NetherAutoClimbController.Phase);
+
+            // Complete StartQuestAsync / battle entry / settlement.
+            bridge.EventNativeTerminalOverride = null;
+            bridge.CurrentSnapshot = battleEntered;
+            Pump(6);
+            Assert.True(
+                NetherAutoClimbController.PauseReason == NetherPauseReason.None,
+                NetherAutoClimbController.PauseReason + ":" + NetherAutoClimbController.PauseDetail
+            );
+            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherSessionStatus.Play, bridge.CurrentSnapshot.Status);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
+    public void Production_controller_resumes_on_battle_result_and_recovered_code_offer_after_pause_leaves_pending_event_option()
+    {
+        NetherSnapshot waitSnapshot = new ScriptedRuntimeBridge().WaitForInteractivePopup with
+        {
+            CurrentFloorId = 728,
+            CurrentNodeId = 728,
+            FloorLevel = 4,
+            FloorIndex = 0,
+            MapHash = "resume-after-pause-pending-event",
+        };
+        NetherEffect[] effects =
+        [
+            new NetherEffect(NetherEffectKind.Battle, 793),
+        ];
+        var battleEvidence = new NetherEventBattleEvidence(312, 174, 3, 1000, NetherEventBattleTier.MiniBoss)
+        {
+            MapFloorMasterId = 793,
+        };
+        var commitment = new NetherEventCommitment(704, 7041, 3, effects, 0, 0)
+        {
+            FloorId = 728,
+            NodeId = 728,
+            Battle = battleEvidence,
+        };
+        var bridge = new ScriptedRuntimeBridge
+        {
+            CurrentSnapshot = waitSnapshot,
+            EventNativeTerminalOverride = NetherNativeActionResult.BindingUnavailable("simulated-nonterminal-pause"),
+            ActivePopup = new NetherRuntimePopupContext
+            {
+                Kind = NetherRuntimePopupKind.Event,
+                OwnerAction = NetherActionKind.None,
+                HasRecoveredFloorEventTaskEvidence = true,
+                RawFloorType = (int)NetherFloorNodeType.Event,
+                FloorId = 728,
+                NodeId = 728,
+                ExpectedEventCommitment = commitment,
+                Options = new[]
+                {
+                    new NetherEventOption(3, effects)
+                    {
+                        EventId = 704,
+                        EventPartId = 7041,
+                        FloorId = 728,
+                        NodeId = 728,
+                        RequiresExactBinding = true,
+                        BattleEvidence = battleEvidence,
+                    },
+                },
+            },
+        };
+        var lease = new RecordingLeaseDriver();
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(lease, retryIntervalUpdates: 1);
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(bridge, lifecycle);
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.OnBattleSettingsAccessorRegistered();
+            NetherAutoClimbController.Toggle();
+
+            NetherAutoClimbController.Update(); // SelectEventOption
+            NetherAutoClimbController.Update(); // FailClosed(BindingUnavailable) leaving PendingAction=SelectEventOption
+            Assert.Equal(NetherAutoClimbPhase.Paused, NetherAutoClimbController.Phase);
+
+            // F12 OFF: Paused -> Disabled (still holds stale PendingAction=SelectEventOption)
+            NetherAutoClimbController.Toggle();
+            Assert.Equal(NetherAutoClimbPhase.Disabled, NetherAutoClimbController.Phase);
+
+            // F12 ON while on proven BattleResult / CodeOffer screen
+            bridge.HasRegisteredFloorSelection = false;
+            bridge.HasObservedNetherBattleResult = true;
+            bridge.HasRecoveredCodeOffer = true;
+            NetherAutoClimbController.Toggle();
+            Assert.Equal(NetherAutoClimbPhase.AwaitingBattleResultContinuation, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherPauseReason.None, NetherAutoClimbController.PauseReason);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
     public void Production_controller_fails_closed_when_event_battle_popup_lacks_battle_evidence()
     {
         NetherSnapshot waitSnapshot = new ScriptedRuntimeBridge().WaitForInteractivePopup with
@@ -7732,6 +7948,8 @@ public class NetherAutoClimbControllerEndToEndTests
             }
         }
 
+        public NetherNativeActionResult? EventNativeTerminalOverride { get; set; }
+
         public NetherNativeActionResult PollNativeFlow()
         {
             if (_finishNativePending)
@@ -7744,6 +7962,12 @@ public class NetherAutoClimbControllerEndToEndTests
             }
             if (!_eventNativePending)
                 return NetherNativeActionResult.Started("no-direct-native-terminal-yet");
+            if (EventNativeTerminalOverride is NetherNativeActionResult overrideResult)
+            {
+                if (overrideResult.Kind != NetherNativeActionResultKind.Started)
+                    _eventNativePending = false;
+                return overrideResult;
+            }
             if (EventOptionOpensRecoveredCodeOffer && HasRecoveredCodeOffer)
                 return NetherNativeActionResult.Started("awaiting-native-floor-event-sequence-state-machine");
             _eventNativePending = false;
