@@ -69,6 +69,11 @@ internal sealed record NetherRouteSafetyContext
     /// </summary>
     public bool AllowLegacyComparatorCompatibility { get; init; }
     /// <summary>
+    /// Set by the coordinator during HP-soft-fallback passes so routes with higher projected active
+    /// HP (and Recovery paths) are preferred ahead of semantic value and erosion tie-breaks.
+    /// </summary>
+    public bool PreferHigherActiveHp { get; init; }
+    /// <summary>
     /// Exact visible rank-five Treasure nodes proven on a current branch. The planner only treats
     /// an objective as reachable when the selected candidate's already-safe horizon contains it;
     /// this prevents an alternate branch's Treasure from creating a global priority.
@@ -209,10 +214,23 @@ internal sealed record NetherRoutePlan
     public NetherRouteSelectionEvidence? SelectionEvidence { get; init; }
     public IReadOnlyDictionary<long, NetherRouteHorizonSafetyEvaluation> OptimalHorizonByFloorId { get; init; } =
         new Dictionary<long, NetherRouteHorizonSafetyEvaluation>();
-    public bool UsedHpFallback { get; init; }
-    public bool UsedNether2ErosionFallback { get; init; }
-    public string SafetyFallbackDetail { get; init; } = string.Empty;
+    public NetherRouteSafetyFallbackKind SafetyFallback { get; init; }
+    public bool UsedHpFallback => SafetyFallback.HasFlag(NetherRouteSafetyFallbackKind.HpSoftFallback);
+    public bool UsedNether2ErosionFallback => SafetyFallback.HasFlag(NetherRouteSafetyFallbackKind.Nether2ErosionSoftFallback);
+    public string SafetyFallbackDetail => FormatSafetyFallback(SafetyFallback);
     public bool HasSelection => SelectedNode != null;
+
+    private static string FormatSafetyFallback(NetherRouteSafetyFallbackKind kind)
+    {
+        if (kind == NetherRouteSafetyFallbackKind.None)
+            return string.Empty;
+        var parts = new List<string>(2);
+        if (kind.HasFlag(NetherRouteSafetyFallbackKind.HpSoftFallback))
+            parts.Add("hp-soft-fallback");
+        if (kind.HasFlag(NetherRouteSafetyFallbackKind.Nether2ErosionSoftFallback))
+            parts.Add("nether2-erosion-soft-fallback");
+        return string.Join(";", parts);
+    }
 }
 
 internal sealed class NetherRoutePlanner
@@ -1012,6 +1030,36 @@ internal sealed class NetherRoutePlanner
                     return objective;
                 }
             }
+            if (context.PreferHigherActiveHp)
+            {
+                if (context.RunKind == NetherRunKind.Nether2
+                    && right.Horizon?.HappeningCrossings is int rightHpCrossings
+                    && left.Horizon?.HappeningCrossings is int leftHpCrossings)
+                {
+                    int crossingsDuringHpFallback = rightHpCrossings.CompareTo(leftHpCrossings);
+                    if (crossingsDuringHpFallback != 0)
+                    {
+                        rationale = "happening-crossings";
+                        return crossingsDuringHpFallback;
+                    }
+                }
+                int fallbackHp = left.Horizon?.MinimumActiveCharacterHpPermille is int leftFallbackHp
+                    && right.Horizon?.MinimumActiveCharacterHpPermille is int rightFallbackHp
+                        ? leftFallbackHp.CompareTo(rightFallbackHp)
+                        : 0;
+                if (fallbackHp != 0)
+                {
+                    rationale = "active-hp";
+                    return fallbackHp;
+                }
+                int recoveryPref = IsRecoverySeekingCandidate(left)
+                    .CompareTo(IsRecoverySeekingCandidate(right));
+                if (recoveryPref != 0)
+                {
+                    rationale = "recovery-seeking";
+                    return recoveryPref;
+                }
+            }
             bool avoidTreasure = context.StrategySettings?.EffectiveTreasureMode(context.RunKind)
                 == NetherTreasureMode.Avoid;
             int semantic = leftVector.CompareTo(rightVector, researchIncomplete, avoidTreasure);
@@ -1141,6 +1189,11 @@ internal sealed class NetherRoutePlanner
         rationale = "coordinates";
         return CompareCoordinates(left.Node, right.Node);
     }
+
+    private static bool IsRecoverySeekingCandidate(Candidate candidate) =>
+        candidate.Node.NodeType == NetherFloorNodeType.Recovery
+        || candidate.ProjectedHpDelta > 0
+        || (candidate.Horizon?.HasConfirmedRecoveryToOperatingBand ?? false);
 
     private static int CompareCoordinates(NetherFloorNode left, NetherFloorNode right)
     {

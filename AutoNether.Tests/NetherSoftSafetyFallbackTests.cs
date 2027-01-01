@@ -309,6 +309,239 @@ public sealed class NetherSoftSafetyFallbackTests
         Assert.Contains("happening-offer;least-harmful-selection", decision.Detail, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void HpFallback_PrefersRecoveryPathOverLowerErosionBattle()
+    {
+        NetherFloorNode start = Floor(1, 20, NetherFloorNodeType.Battle);
+        NetherFloorNode battle = Floor(2, 21, NetherFloorNodeType.Battle, index: 0, previous: [1L]);
+        NetherFloorNode recovery = Floor(3, 21, NetherFloorNodeType.Recovery, index: 1, previous: [1L]);
+        NetherFloorNode boss = Floor(4, 30, NetherFloorNodeType.Boss, index: 0, previous: [2L, 3L]);
+        NetherSnapshot snapshot = CreateSnapshot(NetherRunKind.Nether2, erosion: 70, hpPermille: 270, start, battle, recovery, boss);
+        var settings = new NetherAutoClimbSettings
+        {
+            MinimumCharacterHpPermille = 300,
+            Nether2MaxErosionLimit = 999,
+        };
+        NetherRuntimeInteractivePreEntryInputsResult preEntry = CaptureRecoveryPreEntry(snapshot, settings, recovery, healPermille: 10);
+
+        NetherProductionRouteSafetyPlan plan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            30,
+            settings,
+            CreateRuntime(
+                snapshot,
+                hpPermille: 270,
+                bounds: new Dictionary<long, NetherFloorMasterBounds>
+                {
+                    [2] = Bounds(2, 5, 5),
+                    [3] = Bounds(3, 10, 10),
+                    [4] = Bounds(4, 10, 10),
+                },
+                recoveryHealPermille: 10
+            ),
+            preEntry
+        );
+
+        Assert.True(plan.Route.HasSelection, plan.Route.PauseReason + ":" + plan.Route.PauseDetail);
+        Assert.True(plan.Route.UsedHpFallback);
+        Assert.Equal(NetherRouteSafetyFallbackKind.HpSoftFallback, plan.Route.SafetyFallback);
+        // Recovery node 3 is strictly preferred over Battle node 2 during HP fallback once its
+        // visible map evidence is known.
+        NetherRouteCandidateAudit? battleAudit = plan.Route.Audit.FirstOrDefault(a => a.FloorId == 2);
+        NetherRouteCandidateAudit? recoveryAudit = plan.Route.Audit.FirstOrDefault(a => a.FloorId == 3);
+        Assert.NotNull(recoveryAudit);
+        string diag = $"fallback={plan.Route.SafetyFallbackDetail} "
+            + $"battle=[reason={battleAudit?.Reason},detail={battleAudit?.Detail},gate={battleAudit?.FirstFailingHardGate},rat={battleAudit?.ComparisonRationale}] "
+            + $"recovery=[reason={recoveryAudit?.Reason},detail={recoveryAudit?.Detail},gate={recoveryAudit?.FirstFailingHardGate},rat={recoveryAudit?.ComparisonRationale},hpSafe={recoveryAudit?.HpSafe},hardSafe={recoveryAudit?.HardSafe},known={recoveryAudit?.SafetyProjectionKnown}]";
+        Assert.True(Assert.IsType<NetherFloorNode>(plan.Route.SelectedNode).NodeId == 3, diag);
+    }
+
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(300, "")]
+    public void DeadPartyMember_ZeroHp_DoesNotDeadlockOnNonBattleInteractiveFloor(
+        int minHpPermille,
+        string expectedFallbackDetail
+    )
+    {
+        NetherFloorNode start = Floor(1, 20, NetherFloorNodeType.Battle);
+        NetherFloorNode recovery = Floor(2, 21, NetherFloorNodeType.Recovery, previous: [1L]);
+        NetherFloorNode boss = Floor(3, 30, NetherFloorNodeType.Boss, previous: [2L]);
+        NetherSnapshot snapshot = new()
+        {
+            RunKind = NetherRunKind.Nether2,
+            Status = NetherSessionStatus.Play,
+            MapId = 1,
+            CurrentFloorId = 1,
+            CurrentNodeId = 1,
+            ErosionPoint = 20,
+            MaxErosionPoint = 20,
+            Floors = [start, recovery, boss],
+            Characters =
+            [
+                new NetherCharacterState(1, 0, IsActive: true),
+                new NetherCharacterState(2, 500, IsActive: true),
+            ],
+        };
+        var settings = new NetherAutoClimbSettings
+        {
+            MinimumCharacterHpPermille = minHpPermille,
+            Nether2MaxErosionLimit = 999,
+        };
+        NetherRuntimeInteractivePreEntryInputsResult preEntry = CaptureRecoveryPreEntry(snapshot, settings, recovery);
+
+        NetherProductionRouteSafetyPlan plan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            30,
+            settings,
+            CreateRuntime(
+                snapshot,
+                hpPermille: 500,
+                bounds: new Dictionary<long, NetherFloorMasterBounds>
+                {
+                    [2] = Bounds(2, 0, 0),
+                    [3] = Bounds(3, 10, 10),
+                }
+            ) with
+            {
+                ActivePartyHp = new NetherActivePartyHpSafety(true, 0, "mixed-dead-living")
+                {
+                    LivingMembers =
+                    [
+                        new NetherActiveLivingMemberHp(1, 0),
+                        new NetherActiveLivingMemberHp(2, 500),
+                    ],
+                },
+            },
+            preEntry
+        );
+
+        Assert.True(plan.Route.HasSelection, plan.Route.PauseReason + ":" + plan.Route.PauseDetail);
+        Assert.Equal(expectedFallbackDetail, plan.Route.SafetyFallbackDetail);
+        Assert.Equal(2, Assert.IsType<NetherFloorNode>(plan.Route.SelectedNode).NodeId);
+    }
+
+    [Fact]
+    public void CombatPreentryHpBelowSafetyFloor_TriggersHpFallback()
+    {
+        NetherSnapshot snapshot = CreateSnapshot(
+            NetherRunKind.Nether2,
+            erosion: 20,
+            hpPermille: 200,
+            Floor(1, 20, NetherFloorNodeType.Recovery),
+            Floor(2, 21, NetherFloorNodeType.Battle, previous: [1L]),
+            Floor(3, 30, NetherFloorNodeType.Boss, previous: [2L])
+        );
+        var settings = new NetherAutoClimbSettings
+        {
+            MinimumCharacterHpPermille = 300,
+            Nether2MaxErosionLimit = 999,
+        };
+
+        NetherProductionRouteSafetyPlan plan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            30,
+            settings,
+            CreateRuntime(
+                snapshot,
+                hpPermille: 200,
+                bounds: new Dictionary<long, NetherFloorMasterBounds>
+                {
+                    [2] = Bounds(2, 5, 5),
+                    [3] = Bounds(3, 10, 10),
+                }
+            )
+        );
+
+        Assert.True(plan.Route.HasSelection, plan.Route.PauseReason + ":" + plan.Route.PauseDetail);
+        Assert.Equal(NetherRouteSafetyFallbackKind.HpSoftFallback, plan.Route.SafetyFallback);
+        Assert.Equal("hp-soft-fallback", plan.Route.SafetyFallbackDetail);
+    }
+
+    [Fact]
+    public void UnknownMasterData_IsNotMaskedByHpOrNether2ErosionFallback()
+    {
+        NetherSnapshot snapshot = CreateSnapshot(
+            NetherRunKind.Nether2,
+            erosion: 90,
+            hpPermille: 270,
+            Floor(1, 20, NetherFloorNodeType.Recovery),
+            Floor(2, 21, NetherFloorNodeType.Battle, previous: [1L]),
+            Floor(3, 30, NetherFloorNodeType.Boss, previous: [2L])
+        );
+        var settings = new NetherAutoClimbSettings
+        {
+            MinimumCharacterHpPermille = 300,
+            Nether2MaxErosionLimit = 99,
+        };
+
+        NetherProductionRouteSafetyPlan plan = new NetherRouteSafetyProductionCoordinator().Plan(
+            snapshot,
+            30,
+            settings,
+            CreateRuntime(
+                snapshot,
+                hpPermille: 270,
+                bounds: new Dictionary<long, NetherFloorMasterBounds>
+                {
+                    [3] = Bounds(3, 10, 10),
+                }
+            )
+        );
+
+        Assert.False(plan.Route.HasSelection);
+        Assert.Equal(NetherPauseReason.UnknownMasterData, plan.Route.PauseReason);
+        Assert.Equal(NetherRouteSafetyFallbackKind.None, plan.Route.SafetyFallback);
+    }
+
+    private static NetherRuntimeInteractivePreEntryInputsResult CaptureRecoveryPreEntry(
+        NetherSnapshot snapshot,
+        NetherAutoClimbSettings settings,
+        NetherFloorNode recovery,
+        int healPermille = 300
+    )
+    {
+        NetherFloorEventMasterRow[] eventRows = [new(100, recovery.FloorId, 1, 1001, 0, 0, 0) { Type = 2 }];
+        NetherFloorEventPartMasterRow[] partRows = [new(1001, 1, healPermille, 0, 0, 0, 0, 0, 0, 0)];
+        int[] activeHp = snapshot.Characters
+            .Where(c => c.IsActive)
+            .Select(c => c.HpPermille)
+            .ToArray();
+        var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+            NetherFloorNodeType.Recovery,
+            recovery.FloorId,
+            [new NetherFloorMasterBoundsRow(recovery.FloorId, 0, 10000000)],
+            eventRows,
+            partRows,
+            snapshot.ErosionPoint,
+            activeHp,
+            snapshot.NetherGold,
+            snapshot.TreasureKeyCount,
+            settings
+        )
+        {
+            FloorNodeId = recovery.NodeId,
+            RunKind = snapshot.RunKind,
+            ActiveCodeErosion = new NetherActiveCodeErosionProjection
+            {
+                ErosionProjectionKnown = true,
+                CodeHash = "nether-codes:none",
+                ErosionEffects = Array.Empty<NetherCodeEffect>(),
+            },
+        };
+        NetherInteractiveFloorPreEntrySafetyResult safety =
+            new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+        Assert.True(safety.IsSafe, safety.Detail);
+        var captured = new NetherRuntimeInteractivePreEntryCaptureResult { IsCaptured = true, Input = preEntryInput, Safety = safety };
+        return NetherRuntimeInteractivePreEntryInputsResult.Success(
+            new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>
+            {
+                [recovery.NodeId] = captured,
+            },
+            snapshot.Fingerprint
+        );
+    }
+
     private static NetherFloorNode Floor(
         long id,
         int level,
@@ -345,7 +578,8 @@ public sealed class NetherSoftSafetyFallbackTests
     private static NetherRuntimeRouteSafetyData CreateRuntime(
         NetherSnapshot snapshot,
         int hpPermille,
-        IReadOnlyDictionary<long, NetherFloorMasterBounds> bounds
+        IReadOnlyDictionary<long, NetherFloorMasterBounds> bounds,
+        int recoveryHealPermille = 0
     ) => new()
     {
         FloorBoundsByFloorId = bounds,
@@ -357,13 +591,18 @@ public sealed class NetherSoftSafetyFallbackTests
             ErosionEffects = Array.Empty<NetherCodeEffect>(),
         },
         ResearchIncomplete = false,
-        VisibleMap = CaptureVisibleMap(snapshot),
+        VisibleMap = CaptureVisibleMap(snapshot, recoveryHealPermille),
     };
 
-    private static NetherStrategyVisibleMapEvidence CaptureVisibleMap(NetherSnapshot snapshot)
+    private static NetherStrategyVisibleMapEvidence CaptureVisibleMap(
+        NetherSnapshot snapshot,
+        int recoveryHealPermille = 0
+    )
     {
         NetherRuntimeBridge bridge = new(_ => null);
         var entries = new Dictionary<long, NetherRuntimeInteractivePreEntryCaptureResult>();
+        var allEventRows = new List<NetherFloorEventMasterRow>();
+        var allPartRows = new List<NetherFloorEventPartMasterRow>();
         foreach (NetherFloorNode floor in snapshot.Floors ?? Array.Empty<NetherFloorNode>())
         {
             if (floor.NodeType is not (
@@ -375,24 +614,72 @@ public sealed class NetherSoftSafetyFallbackTests
             {
                 continue;
             }
-            NetherRuntimeInteractivePreEntryCaptureResult captured = bridge.CaptureInteractivePreEntryFloor(
-                snapshot,
-                new NetherAutoClimbSettings { MaxDepth = 150, Nether2MaxDepth = 30 },
-                new RuntimeFloorFixture
+            NetherFloorEventMasterRow[]? eventRows = null;
+            NetherFloorEventPartMasterRow[]? partRows = null;
+            NetherRuntimeInteractivePreEntryCaptureResult captured;
+            if (floor.NodeType == NetherFloorNodeType.Recovery && recoveryHealPermille > 0)
+            {
+                eventRows = [new(100, floor.FloorId, 1, 1001, 0, 0, 0) { Type = 2 }];
+                partRows = [new(1001, 1, recoveryHealPermille, 0, 0, 0, 0, 0, 0, 0)];
+                allEventRows.AddRange(eventRows);
+                allPartRows.AddRange(partRows);
+                int[] activeHp = snapshot.Characters
+                    .Where(c => c.IsActive)
+                    .Select(c => c.HpPermille)
+                    .ToArray();
+                var preEntryInput = new NetherInteractiveFloorPreEntrySafetyInput(
+                    NetherFloorNodeType.Recovery,
+                    floor.FloorId,
+                    [new NetherFloorMasterBoundsRow(floor.FloorId, 0, 10000000)],
+                    eventRows,
+                    partRows,
+                    snapshot.ErosionPoint,
+                    activeHp,
+                    snapshot.NetherGold,
+                    snapshot.TreasureKeyCount,
+                    new NetherAutoClimbSettings { MaxDepth = 150, Nether2MaxDepth = 30 }
+                )
                 {
-                    MNetherMapFloorId = floor.FloorId,
-                    ExtendId = 0,
-                    FloorType = (int)floor.NodeType,
-                },
-                mapFloorRows: null,
-                eventRows: null,
-                eventPartRows: null,
-                itemRows: null,
-                battleRows: null,
-                floorNodeId: floor.NodeId,
-                canCloseShop: false
-            );
-            Assert.True(captured.IsCaptured, captured.Detail);
+                    FloorNodeId = floor.NodeId,
+                    RunKind = snapshot.RunKind,
+                    ActiveCodeErosion = new NetherActiveCodeErosionProjection
+                    {
+                        ErosionProjectionKnown = true,
+                        CodeHash = "nether-codes:none",
+                        ErosionEffects = Array.Empty<NetherCodeEffect>(),
+                    },
+                };
+                NetherInteractiveFloorPreEntrySafetyResult safety =
+                    new NetherInteractiveFloorPreEntrySafety().Evaluate(preEntryInput);
+                Assert.True(safety.IsSafe, safety.Detail);
+                captured = new NetherRuntimeInteractivePreEntryCaptureResult
+                {
+                    IsCaptured = true,
+                    Input = preEntryInput,
+                    Safety = safety,
+                };
+            }
+            else
+            {
+                captured = bridge.CaptureInteractivePreEntryFloor(
+                    snapshot,
+                    new NetherAutoClimbSettings { MaxDepth = 150, Nether2MaxDepth = 30 },
+                    new RuntimeFloorFixture
+                    {
+                        MNetherMapFloorId = floor.FloorId,
+                        ExtendId = 0,
+                        FloorType = (int)floor.NodeType,
+                    },
+                    mapFloorRows: null,
+                    eventRows: null,
+                    eventPartRows: null,
+                    itemRows: null,
+                    battleRows: null,
+                    floorNodeId: floor.NodeId,
+                    canCloseShop: false
+                );
+                Assert.True(captured.IsCaptured, captured.Detail);
+            }
             entries[floor.NodeId] = captured;
         }
 
@@ -408,8 +695,8 @@ public sealed class NetherSoftSafetyFallbackTests
                         snapshot.Floors ?? Array.Empty<NetherFloorNode>(),
                         Array.Empty<NetherStrategyBattleMasterRow>(),
                         Array.Empty<NetherStrategyTreasureMasterRow>(),
-                        Array.Empty<NetherFloorEventMasterRow>(),
-                        Array.Empty<NetherFloorEventPartMasterRow>(),
+                        allEventRows,
+                        allPartRows,
                         Array.Empty<NetherStrategyItemMasterRow>()
                     )
                 )

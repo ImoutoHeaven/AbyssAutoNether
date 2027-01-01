@@ -598,82 +598,63 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             effectiveMaximumDepth,
             settings,
             runtime,
-            interactivePreEntry
+            interactivePreEntry,
+            preferHigherActiveHp: false
         );
         if (strict.Route.HasSelection)
             return strict;
 
-        bool canRelaxHp = settings.MinimumCharacterHpPermille > 0 && CanAttemptHpFallback(strict);
+        if (strict.Route.PauseReason is NetherPauseReason.UnknownFloor
+            or NetherPauseReason.TargetReachedOutsideCheckpoint
+            or NetherPauseReason.UnknownMasterData)
+        {
+            return strict;
+        }
+
+        bool canRelaxHp = settings.MinimumCharacterHpPermille > 0
+            && CanAttemptFallback(strict, NetherRouteSafetyFallbackKind.HpSoftFallback);
         bool canRelaxNether2Erosion = snapshot.RunKind == NetherRunKind.Nether2
             && settings.Nether2MaxErosionLimit < 999
-            && CanAttemptNether2ErosionFallback(strict);
+            && CanAttemptFallback(strict, NetherRouteSafetyFallbackKind.Nether2ErosionSoftFallback);
 
+        var attempts = new List<NetherRouteSafetyFallbackKind>(3);
         if (canRelaxHp)
-        {
-            NetherProductionRouteSafetyPlan hpRelaxed = PlanWithSettings(
-                snapshot,
-                effectiveMaximumDepth,
-                settings with { MinimumCharacterHpPermille = 0 },
-                runtime,
-                interactivePreEntry
-            );
-            if (hpRelaxed.Route.HasSelection)
-            {
-                return hpRelaxed with
-                {
-                    Route = hpRelaxed.Route with
-                    {
-                        UsedHpFallback = true,
-                        SafetyFallbackDetail = "hp-soft-fallback",
-                    },
-                };
-            }
-        }
-
+            attempts.Add(NetherRouteSafetyFallbackKind.HpSoftFallback);
         if (canRelaxNether2Erosion)
-        {
-            NetherProductionRouteSafetyPlan erosionRelaxed = PlanWithSettings(
-                snapshot,
-                effectiveMaximumDepth,
-                settings with { Nether2MaxErosionLimit = 999 },
-                runtime,
-                interactivePreEntry
-            );
-            if (erosionRelaxed.Route.HasSelection)
-            {
-                return erosionRelaxed with
-                {
-                    Route = erosionRelaxed.Route with
-                    {
-                        UsedNether2ErosionFallback = true,
-                        SafetyFallbackDetail = "nether2-erosion-soft-fallback",
-                    },
-                };
-            }
-        }
-
+            attempts.Add(NetherRouteSafetyFallbackKind.Nether2ErosionSoftFallback);
         if (canRelaxHp && canRelaxNether2Erosion)
+            attempts.Add(
+                NetherRouteSafetyFallbackKind.HpSoftFallback
+                | NetherRouteSafetyFallbackKind.Nether2ErosionSoftFallback
+            );
+
+        foreach (NetherRouteSafetyFallbackKind attempt in attempts)
         {
-            NetherProductionRouteSafetyPlan combinedRelaxed = PlanWithSettings(
+            NetherAutoClimbSettings relaxedSettings = settings with
+            {
+                MinimumCharacterHpPermille = attempt.HasFlag(NetherRouteSafetyFallbackKind.HpSoftFallback)
+                    ? 0
+                    : settings.MinimumCharacterHpPermille,
+                Nether2MaxErosionLimit = attempt.HasFlag(NetherRouteSafetyFallbackKind.Nether2ErosionSoftFallback)
+                    ? 999
+                    : settings.Nether2MaxErosionLimit,
+            };
+            NetherProductionRouteSafetyPlan relaxed = PlanWithSettings(
                 snapshot,
                 effectiveMaximumDepth,
-                settings with
-                {
-                    MinimumCharacterHpPermille = 0,
-                    Nether2MaxErosionLimit = 999,
-                },
+                relaxedSettings,
                 runtime,
-                interactivePreEntry
+                interactivePreEntry,
+                preferHigherActiveHp: attempt.HasFlag(NetherRouteSafetyFallbackKind.HpSoftFallback),
+                strictSettings: settings
             );
-            if (combinedRelaxed.Route.HasSelection)
+            if (relaxed.Route.HasSelection)
             {
-                return combinedRelaxed with
+                return relaxed with
                 {
-                    Route = combinedRelaxed.Route with
+                    Route = relaxed.Route with
                     {
-                        UsedHpFallback = true,
-                        UsedNether2ErosionFallback = true,
-                        SafetyFallbackDetail = "hp-soft-fallback;nether2-erosion-soft-fallback",
+                        SafetyFallback = attempt,
                     },
                 };
             }
@@ -682,59 +663,65 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         return strict;
     }
 
-    private static bool CanAttemptHpFallback(NetherProductionRouteSafetyPlan strict)
+    private static bool CanAttemptFallback(
+        NetherProductionRouteSafetyPlan strict,
+        NetherRouteSafetyFallbackKind kind
+    )
     {
-        if (strict.Route.PauseReason is NetherPauseReason.UnknownFloor
-            or NetherPauseReason.TargetReachedOutsideCheckpoint)
+        if (kind == NetherRouteSafetyFallbackKind.HpSoftFallback)
         {
-            return false;
+            return strict.Route.PauseReason == NetherPauseReason.UnsafeHp
+                || HasMatchingAuditOrDiagnostic(
+                    strict,
+                    item => item.Reason == "unsafe-hp"
+                        || item.FirstFailingHardGate == NetherRouteCandidateHardGate.HpSafety,
+                    "combat-preentry-hp-below-safety-floor",
+                    "optional-battle-hp-floor",
+                    "event-option-hp-below-minimum",
+                    "known-no-terminal-path"
+                );
         }
-        if (strict.Route.PauseReason is NetherPauseReason.UnsafeHp
-            or NetherPauseReason.NoSafeRoute)
+
+        if (kind == NetherRouteSafetyFallbackKind.Nether2ErosionSoftFallback)
         {
-            return true;
+            return strict.Route.PauseReason == NetherPauseReason.UnsafeErosion
+                || HasMatchingAuditOrDiagnostic(
+                    strict,
+                    item => item.Reason == "terminal-erosion-100"
+                        || item.FirstFailingHardGate == NetherRouteCandidateHardGate.TerminalErosion,
+                    "lethal-erosion",
+                    "optional-soft-erosion-limit",
+                    "known-no-terminal-path"
+                );
         }
-        return strict.Route.Audit.Any(item =>
-            item.Reason == "unsafe-hp"
-            || item.FirstFailingHardGate == NetherRouteCandidateHardGate.HpSafety
-            || item.Detail.Contains("combat-preentry-hp-below-safety-floor", StringComparison.Ordinal)
-            || item.Detail.Contains("optional-battle-hp-floor", StringComparison.Ordinal)
-            || item.Detail.Contains("event-option-hp-below-minimum", StringComparison.Ordinal)
-            || item.Detail.Contains("known-no-terminal-path", StringComparison.Ordinal)
-            || strict.Context.DiagnosticDetail(item.FloorId).Contains("known-no-terminal-path", StringComparison.Ordinal)
-            || strict.Context.DiagnosticDetail(item.FloorId).Contains("optional-battle-hp-floor", StringComparison.Ordinal)
-        ) || strict.Context.HorizonRejectionByFloorId.Values.Any(r =>
-            r.Contains("combat-preentry-hp-below-safety-floor", StringComparison.Ordinal)
-        ) || strict.Context.HorizonEvaluationByFloorId.Values.Any(h =>
-            h.RejectionDetail.Contains("combat-preentry-hp-below-safety-floor", StringComparison.Ordinal)
-        );
+
+        return false;
     }
 
-    private static bool CanAttemptNether2ErosionFallback(NetherProductionRouteSafetyPlan strict)
+    private static bool HasMatchingAuditOrDiagnostic(
+        NetherProductionRouteSafetyPlan strict,
+        Func<NetherRouteCandidateAudit, bool> auditPredicate,
+        params string[] detailTokens
+    )
     {
-        if (strict.Route.PauseReason is NetherPauseReason.UnknownFloor
-            or NetherPauseReason.TargetReachedOutsideCheckpoint)
+        bool ContainsAny(string text)
         {
+            if (string.IsNullOrEmpty(text))
+                return false;
+            foreach (string token in detailTokens)
+            {
+                if (text.Contains(token, StringComparison.Ordinal))
+                    return true;
+            }
             return false;
         }
-        if (strict.Route.PauseReason is NetherPauseReason.UnsafeErosion
-            or NetherPauseReason.NoSafeRoute)
-        {
-            return true;
-        }
+
         return strict.Route.Audit.Any(item =>
-            item.Reason == "terminal-erosion-100"
-            || item.FirstFailingHardGate == NetherRouteCandidateHardGate.TerminalErosion
-            || item.Detail.Contains("lethal-erosion", StringComparison.Ordinal)
-            || item.Detail.Contains("optional-soft-erosion-limit", StringComparison.Ordinal)
-            || item.Detail.Contains("known-no-terminal-path", StringComparison.Ordinal)
-            || strict.Context.DiagnosticDetail(item.FloorId).Contains("known-no-terminal-path", StringComparison.Ordinal)
-            || strict.Context.DiagnosticDetail(item.FloorId).Contains("optional-soft-erosion-limit", StringComparison.Ordinal)
-        ) || strict.Context.HorizonRejectionByFloorId.Values.Any(r =>
-            r.Contains("lethal-erosion", StringComparison.Ordinal)
-        ) || strict.Context.HorizonEvaluationByFloorId.Values.Any(h =>
-            h.RejectionDetail.Contains("lethal-erosion", StringComparison.Ordinal)
-        );
+            auditPredicate(item)
+            || ContainsAny(item.Detail)
+            || ContainsAny(strict.Context.DiagnosticDetail(item.FloorId))
+        ) || strict.Context.HorizonRejectionByFloorId.Values.Any(ContainsAny)
+        || strict.Context.HorizonEvaluationByFloorId.Values.Any(h => ContainsAny(h.RejectionDetail));
     }
 
     private NetherProductionRouteSafetyPlan PlanWithSettings(
@@ -742,9 +729,12 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         int effectiveMaximumDepth,
         NetherAutoClimbSettings settings,
         NetherRuntimeRouteSafetyData runtime,
-        NetherRuntimeInteractivePreEntryInputsResult? interactivePreEntry
+        NetherRuntimeInteractivePreEntryInputsResult? interactivePreEntry,
+        bool preferHigherActiveHp,
+        NetherAutoClimbSettings? strictSettings = null
     )
     {
+        NetherAutoClimbSettings captureSettings = strictSettings ?? settings;
 
         IReadOnlyList<NetherFloorNode> serverFloors = snapshot.Floors ?? Array.Empty<NetherFloorNode>();
         HashSet<long> necessaryTerminalIds = ResolveNecessaryTerminalFloorIds(serverFloors);
@@ -762,7 +752,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             settings,
             runtime,
             effectiveInteractivePreEntry,
-            out Dictionary<long, NetherBattleRouteProjection> combatProjections
+            out Dictionary<long, NetherBattleRouteProjection> combatProjections,
+            captureSettings
         );
 
         if (effectiveInteractivePreEntry is { IsSuccess: true }
@@ -785,6 +776,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         context = context with
         {
             StrategySettings = settings,
+            PreferHigherActiveHp = preferHigherActiveHp,
         };
         NetherRankFiveKeyProcurementDecision[] horizonProcurementDecisions =
             EvaluateRankFiveHorizonDecisions(snapshot, context, serverFloors, runtime.VisibleMap);
@@ -928,7 +920,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         NetherAutoClimbSettings settings,
         NetherRuntimeRouteSafetyData runtime,
         NetherRuntimeInteractivePreEntryInputsResult? interactivePreEntry,
-        out Dictionary<long, NetherBattleRouteProjection> combatProjections
+        out Dictionary<long, NetherBattleRouteProjection> combatProjections,
+        NetherAutoClimbSettings? captureSettings = null
     )
     {
         var floorInputs = new List<NetherRouteSafetyFloorInput>(serverFloors.Count);
@@ -952,7 +945,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                         out NetherFloorSafetyInput interactiveInput,
                         out NetherInteractiveWorstCaseProjection interactiveProjection,
                         out NetherRouteHpRule hpRule,
-                        out bool startsBattleAfterSelection
+                        out bool startsBattleAfterSelection,
+                        captureSettings
                     ))
                 {
                     floorInputs.Add(new NetherRouteSafetyFloorInput(
@@ -2282,7 +2276,8 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         out NetherFloorSafetyInput safetyInput,
         out NetherInteractiveWorstCaseProjection worstCaseProjection,
         out NetherRouteHpRule hpRule,
-        out bool startsBattleAfterSelection
+        out bool startsBattleAfterSelection,
+        NetherAutoClimbSettings? captureSettings = null
     )
     {
         safetyInput = default;
@@ -2306,7 +2301,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
         if (captured.FloorMasterId != floor.FloorId
             || captured.FloorKind != floor.NodeType
             || captured.Settings == null
-            || captured.Settings != settings
+            || (captured.Settings != settings && captured.Settings != (captureSettings ?? settings))
             || !captured.CurrentErosion.HasValue
             || captured.CurrentErosion.Value != snapshot.ErosionPoint
             || captured.DifficultyErosionBonus != snapshot.DifficultyErosionBonus
@@ -2488,7 +2483,7 @@ internal sealed class NetherRouteSafetyProductionCoordinator
                 CurrentHpPermille: expectedActiveHp,
                 MinimumHpPermille: startsBattleAfterSelection
                     ? Math.Max(0, settings.MinimumCharacterHpPermille)
-                    : 1,
+                    : (settings.MinimumCharacterHpPermille == 0 ? 0 : 1),
                 SoftErosionLimit: effectiveSoft,
                 HardErosionLimit: effectiveHard,
                 AllInputsKnown: true
@@ -2587,9 +2582,9 @@ internal sealed class NetherRouteSafetyProductionCoordinator
             NodeType: floor.NodeType,
             CurrentHpPermille: expectedActiveHp,
             // Ordinary deterministic Event costs are hard-eligible while every currently living
-            // character remains above zero. The configurable HP floor is a later preference and
-            // remains the combat-entry gate; it must not turn a surviving Event result into death.
-            MinimumHpPermille: 1,
+            // character remains above zero. When MinimumCharacterHpPermille is 0 (or during HP soft
+            // fallback), do not let an already-dead character (hp == 0) deadlock non-battle nodes.
+            MinimumHpPermille: settings.MinimumCharacterHpPermille == 0 ? 0 : 1,
             SoftErosionLimit: effectiveSoft,
             HardErosionLimit: effectiveHard,
             AllInputsKnown: true

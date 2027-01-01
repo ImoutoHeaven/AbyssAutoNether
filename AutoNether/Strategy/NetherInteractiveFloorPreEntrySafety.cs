@@ -1794,7 +1794,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
         {
             int updatedHp = Math.Clamp(activeCharacters[i].HpPermille + decision.HpDelta, 0, 1000);
             postEventActiveHp[i] = updatedHp;
-            if (updatedHp <= 0)
+            if (settings.MinimumCharacterHpPermille == 0
+                ? (activeCharacters[i].HpPermille > 0 && updatedHp <= 0)
+                : updatedHp <= 0)
                 anyPostEventDead = true;
         }
         if (anyPostEventDead)
@@ -2004,7 +2006,9 @@ internal sealed class NetherInteractiveFloorPreEntrySafety
             }
             foreach (NetherCharacterState character in snapshot.Characters)
             {
-                if (character.IsActive && checked(character.HpPermille + hpDelta) <= 0)
+                if (character.IsActive
+                    && (minimumHpPermille > 0 || character.HpPermille > 0)
+                    && checked(character.HpPermille + hpDelta) <= 0)
                     return false;
             }
             return true;

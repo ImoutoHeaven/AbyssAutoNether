@@ -132,7 +132,8 @@ internal sealed class NetherRouteHorizonSafetyPolicy
         }
         if (input.ActiveCharacterHpPermille == null
             || input.ActiveCharacterHpPermille.Count == 0
-            || input.ActiveCharacterHpPermille.Any(hp => hp is <= 0 or > 1000))
+            || input.ActiveCharacterHpPermille.Any(hp => hp is < 0 or > 1000)
+            || input.ActiveCharacterHpPermille.All(hp => hp <= 0))
         {
             return Reject(0, "invalid-route-horizon-active-hp", requiresPause: true);
         }

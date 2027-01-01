@@ -584,6 +584,14 @@ internal sealed record NetherRewardItem(long ItemId, int Amount)
     public int MasterRarity { get; init; }
 }
 
+[Flags]
+internal enum NetherRouteSafetyFallbackKind
+{
+    None = 0,
+    HpSoftFallback = 1 << 0,
+    Nether2ErosionSoftFallback = 1 << 1,
+}
+
 internal sealed record NetherAutoClimbSettings
 {
     public NetherStrategyMode StrategyMode { get; init; } = NetherStrategyMode.Equipment;
