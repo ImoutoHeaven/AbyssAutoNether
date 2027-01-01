@@ -42,6 +42,11 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan DefaultRetryCooldown = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan ServerJstOffset = TimeSpan.FromHours(9);
+
+    private readonly Func<DateTimeOffset, bool>? _testBegin;
+    private readonly Func<DateTimeOffset, long, IReadOnlyCollection<long>, IReadOnlyCollection<long>, NetherMonthlyMissionPollResult>? _testPoll;
+    private readonly Action? _testCancel;
 
     private long _syncGeneration;
     private NetherMonthlyMissionSyncState _state = NetherMonthlyMissionSyncState.Idle;
@@ -50,11 +55,24 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
     private object? _cts;
     private object? _inFlightTask;
     private long _inFlightGeneration;
-    private bool _hasAttemptedOnce;
+
+    public NetherMonthlyMissionBridge()
+    {
+    }
+
+    internal NetherMonthlyMissionBridge(
+        Func<DateTimeOffset, bool>? testBegin,
+        Func<DateTimeOffset, long, IReadOnlyCollection<long>, IReadOnlyCollection<long>, NetherMonthlyMissionPollResult>? testPoll,
+        Action? testCancel
+    )
+    {
+        _testBegin = testBegin;
+        _testPoll = testPoll;
+        _testCancel = testCancel;
+    }
 
     public NetherMonthlyMissionSyncState State => _state;
     public long SyncGeneration => _syncGeneration;
-    public bool HasAttemptedOnce => _hasAttemptedOnce;
     public bool IsInFlight => _state == NetherMonthlyMissionSyncState.InFlight;
 
     public bool CanBegin(DateTimeOffset now) =>
@@ -82,14 +100,27 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
         CancelInternal(preserveState: true);
 
         _syncGeneration++;
-        _hasAttemptedOnce = true;
         _inFlightGeneration = _syncGeneration;
         _startedAt = now;
         _state = NetherMonthlyMissionSyncState.InFlight;
 
         try
         {
-            BeginNativeRequest(out _cts, out _inFlightTask);
+            if (_testBegin != null)
+            {
+                if (!_testBegin(now))
+                {
+                    _state = NetherMonthlyMissionSyncState.Faulted;
+                    _cooldownUntil = now + DefaultRetryCooldown;
+                    detail = "test-begin-failed";
+                    return false;
+                }
+                _inFlightTask = new object();
+            }
+            else
+            {
+                BeginNativeRequest(out _cts, out _inFlightTask);
+            }
             detail = "started:gen=" + _inFlightGeneration;
             return true;
         }
@@ -126,6 +157,41 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
                 null,
                 "timeout-after-15s"
             );
+        }
+
+        if (_testPoll != null)
+        {
+            NetherMonthlyMissionPollResult testResult = _testPoll(
+                now,
+                activeGen,
+                existingAcquiredCodeIds ?? Array.Empty<long>(),
+                provisionalAcquiredCodeIds ?? Array.Empty<long>()
+            );
+            if (testResult.State == NetherMonthlyMissionSyncState.InFlight)
+                return testResult;
+
+            // Fence against stale completions.
+            if (testResult.SyncGeneration != _syncGeneration)
+            {
+                return new NetherMonthlyMissionPollResult(
+                    _state,
+                    _syncGeneration,
+                    null,
+                    "stale-generation-discarded"
+                );
+            }
+
+            _inFlightTask = null;
+            _state = testResult.State;
+            if (testResult.State is NetherMonthlyMissionSyncState.Faulted or NetherMonthlyMissionSyncState.TimedOut)
+            {
+                _cooldownUntil = now + DefaultRetryCooldown;
+            }
+            else if (testResult.State == NetherMonthlyMissionSyncState.Completed)
+            {
+                _cooldownUntil = default;
+            }
+            return testResult;
         }
 
         return PollInFlightNative(
@@ -293,7 +359,7 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
                 return (false, Array.Empty<long>());
 
             var dict = dataStore._netherCodes;
-            if (dict == null)
+            if (dict == null || dict.Count == 0)
                 return (false, Array.Empty<long>());
 
             var result = new HashSet<long>();
@@ -305,6 +371,9 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
                 if ((data.HasPossession || data.Amount > 0) && data.MNetherCodeId > 0)
                     result.Add(data.MNetherCodeId);
             }
+            if (result.Count == 0)
+                return (false, Array.Empty<long>());
+
             return (true, result);
         }
         catch
@@ -325,12 +394,16 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
 
     private void CancelInternal(bool preserveState)
     {
-        if (_cts != null || _inFlightTask != null)
+        if (_testCancel != null && _inFlightTask != null)
+        {
+            try { _testCancel(); } catch { /* best-effort cancel */ }
+        }
+        if (_cts != null)
         {
             CancelAndDisposeNativeCts(_cts);
             _cts = null;
-            _inFlightTask = null;
         }
+        _inFlightTask = null;
         if (!preserveState && _state == NetherMonthlyMissionSyncState.InFlight)
         {
             _syncGeneration++;
@@ -446,16 +519,55 @@ internal sealed class NetherMonthlyMissionBridge : IDisposable
         }
     }
 
-    private static bool TryParseServerTimestamp(string? raw, out DateTimeOffset timestamp)
+    /// <summary>
+    /// Parses server timestamps from <c>m_mission_terms</c>.
+    /// Packaged master data uses naive JST (<c>+09:00</c>) strings such as
+    /// <c>"2026-06-25 05:00:00"</c>. Explicit ISO-8601 offsets/<c>Z</c> are preserved and normalized
+    /// to UTC; naive timestamps are interpreted as JST (<c>+09:00</c>) and normalized to UTC.
+    /// </summary>
+    internal static bool TryParseServerTimestamp(string? raw, out DateTimeOffset timestamp)
     {
         timestamp = default;
         if (string.IsNullOrWhiteSpace(raw))
             return false;
-        return DateTimeOffset.TryParse(
-            raw.Trim(),
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out timestamp
-        );
+
+        string trimmed = raw.Trim();
+        if (HasExplicitTimeZoneOffset(trimmed))
+        {
+            if (DateTimeOffset.TryParse(
+                    trimmed,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out DateTimeOffset parsedWithOffset))
+            {
+                timestamp = parsedWithOffset.ToUniversalTime();
+                return true;
+            }
+            return false;
+        }
+
+        if (DateTime.TryParse(
+                trimmed,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateTime naive))
+        {
+            timestamp = new DateTimeOffset(DateTime.SpecifyKind(naive, DateTimeKind.Unspecified), ServerJstOffset)
+                .ToUniversalTime();
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasExplicitTimeZoneOffset(string value)
+    {
+        if (value.EndsWith("Z", StringComparison.OrdinalIgnoreCase))
+            return true;
+        int timeSep = value.IndexOfAny(new[] { 'T', 't', ' ' });
+        if (timeSep < 0 || timeSep >= value.Length - 1)
+            return false;
+        string timePart = value[(timeSep + 1)..];
+        return timePart.Contains('+') || timePart.Contains('-');
     }
 }

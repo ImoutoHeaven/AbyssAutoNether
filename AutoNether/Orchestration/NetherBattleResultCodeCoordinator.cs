@@ -414,7 +414,7 @@ internal sealed class NetherBattleResultCodeCoordinator
         if (action.Kind == NetherActionKind.SelectCode)
         {
             _pendingCodeAction = action.Kind;
-            _pendingBeforeOwnedIds = CapturePositiveOwnedIds(snapshot);
+            _pendingBeforeOwnedIds = NetherMonthlyCodeCollectionMapper.CapturePositiveOwnedIds(snapshot.Codes);
         }
         else
         {
@@ -460,19 +460,6 @@ internal sealed class NetherBattleResultCodeCoordinator
         return new(kind, detail ?? string.Empty, _lockedLane);
     }
 
-    private static HashSet<long> CapturePositiveOwnedIds(NetherSnapshot snapshot)
-    {
-        var ids = new HashSet<long>();
-        if (snapshot?.Codes == null)
-            return ids;
-        foreach (NetherCodeState code in snapshot.Codes)
-        {
-            if (code != null && code.CodeId > 0 && code.PossessionAmount > 0)
-                ids.Add(code.CodeId);
-        }
-        return ids;
-    }
-
     private void RecordConfirmedAcquisitionDelta(
         INetherBattleResultCodeDriver driver,
         Action<IReadOnlyCollection<long>>? onConfirmedCodesAcquired
@@ -494,21 +481,10 @@ internal sealed class NetherBattleResultCodeCoordinator
         if (!afterResult.IsSuccess || afterResult.Snapshot == null)
             return;
 
-        var delta = new List<long>();
-        if (afterResult.Snapshot.Codes != null)
-        {
-            foreach (NetherCodeState code in afterResult.Snapshot.Codes)
-            {
-                if (code != null
-                    && code.CodeId > 0
-                    && code.PossessionAmount > 0
-                    && !beforeOwned.Contains(code.CodeId)
-                    && !delta.Contains(code.CodeId))
-                {
-                    delta.Add(code.CodeId);
-                }
-            }
-        }
+        List<long> delta = NetherMonthlyCodeCollectionMapper.ComputeNewAcquisitionDelta(
+            beforeOwned,
+            afterResult.Snapshot.Codes
+        );
         if (delta.Count > 0)
             onConfirmedCodesAcquired(delta);
     }
@@ -661,7 +637,7 @@ internal sealed class NetherBattleResultCodeCoordinator
 
         _nativeInFlight = true;
         _pendingCodeAction = action.Kind;
-        _pendingBeforeOwnedIds = CapturePositiveOwnedIds(snapshot);
+        _pendingBeforeOwnedIds = NetherMonthlyCodeCollectionMapper.CapturePositiveOwnedIds(snapshot.Codes);
         return new(
             NetherBattleResultCodeStepKind.AwaitingNative,
             invoked.Detail,

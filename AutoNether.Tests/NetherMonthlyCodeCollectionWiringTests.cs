@@ -242,4 +242,176 @@ public sealed class NetherMonthlyCodeCollectionWiringTests
         Assert.Equal(new long[] { 10002 }, recorded);
         Assert.DoesNotContain(20001L, recorded);
     }
+
+    [Fact]
+    public void MonthlyMissionBridge_BeginAndPoll_CompletesHappyPath()
+    {
+        var t0 = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+        int pollCalls = 0;
+        var syncInput = new NetherMonthlyMissionSyncInput(
+            t0,
+            Array.Empty<NetherRawMissionTerm>(),
+            Array.Empty<NetherRawMonthlyMissionRow>(),
+            Array.Empty<long>(),
+            Array.Empty<long>(),
+            false,
+            Array.Empty<long>()
+        );
+        using var bridge = new NetherMonthlyMissionBridge(
+            testBegin: _ => true,
+            testPoll: (_, gen, _, _) =>
+            {
+                pollCalls++;
+                return pollCalls == 1
+                    ? new NetherMonthlyMissionPollResult(NetherMonthlyMissionSyncState.InFlight, gen, null, "pending")
+                    : new NetherMonthlyMissionPollResult(NetherMonthlyMissionSyncState.Completed, gen, syncInput, "ok");
+            },
+            testCancel: null
+        );
+
+        Assert.True(bridge.CanBegin(t0));
+        Assert.True(bridge.TryBegin(t0, out string detail));
+        Assert.True(bridge.IsInFlight);
+        Assert.Equal(1, bridge.SyncGeneration);
+        Assert.Equal("started:gen=1", detail);
+
+        NetherMonthlyMissionPollResult first = bridge.Poll(t0.AddSeconds(1), Array.Empty<long>(), Array.Empty<long>());
+        Assert.Equal(NetherMonthlyMissionSyncState.InFlight, first.State);
+        Assert.True(bridge.IsInFlight);
+
+        NetherMonthlyMissionPollResult second = bridge.Poll(t0.AddSeconds(2), Array.Empty<long>(), Array.Empty<long>());
+        Assert.Equal(NetherMonthlyMissionSyncState.Completed, second.State);
+        Assert.Same(syncInput, second.Input);
+        Assert.False(bridge.IsInFlight);
+        Assert.True(bridge.CanBegin(t0.AddSeconds(3)));
+    }
+
+    [Fact]
+    public void MonthlyMissionBridge_TimeoutAfter15s_Triggers60sCooldownUntilExpiredOrReset()
+    {
+        var t0 = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+        int cancelCalls = 0;
+        using var bridge = new NetherMonthlyMissionBridge(
+            testBegin: _ => true,
+            testPoll: (_, gen, _, _) =>
+                new NetherMonthlyMissionPollResult(NetherMonthlyMissionSyncState.InFlight, gen, null, "still-pending"),
+            testCancel: () => cancelCalls++
+        );
+
+        Assert.True(bridge.TryBegin(t0, out _));
+        DateTimeOffset timeoutAt = t0 + NetherMonthlyMissionBridge.DefaultTimeout;
+        NetherMonthlyMissionPollResult timedOut = bridge.Poll(timeoutAt, Array.Empty<long>(), Array.Empty<long>());
+
+        Assert.Equal(NetherMonthlyMissionSyncState.TimedOut, timedOut.State);
+        Assert.Equal(1, cancelCalls);
+        Assert.False(bridge.IsInFlight);
+        Assert.False(bridge.CanBegin(timeoutAt.AddSeconds(59)));
+        Assert.False(bridge.TryBegin(timeoutAt.AddSeconds(59), out string blockedDetail));
+        Assert.Equal("sync-retry-cooldown-active", blockedDetail);
+
+        Assert.True(bridge.CanBegin(timeoutAt + NetherMonthlyMissionBridge.DefaultRetryCooldown));
+
+        Assert.True(bridge.TryBegin(timeoutAt + NetherMonthlyMissionBridge.DefaultRetryCooldown, out _));
+        DateTimeOffset secondTimeout = timeoutAt + NetherMonthlyMissionBridge.DefaultRetryCooldown + NetherMonthlyMissionBridge.DefaultTimeout;
+        Assert.Equal(
+            NetherMonthlyMissionSyncState.TimedOut,
+            bridge.Poll(secondTimeout, Array.Empty<long>(), Array.Empty<long>()).State
+        );
+        Assert.False(bridge.CanBegin(secondTimeout.AddSeconds(1)));
+        bridge.ResetCooldown();
+        Assert.True(bridge.CanBegin(secondTimeout.AddSeconds(1)));
+    }
+
+    [Fact]
+    public void MonthlyMissionBridge_Faulted_Triggers60sCooldown()
+    {
+        var t0 = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+        using var bridge = new NetherMonthlyMissionBridge(
+            testBegin: _ => true,
+            testPoll: (_, gen, _, _) =>
+                new NetherMonthlyMissionPollResult(NetherMonthlyMissionSyncState.Faulted, gen, null, "network-error"),
+            testCancel: null
+        );
+
+        Assert.True(bridge.TryBegin(t0, out _));
+        DateTimeOffset faultAt = t0.AddSeconds(2);
+        NetherMonthlyMissionPollResult fault = bridge.Poll(faultAt, Array.Empty<long>(), Array.Empty<long>());
+        Assert.Equal(NetherMonthlyMissionSyncState.Faulted, fault.State);
+        Assert.False(bridge.CanBegin(faultAt.AddSeconds(59)));
+        Assert.True(bridge.CanBegin(faultAt + NetherMonthlyMissionBridge.DefaultRetryCooldown));
+    }
+
+    [Fact]
+    public void MonthlyMissionBridge_Cancel_TransitionsToCancelledAndInvokesCancel()
+    {
+        var t0 = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+        int cancelCalls = 0;
+        using var bridge = new NetherMonthlyMissionBridge(
+            testBegin: _ => true,
+            testPoll: (_, gen, _, _) =>
+                new NetherMonthlyMissionPollResult(NetherMonthlyMissionSyncState.InFlight, gen, null, "pending"),
+            testCancel: () => cancelCalls++
+        );
+
+        Assert.True(bridge.TryBegin(t0, out _));
+        bridge.Cancel();
+
+        Assert.Equal(NetherMonthlyMissionSyncState.Cancelled, bridge.State);
+        Assert.Equal(1, cancelCalls);
+        Assert.False(bridge.IsInFlight);
+    }
+
+    [Fact]
+    public void MonthlyMissionBridge_GenerationFencing_DiscardsStaleCompletion()
+    {
+        var t0 = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+        var staleInput = new NetherMonthlyMissionSyncInput(
+            t0,
+            Array.Empty<NetherRawMissionTerm>(),
+            Array.Empty<NetherRawMonthlyMissionRow>(),
+            Array.Empty<long>(),
+            Array.Empty<long>(),
+            false,
+            Array.Empty<long>()
+        );
+        using var bridge = new NetherMonthlyMissionBridge(
+            testBegin: _ => true,
+            testPoll: (_, gen, _, _) =>
+                new NetherMonthlyMissionPollResult(
+                    NetherMonthlyMissionSyncState.Completed,
+                    gen - 1, // stale generation
+                    staleInput,
+                    "stale"
+                ),
+            testCancel: null
+        );
+
+        Assert.True(bridge.TryBegin(t0, out _));
+        Assert.Equal(1, bridge.SyncGeneration);
+
+        NetherMonthlyMissionPollResult result = bridge.Poll(t0.AddSeconds(1), Array.Empty<long>(), Array.Empty<long>());
+        Assert.Equal(NetherMonthlyMissionSyncState.InFlight, result.State);
+        Assert.Equal("stale-generation-discarded", result.Detail);
+        Assert.Null(result.Input);
+        Assert.True(bridge.IsInFlight);
+    }
+
+    [Fact]
+    public void TryParseServerTimestamp_HandlesExplicitOffsetsAndNaiveJst()
+    {
+        Assert.True(NetherMonthlyMissionBridge.TryParseServerTimestamp("2026-06-25 05:00:00", out DateTimeOffset jst));
+        Assert.Equal(TimeSpan.Zero, jst.Offset);
+        Assert.Equal(new DateTimeOffset(2026, 6, 24, 20, 0, 0, TimeSpan.Zero), jst);
+
+        Assert.True(NetherMonthlyMissionBridge.TryParseServerTimestamp("2026-06-25T05:00:00Z", out DateTimeOffset utc));
+        Assert.Equal(TimeSpan.Zero, utc.Offset);
+        Assert.Equal(new DateTimeOffset(2026, 6, 25, 5, 0, 0, TimeSpan.Zero), utc);
+
+        Assert.True(NetherMonthlyMissionBridge.TryParseServerTimestamp("2026-06-25T05:00:00+02:00", out DateTimeOffset plus2));
+        Assert.Equal(TimeSpan.Zero, plus2.Offset);
+        Assert.Equal(new DateTimeOffset(2026, 6, 25, 3, 0, 0, TimeSpan.Zero), plus2);
+
+        Assert.False(NetherMonthlyMissionBridge.TryParseServerTimestamp("", out _));
+        Assert.False(NetherMonthlyMissionBridge.TryParseServerTimestamp(null, out _));
+    }
 }

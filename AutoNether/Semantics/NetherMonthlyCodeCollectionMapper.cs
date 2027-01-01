@@ -51,6 +51,41 @@ internal static class NetherMonthlyCodeCollectionMapper
         _ => NetherCodeFamily.Unknown,
     };
 
+    public static HashSet<long> CapturePositiveOwnedIds(IReadOnlyList<NetherCodeState>? codes)
+    {
+        var ids = new HashSet<long>();
+        if (codes == null)
+            return ids;
+        foreach (NetherCodeState code in codes)
+        {
+            if (code != null && code.CodeId > 0 && code.PossessionAmount > 0)
+                ids.Add(code.CodeId);
+        }
+        return ids;
+    }
+
+    public static List<long> ComputeNewAcquisitionDelta(
+        IReadOnlySet<long> beforeOwned,
+        IReadOnlyList<NetherCodeState>? afterCodes
+    )
+    {
+        var delta = new List<long>();
+        if (afterCodes == null)
+            return delta;
+        foreach (NetherCodeState code in afterCodes)
+        {
+            if (code != null
+                && code.CodeId > 0
+                && code.PossessionAmount > 0
+                && !beforeOwned.Contains(code.CodeId)
+                && !delta.Contains(code.CodeId))
+            {
+                delta.Add(code.CodeId);
+            }
+        }
+        return delta;
+    }
+
     public static NetherMonthlyCodeCollectionSnapshot Map(NetherMonthlyMissionSyncInput input)
     {
         if (input == null)
