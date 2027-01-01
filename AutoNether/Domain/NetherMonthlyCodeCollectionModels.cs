@@ -63,10 +63,10 @@ internal sealed record NetherMonthlyCodeCollectionSnapshot
 
     public NetherMonthlyCodeNovelty ClassifyNovelty(long codeId)
     {
-        if (CodexAvailable && !CodexOwnedCodeIds.Contains(codeId))
-            return NetherMonthlyCodeNovelty.GuaranteedUncollected;
         if (AcquiredCodeIds.Contains(codeId) || SessionProvisionalAcquiredCodeIds.Contains(codeId))
             return NetherMonthlyCodeNovelty.AlreadyCollectedThisTerm;
+        if (CodexAvailable && !CodexOwnedCodeIds.Contains(codeId))
+            return NetherMonthlyCodeNovelty.GuaranteedUncollected;
         return NetherMonthlyCodeNovelty.LikelyUncollected;
     }
 }

@@ -149,4 +149,80 @@ public sealed class NetherMonthlyCodeCollectionStoreTests : IDisposable
         Assert.False(snapshot.HasIncompleteFamily);
         Assert.Equal(NetherMonthlyMissionTier.Unknown, snapshot.GetFamilyProgress(NetherCodeFamily.Rush).Tier);
     }
+
+    [Fact]
+    public void WrongSchemaVersion_RecoversCleanlyWithoutThrowing()
+    {
+        NetherMonthlyCodeCollectionStore store = CreateStore();
+        Directory.CreateDirectory(Path.GetDirectoryName(store.LedgerPath)!);
+        File.WriteAllText(
+            store.LedgerPath,
+            """
+            {
+              "schemaVersion": 99,
+              "termId": 10,
+              "termStartAt": "2026-06-01T00:00:00Z",
+              "termEndAt": "2026-07-01T00:00:00Z",
+              "lastMissionSyncAt": "2026-06-15T00:00:00Z",
+              "families": {},
+              "acquiredCodeIds": []
+            }
+            """
+        );
+
+        store.EnsureLoaded(Now);
+
+        Assert.False(store.HasAuthoritativeTerm);
+        Assert.Equal(0, store.TermId);
+        Assert.Empty(store.AcquiredCodeIds);
+    }
+
+    [Fact]
+    public void NegativeProgressOrInvalidTierEnum_IsRejectedCleanly()
+    {
+        NetherMonthlyCodeCollectionStore negativeStore = CreateStore();
+        Directory.CreateDirectory(Path.GetDirectoryName(negativeStore.LedgerPath)!);
+        File.WriteAllText(
+            negativeStore.LedgerPath,
+            """
+            {
+              "schemaVersion": 1,
+              "termId": 10,
+              "termStartAt": "2026-06-01T00:00:00Z",
+              "termEndAt": "2026-07-01T00:00:00Z",
+              "lastMissionSyncAt": "2026-06-15T00:00:00Z",
+              "families": {
+                "Rush": { "currentProgress": -1, "nextMilestone": 5, "maxMilestone": 20, "tier": "Incomplete" }
+              },
+              "acquiredCodeIds": []
+            }
+            """
+        );
+
+        negativeStore.EnsureLoaded(Now);
+        Assert.False(negativeStore.HasAuthoritativeTerm);
+        Assert.Equal(0, negativeStore.TermId);
+
+        NetherMonthlyCodeCollectionStore invalidTierStore = CreateStore();
+        File.WriteAllText(
+            invalidTierStore.LedgerPath,
+            """
+            {
+              "schemaVersion": 1,
+              "termId": 10,
+              "termStartAt": "2026-06-01T00:00:00Z",
+              "termEndAt": "2026-07-01T00:00:00Z",
+              "lastMissionSyncAt": "2026-06-15T00:00:00Z",
+              "families": {
+                "Rush": { "currentProgress": 1, "nextMilestone": 5, "maxMilestone": 20, "tier": 999 }
+              },
+              "acquiredCodeIds": []
+            }
+            """
+        );
+
+        invalidTierStore.EnsureLoaded(Now);
+        Assert.False(invalidTierStore.HasAuthoritativeTerm);
+        Assert.Equal(0, invalidTierStore.TermId);
+    }
 }

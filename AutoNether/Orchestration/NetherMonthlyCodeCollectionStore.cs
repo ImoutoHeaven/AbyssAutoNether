@@ -26,6 +26,7 @@ internal sealed class NetherMonthlyCodeCollectionStore
         Converters = { new JsonStringEnumConverter() },
     };
 
+    private readonly object _syncRoot = new();
     private bool _loaded;
     private string? _ledgerPath;
     private bool _hasAuthoritativeTerm;
@@ -39,30 +40,72 @@ internal sealed class NetherMonthlyCodeCollectionStore
 
     internal string? ConfigPathOverrideForTests { get; set; }
 
-    public bool HasAuthoritativeTerm => _hasAuthoritativeTerm;
-    public long TermId => _termId;
-    public IReadOnlyCollection<long> AcquiredCodeIds => _acquiredCodeIds.ToArray();
-    public IReadOnlyCollection<long> SessionProvisionalAcquiredCodeIds => _sessionProvisionalAcquiredCodeIds.ToArray();
+    public bool HasAuthoritativeTerm
+    {
+        get
+        {
+            lock (_syncRoot)
+                return _hasAuthoritativeTerm;
+        }
+    }
+
+    public long TermId
+    {
+        get
+        {
+            lock (_syncRoot)
+                return _termId;
+        }
+    }
+
+    public IReadOnlyCollection<long> AcquiredCodeIds
+    {
+        get
+        {
+            lock (_syncRoot)
+                return _acquiredCodeIds.ToArray();
+        }
+    }
+
+    public IReadOnlyCollection<long> SessionProvisionalAcquiredCodeIds
+    {
+        get
+        {
+            lock (_syncRoot)
+                return _sessionProvisionalAcquiredCodeIds.ToArray();
+        }
+    }
 
     public string LedgerPath
     {
         get
         {
-            EnsureInitializedPath();
-            return _ledgerPath!;
+            lock (_syncRoot)
+            {
+                EnsureInitializedPathLocked();
+                return _ledgerPath!;
+            }
         }
     }
 
     public void EnsureLoaded(DateTimeOffset now)
     {
+        lock (_syncRoot)
+        {
+            EnsureLoadedLocked(now);
+        }
+    }
+
+    private void EnsureLoadedLocked(DateTimeOffset now)
+    {
         if (_loaded)
             return;
         _loaded = true;
-        EnsureInitializedPath();
+        EnsureInitializedPathLocked();
 
         if (!File.Exists(_ledgerPath!))
         {
-            ResetToEmptyState();
+            ResetToEmptyStateLocked();
             return;
         }
 
@@ -75,7 +118,7 @@ internal sealed class NetherMonthlyCodeCollectionStore
                 NetherRuntimeSeams.LogWarning(
                     "[F12][AutoNether] monthly-code-collection ledger invalid (" + error + "); starting fresh"
                 );
-                ResetToEmptyState();
+                ResetToEmptyStateLocked();
                 return;
             }
 
@@ -119,7 +162,7 @@ internal sealed class NetherMonthlyCodeCollectionStore
             NetherRuntimeSeams.LogWarning(
                 "[F12][AutoNether] monthly-code-collection ledger corrupt (" + ex.GetType().Name + ": " + ex.Message + "); starting fresh"
             );
-            ResetToEmptyState();
+            ResetToEmptyStateLocked();
         }
     }
 
@@ -129,8 +172,19 @@ internal sealed class NetherMonthlyCodeCollectionStore
         IReadOnlyCollection<long>? codexOwnedCodeIds
     )
     {
-        EnsureLoaded(now);
+        lock (_syncRoot)
+        {
+            EnsureLoadedLocked(now);
+            return BuildSnapshotLocked(now, codexAvailable, codexOwnedCodeIds);
+        }
+    }
 
+    private NetherMonthlyCodeCollectionSnapshot BuildSnapshotLocked(
+        DateTimeOffset now,
+        bool codexAvailable,
+        IReadOnlyCollection<long>? codexOwnedCodeIds
+    )
+    {
         bool active = _hasAuthoritativeTerm && now < _termEndAt;
         Dictionary<NetherCodeFamily, NetherMonthlyFamilyProgress> families =
             NetherMonthlyCodeCollectionMapper.AllFamilies.ToDictionary(
@@ -164,60 +218,63 @@ internal sealed class NetherMonthlyCodeCollectionStore
         if (input == null)
             throw new ArgumentNullException(nameof(input));
 
-        EnsureLoaded(input.ServerTime);
-
-        NetherRawMissionTerm? activeTerm = NetherMonthlyCodeCollectionMapper.SelectActiveTerm(
-            input.Terms,
-            input.ServerTime
-        );
-        if (activeTerm == null)
+        lock (_syncRoot)
         {
-            _hasAuthoritativeTerm = false;
-            return BuildSnapshot(input.ServerTime, input.CodexAvailable, input.CodexOwnedCodeIds);
-        }
+            EnsureLoadedLocked(input.ServerTime);
 
-        bool rotatingTerm = _termId != activeTerm.Id;
-        long[] baseAcquired = rotatingTerm
-            ? Array.Empty<long>()
-            : _acquiredCodeIds.ToArray();
-
-        NetherMonthlyCodeCollectionSnapshot mapped = NetherMonthlyCodeCollectionMapper.Map(
-            input with
-            {
-                AcquiredCodeIds = baseAcquired,
-                SessionProvisionalAcquiredCodeIds = _sessionProvisionalAcquiredCodeIds.ToArray(),
-            }
-        );
-
-        _hasAuthoritativeTerm = mapped.HasAuthoritativeTerm;
-        _termId = mapped.TermId;
-        _termStartAt = mapped.TermStartAt;
-        _termEndAt = mapped.TermEndAt;
-        _lastMissionSyncAt = mapped.LastMissionSyncAt;
-
-        _families.Clear();
-        foreach (NetherCodeFamily family in NetherMonthlyCodeCollectionMapper.AllFamilies)
-        {
-            _families[family] = mapped.GetFamilyProgress(family);
-        }
-
-        _acquiredCodeIds.Clear();
-        foreach (long id in mapped.AcquiredCodeIds)
-        {
-            if (id > 0)
-                _acquiredCodeIds.Add(id);
-        }
-
-        _sessionProvisionalAcquiredCodeIds.Clear();
-
-        if (!TryPersist(out string error))
-        {
-            NetherRuntimeSeams.LogWarning(
-                "[F12][AutoNether] monthly-code-collection persist failed: " + error
+            NetherRawMissionTerm? activeTerm = NetherMonthlyCodeCollectionMapper.SelectActiveTerm(
+                input.Terms,
+                input.ServerTime
             );
-        }
+            if (activeTerm == null)
+            {
+                _hasAuthoritativeTerm = false;
+                return BuildSnapshotLocked(input.ServerTime, input.CodexAvailable, input.CodexOwnedCodeIds);
+            }
 
-        return mapped;
+            bool rotatingTerm = _termId != activeTerm.Id;
+            long[] baseAcquired = rotatingTerm
+                ? Array.Empty<long>()
+                : _acquiredCodeIds.ToArray();
+
+            NetherMonthlyCodeCollectionSnapshot mapped = NetherMonthlyCodeCollectionMapper.Map(
+                input with
+                {
+                    AcquiredCodeIds = baseAcquired,
+                    SessionProvisionalAcquiredCodeIds = _sessionProvisionalAcquiredCodeIds.ToArray(),
+                }
+            );
+
+            _hasAuthoritativeTerm = mapped.HasAuthoritativeTerm;
+            _termId = mapped.TermId;
+            _termStartAt = mapped.TermStartAt;
+            _termEndAt = mapped.TermEndAt;
+            _lastMissionSyncAt = mapped.LastMissionSyncAt;
+
+            _families.Clear();
+            foreach (NetherCodeFamily family in NetherMonthlyCodeCollectionMapper.AllFamilies)
+            {
+                _families[family] = mapped.GetFamilyProgress(family);
+            }
+
+            _acquiredCodeIds.Clear();
+            foreach (long id in mapped.AcquiredCodeIds)
+            {
+                if (id > 0)
+                    _acquiredCodeIds.Add(id);
+            }
+
+            _sessionProvisionalAcquiredCodeIds.Clear();
+
+            if (!TryPersistLocked(out string error))
+            {
+                NetherRuntimeSeams.LogWarning(
+                    "[F12][AutoNether] monthly-code-collection persist failed: " + error
+                );
+            }
+
+            return mapped;
+        }
     }
 
     /// <summary>
@@ -229,47 +286,41 @@ internal sealed class NetherMonthlyCodeCollectionStore
         if (codeIds == null)
             throw new ArgumentNullException(nameof(codeIds));
 
-        EnsureLoaded(now);
-
-        bool active = _hasAuthoritativeTerm && now < _termEndAt;
-        if (!active)
+        lock (_syncRoot)
         {
-            bool provisionalAdded = false;
+            EnsureLoadedLocked(now);
+
+            bool active = _hasAuthoritativeTerm && now < _termEndAt;
+            if (!active)
+            {
+                bool provisionalAdded = false;
+                foreach (long id in codeIds)
+                {
+                    if (id > 0 && _sessionProvisionalAcquiredCodeIds.Add(id))
+                        provisionalAdded = true;
+                }
+                return provisionalAdded;
+            }
+
+            bool added = false;
             foreach (long id in codeIds)
             {
-                if (id > 0 && _sessionProvisionalAcquiredCodeIds.Add(id))
-                    provisionalAdded = true;
+                if (id > 0 && _acquiredCodeIds.Add(id))
+                    added = true;
             }
-            return provisionalAdded;
-        }
 
-        bool added = false;
-        foreach (long id in codeIds)
-        {
-            if (id > 0 && _acquiredCodeIds.Add(id))
-                added = true;
-        }
+            if (added && !TryPersistLocked(out string error))
+            {
+                NetherRuntimeSeams.LogWarning(
+                    "[F12][AutoNether] monthly-code-collection delta persist failed: " + error
+                );
+            }
 
-        if (added && !TryPersist(out string error))
-        {
-            NetherRuntimeSeams.LogWarning(
-                "[F12][AutoNether] monthly-code-collection delta persist failed: " + error
-            );
+            return added;
         }
-
-        return added;
     }
 
-    internal void ReloadFromDiskForTests(DateTimeOffset now)
-    {
-        _loaded = false;
-        _ledgerPath = null;
-        ResetToEmptyState();
-        _sessionProvisionalAcquiredCodeIds.Clear();
-        EnsureLoaded(now);
-    }
-
-    private void EnsureInitializedPath()
+    private void EnsureInitializedPathLocked()
     {
         if (_ledgerPath != null)
             return;
@@ -280,7 +331,7 @@ internal sealed class NetherMonthlyCodeCollectionStore
         _ledgerPath = Path.Combine(configRoot, "Abyss.AutoNether", LedgerFileName);
     }
 
-    private void ResetToEmptyState()
+    private void ResetToEmptyStateLocked()
     {
         _hasAuthoritativeTerm = false;
         _termId = 0;
@@ -318,6 +369,21 @@ internal sealed class NetherMonthlyCodeCollectionStore
             error = "missing-families";
             return false;
         }
+        foreach ((string familyKey, StoredFamilyProgress? progress) in file.Families)
+        {
+            if (progress == null)
+                continue;
+            if (progress.CurrentProgress < 0 || progress.NextMilestone < 0 || progress.MaxMilestone < 0)
+            {
+                error = "negative-family-progress:" + familyKey;
+                return false;
+            }
+            if (!Enum.IsDefined(typeof(NetherMonthlyMissionTier), progress.Tier))
+            {
+                error = "invalid-family-tier:" + familyKey;
+                return false;
+            }
+        }
         if (file.AcquiredCodeIds == null)
         {
             error = "missing-acquired-code-ids";
@@ -327,12 +393,13 @@ internal sealed class NetherMonthlyCodeCollectionStore
         return true;
     }
 
-    private bool TryPersist(out string error)
+    private bool TryPersistLocked(out string error)
     {
         error = string.Empty;
+        string? temporary = null;
         try
         {
-            EnsureInitializedPath();
+            EnsureInitializedPathLocked();
             string path = _ledgerPath!;
             string? directory = Path.GetDirectoryName(path);
             if (string.IsNullOrEmpty(directory))
@@ -341,7 +408,7 @@ internal sealed class NetherMonthlyCodeCollectionStore
                 return false;
             }
             Directory.CreateDirectory(directory);
-            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
             var families = new Dictionary<string, StoredFamilyProgress>();
             foreach (NetherCodeFamily family in NetherMonthlyCodeCollectionMapper.AllFamilies)
@@ -374,10 +441,23 @@ internal sealed class NetherMonthlyCodeCollectionStore
                 File.Replace(temporary, path, null);
             else
                 File.Move(temporary, path);
+            temporary = null;
             return true;
         }
         catch (Exception ex)
         {
+            if (temporary != null)
+            {
+                try
+                {
+                    if (File.Exists(temporary))
+                        File.Delete(temporary);
+                }
+                catch
+                {
+                    // best-effort temp cleanup
+                }
+            }
             error = ex.GetType().Name + ":" + ex.Message;
             return false;
         }

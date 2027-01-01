@@ -174,6 +174,8 @@ internal static class NetherMonthlyCodeCollectionPolicy
             );
             foreach (EvictionCandidate eviction in evictionOrder)
             {
+                if (eviction.CodeId == ranked.Candidate.CodeId)
+                    continue;
                 IReadOnlyList<NetherCodeState> after = NetherCodePolicy.ApplyDecision(
                     portfolio.CurrentCodes,
                     ranked.Candidate,
@@ -217,6 +219,20 @@ internal static class NetherMonthlyCodeCollectionPolicy
         failGate = NetherCodeCandidateHardGate.None;
         failDetail = string.Empty;
         unknownCode = NetherStrategyUnknownReasonCode.None;
+
+        if (candidate == null
+            || candidate.CodeId <= 0
+            || !candidate.IsKnown
+            || candidate.Family == NetherCodeFamily.Unknown
+            || candidate.IsHappening)
+        {
+            failGate = NetherCodeCandidateHardGate.CandidateIdentity;
+            failDetail = candidate?.IsHappening == true
+                ? "happening-candidate-excluded-from-monthly-collection"
+                : "invalid-candidate-identity";
+            unknownCode = NetherStrategyUnknownReasonCode.CandidateIdentityInvalid;
+            return false;
+        }
 
         if (evidence.MechanicsByCodeId == null
             || !evidence.MechanicsByCodeId.TryGetValue(candidate.CodeId, out mechanic)
