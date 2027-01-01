@@ -42,6 +42,7 @@ public static class Config
     internal static IConfigValue<NetherTreasureMode> NetherAutoClimbTreasureMode { get; private set; } = new DefaultConfigValue<NetherTreasureMode>(NetherTreasureMode.KeyOnly);
     internal static IConfigValue<NetherShopMode> NetherAutoClimbShopMode { get; private set; } = new DefaultConfigValue<NetherShopMode>(NetherShopMode.Off);
     internal static IConfigValue<bool> NetherAutoClimbEquipmentRecoveryCodeTransformEnabled { get; private set; } = new DefaultConfigValue<bool>(false);
+    internal static IConfigValue<bool> NetherAutoClimbMonthlyCodeCollectionEnabled { get; private set; } = new DefaultConfigValue<bool>(false);
     internal static IConfigValue<bool> NetherAutoClimbDetailedLogging { get; private set; } = new DefaultConfigValue<bool>(true);
     internal static IConfigValue<string> CheckpointPreserveItemIds { get; private set; } = new DefaultConfigValue<string>(string.Empty);
     internal static IConfigValue<int> Nether2MaximumDepth { get; private set; } = new DefaultConfigValue<int>(30);
@@ -122,6 +123,12 @@ public static class Config
             "EquipmentRecoveryCodeTransformEnabled",
             false,
             "Equipment-only opt-in for Recovery Code transform. It remains disabled unless exact Rest/Purification zero-value and a hard-excluded held Code are proven."
+        );
+        NetherAutoClimbMonthlyCodeCollectionEnabled = Bound(
+            "AutoNether",
+            "MonthlyCodeCollectionEnabled",
+            false,
+            "Equipment-only opt-in to prioritize uncollected Codes for incomplete monthly missions while preserving hard safety gates."
         );
         NetherAutoClimbDetailedLogging = Bound(
             "AutoNether",

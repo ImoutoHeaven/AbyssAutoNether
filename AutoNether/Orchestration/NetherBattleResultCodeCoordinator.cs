@@ -97,6 +97,8 @@ internal sealed class NetherBattleResultCodeCoordinator
     private bool _completed;
     private bool _cancelAfterInFlight;
     private NetherCombatLane? _lockedLane;
+    private HashSet<long>? _pendingBeforeOwnedIds;
+    private NetherActionKind _pendingCodeAction;
 
     public NetherBattleResultCodeCoordinator(
         int maximumPopupPolls = 600,
@@ -122,7 +124,9 @@ internal sealed class NetherBattleResultCodeCoordinator
         INetherBattleResultCodeDriver driver,
         NetherAutoClimbSettings settings,
         NetherCombatLane? lockedLane,
-        bool allowInvoke
+        bool allowInvoke,
+        NetherMonthlyCodeCollectionSnapshot? monthlyCodeCollection = null,
+        Action<IReadOnlyCollection<long>>? onConfirmedCodesAcquired = null
     )
     {
         if (driver == null)
@@ -170,6 +174,7 @@ internal sealed class NetherBattleResultCodeCoordinator
                     );
                 case NetherBattleResultCodeNativeStepKind.Completed:
                     _nativeInFlight = false;
+                    RecordConfirmedAcquisitionDelta(driver, onConfirmedCodesAcquired);
                     if (_cancelAfterInFlight)
                     {
                         Reset();
@@ -350,6 +355,9 @@ internal sealed class NetherBattleResultCodeCoordinator
                 "battle-result-code-policy-evidence:" + policyEvidence.Detail
             );
         }
+        NetherCodePolicyEvidence effectiveEvidence = monthlyCodeCollection != null
+            ? policyEvidence.Evidence! with { MonthlyCodeCollection = monthlyCodeCollection }
+            : policyEvidence.Evidence!;
         NetherCodeDecision decision = _policy.Decide(
             new NetherCodePortfolio
             {
@@ -367,7 +375,7 @@ internal sealed class NetherBattleResultCodeCoordinator
             },
             candidates.Candidates,
             settings,
-            policyEvidence.Evidence!
+            effectiveEvidence
         );
         if (decision.Kind == NetherCodeDecisionKind.Pause)
         {
@@ -403,6 +411,16 @@ internal sealed class NetherBattleResultCodeCoordinator
         }
 
         _nativeInFlight = true;
+        if (action.Kind == NetherActionKind.SelectCode)
+        {
+            _pendingCodeAction = action.Kind;
+            _pendingBeforeOwnedIds = CapturePositiveOwnedIds(snapshot);
+        }
+        else
+        {
+            _pendingCodeAction = NetherActionKind.None;
+            _pendingBeforeOwnedIds = null;
+        }
         return new(
             NetherBattleResultCodeStepKind.AwaitingNative,
             invoked.Detail,
@@ -421,6 +439,8 @@ internal sealed class NetherBattleResultCodeCoordinator
         _completed = false;
         _cancelAfterInFlight = false;
         _lockedLane = null;
+        _pendingBeforeOwnedIds = null;
+        _pendingCodeAction = NetherActionKind.None;
         _popupWait.Clear();
         _snapshotWait.Clear();
     }
@@ -433,9 +453,64 @@ internal sealed class NetherBattleResultCodeCoordinator
         _nativeInFlight = false;
         _completed = false;
         _cancelAfterInFlight = false;
+        _pendingBeforeOwnedIds = null;
+        _pendingCodeAction = NetherActionKind.None;
         _popupWait.Clear();
         _snapshotWait.Clear();
         return new(kind, detail ?? string.Empty, _lockedLane);
+    }
+
+    private static HashSet<long> CapturePositiveOwnedIds(NetherSnapshot snapshot)
+    {
+        var ids = new HashSet<long>();
+        if (snapshot?.Codes == null)
+            return ids;
+        foreach (NetherCodeState code in snapshot.Codes)
+        {
+            if (code != null && code.CodeId > 0 && code.PossessionAmount > 0)
+                ids.Add(code.CodeId);
+        }
+        return ids;
+    }
+
+    private void RecordConfirmedAcquisitionDelta(
+        INetherBattleResultCodeDriver driver,
+        Action<IReadOnlyCollection<long>>? onConfirmedCodesAcquired
+    )
+    {
+        HashSet<long>? beforeOwned = _pendingBeforeOwnedIds;
+        NetherActionKind pendingAction = _pendingCodeAction;
+        _pendingBeforeOwnedIds = null;
+        _pendingCodeAction = NetherActionKind.None;
+
+        if (onConfirmedCodesAcquired == null
+            || beforeOwned == null
+            || pendingAction is not (NetherActionKind.SelectCode or NetherActionKind.CodeOverflowReplace))
+        {
+            return;
+        }
+
+        NetherRuntimeSnapshotResult afterResult = driver.TryCaptureBattleResultCodeSnapshot();
+        if (!afterResult.IsSuccess || afterResult.Snapshot == null)
+            return;
+
+        var delta = new List<long>();
+        if (afterResult.Snapshot.Codes != null)
+        {
+            foreach (NetherCodeState code in afterResult.Snapshot.Codes)
+            {
+                if (code != null
+                    && code.CodeId > 0
+                    && code.PossessionAmount > 0
+                    && !beforeOwned.Contains(code.CodeId)
+                    && !delta.Contains(code.CodeId))
+                {
+                    delta.Add(code.CodeId);
+                }
+            }
+        }
+        if (delta.Count > 0)
+            onConfirmedCodesAcquired(delta);
     }
 
     private NetherBattleResultCodeStep AwaitPopupResult(
@@ -585,6 +660,8 @@ internal sealed class NetherBattleResultCodeCoordinator
         }
 
         _nativeInFlight = true;
+        _pendingCodeAction = action.Kind;
+        _pendingBeforeOwnedIds = CapturePositiveOwnedIds(snapshot);
         return new(
             NetherBattleResultCodeStepKind.AwaitingNative,
             invoked.Detail,

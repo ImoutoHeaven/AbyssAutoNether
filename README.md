@@ -34,6 +34,7 @@ All keys are in `[AutoNether]`.
 | `CombatLane` | `Auto` | Equipment preference: `Auto`, `Rush`, or `Impact`. |
 | `CodeReloadReserve` | `1` | Native rerolls to retain in Equipment mode. Research uses at most one fallback reroll per offer. |
 | `EquipmentRecoveryCodeTransformEnabled` | `false` | Opt into Equipment's tightly gated random Recovery transform. |
+| `MonthlyCodeCollectionEnabled` | `false` | Equipment-only opt-in to prioritize uncollected Codes for incomplete monthly missions while preserving hard safety gates; see `docs/specs/monthly-code-collection.md`. |
 | `TreasureMode` | `KeyOnly` | Use one held key first; `KeyOnly` without a key allows only HP payment with explicit survival and route proof. `Avoid` skips Treasure routes when possible and allows zero-death safe Erosion/HP fallback when forced without a key. `Off` pauses at Treasure. |
 | `ShopMode` | `Off` | Leave through the native flow, or use `EquipmentBags` to buy committed branch Treasure Keys (`200` Gold in `Nether1`, `100` Gold in `Nether2`) and affordable `300`-Gold target equipment bags (`Nether1` above floor `90`, `Nether2` on any floor). |
 | `DetailedLogging` | `true` | Enable bounded `[F12][AutoNether]` decision and lifecycle diagnostics. |

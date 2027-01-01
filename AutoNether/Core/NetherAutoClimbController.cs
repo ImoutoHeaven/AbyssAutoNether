@@ -37,6 +37,10 @@ internal static class NetherAutoClimbController
     private static readonly NetherDetailedAuditLogger DetailedAudit = new(message =>
         Logger.Info("[F12][AutoNether] " + message)
     );
+    private static readonly NetherMonthlyCodeCollectionStore MonthlyCodeStore = new();
+    private static readonly NetherMonthlyMissionBridge MonthlyMissionBridge = new();
+    private static HashSet<long>? _pendingMonthlyBeforeOwnedIds;
+    private static string _pendingMonthlySourceFlow = string.Empty;
     private static NetherBattleSettingsLeaseControllerLifecycle BattleSettingsLifecycle = new(
         NetherBattleSettingsLease.Instance
     );
@@ -272,6 +276,8 @@ internal static class NetherAutoClimbController
                 "f12-disabled",
                 pauseEnabledState: false
             );
+            MonthlyMissionBridge.Cancel();
+            ClearPendingMonthlyDelta();
             LogTransition("OFF user-disabled");
             LogDiagnostic(
                 "toggle-result",
@@ -292,6 +298,7 @@ internal static class NetherAutoClimbController
             _lockedCombatLane = null;
             _pendingBattleProjection = null;
             NetherAutoClimbSettings resultSettings = BuildSettings();
+            TryStartMonthlyMissionSync(resultSettings, "battle-result-resume", resetCooldown: true);
             LogTransition("ON source=battle-result-resume maxDepth=" + resultSettings.MaxDepth);
             LogDiagnostic(
                 "toggle-result",
@@ -314,6 +321,7 @@ internal static class NetherAutoClimbController
             _lockedCombatLane = null;
             _pendingBattleProjection = null;
             NetherAutoClimbSettings recoveredSettings = BuildSettings();
+            TryStartMonthlyMissionSync(recoveredSettings, "recovered-code-offer", resetCooldown: true);
             LogTransition("ON source=recovered-code-offer maxDepth=" + recoveredSettings.MaxDepth);
             LogDiagnostic(
                 "toggle-result",
@@ -396,6 +404,7 @@ internal static class NetherAutoClimbController
         _lockedCombatLane = null;
         _pendingBattleProjection = null;
         NetherAutoClimbSettings settings = BuildSettings();
+        TryStartMonthlyMissionSync(settings, "toggle-on", resetCooldown: true);
         NetherRunKind runKind = captured.Snapshot!.RunKind;
         int effectiveMaxDepth = settings.EffectiveMaxDepth(runKind);
         int effectiveErosionLimit = settings.EffectiveErosionLimit(runKind);
@@ -547,6 +556,7 @@ internal static class NetherAutoClimbController
             return;
 
         PumpBattleSettingsLeaseRetry();
+        PumpMonthlyMissionSync();
 
         if (_deferredEnableRemainingUpdates > 0 && !State.IsEnabled)
             ObserveDeferredEnableIntent();
@@ -709,6 +719,8 @@ internal static class NetherAutoClimbController
             "plugin-unload",
             pauseEnabledState: false
         );
+        MonthlyMissionBridge.Dispose();
+        ClearPendingMonthlyDelta();
         _bridge.ClearRegistrations();
         RuntimeFlow.TerminateParent();
         ReadOnlyReconcileFlow.Reset();
@@ -1079,6 +1091,8 @@ internal static class NetherAutoClimbController
     {
         popup = BindCommittedCodeTransform(settlement, popup);
         NetherRuntimeSnapshotResult captured = _bridge.TryCaptureSnapshot();
+        if (captured.IsSuccess && captured.Snapshot != null && popup.Kind == NetherRuntimePopupKind.CodeTransform)
+            CapturePendingMonthlyBeforeOwned(captured.Snapshot, "TransformCode");
         if (!captured.IsSuccess)
             return NetherNativeActionResult.BindingUnavailable("owned-popup-snapshot:" + captured.Detail);
         if (!SettingsGate.TryCapture(
@@ -1413,6 +1427,10 @@ internal static class NetherAutoClimbController
                 "owned-code-policy-evidence:" + evidence.Detail
             );
         }
+        NetherMonthlyCodeCollectionSnapshot? monthlySnapshot = BuildMonthlyCodeCollectionSnapshot(settings);
+        NetherCodePolicyEvidence effectiveEvidence = monthlySnapshot != null
+            ? evidence.Evidence! with { MonthlyCodeCollection = monthlySnapshot }
+            : evidence.Evidence!;
         NetherCodeDecision decision = CodePolicy.Decide(
             new NetherCodePortfolio
             {
@@ -1430,7 +1448,7 @@ internal static class NetherAutoClimbController
             },
             candidates.Candidates,
             settings,
-            evidence.Evidence!
+            effectiveEvidence
         );
         AuditCodeDecision(
             snapshot,
@@ -1439,10 +1457,13 @@ internal static class NetherAutoClimbController
             "owned",
             evidence.StrategyAudit
         );
+        AuditMonthlyCollectionDecision(decision, settings, monthlySnapshot, "RuntimeFlow");
         if (decision.Kind == NetherCodeDecisionKind.Pause)
             return NetherNativeActionResult.BindingUnavailable("owned-code-policy:" + decision.PauseReason + ":" + decision.Detail);
 
         _lockedCombatLane = decision.LockedLane;
+        if (decision.Kind == NetherCodeDecisionKind.Select)
+            CapturePendingMonthlyBeforeOwned(snapshot, "RuntimeFlow");
         NetherPlannedAction action = decision.Kind == NetherCodeDecisionKind.Reload
             ? new NetherPlannedAction(NetherActionKind.ReloadCode)
             : decision.Kind == NetherCodeDecisionKind.Keep
@@ -2003,11 +2024,14 @@ internal static class NetherAutoClimbController
 
     private static void ObserveBattleResultContinuation()
     {
+        NetherAutoClimbSettings battleSettings = BuildSettings();
         NetherBattleResultCodeStep codeStep = BattleResultCodeFlow.Pump(
             _bridge,
-            BuildSettings(),
+            battleSettings,
             _lockedCombatLane,
-            allowInvoke: State.IsEnabled
+            allowInvoke: State.IsEnabled,
+            monthlyCodeCollection: BuildMonthlyCodeCollectionSnapshot(battleSettings),
+            onConfirmedCodesAcquired: ids => RecordConfirmedMonthlyAcquisitionDelta(ids, "BattleResultCodeFlow")
         );
         NetherSnapshot? codeSnapshot = codeStep.Snapshot;
         IReadOnlyList<NetherCodeCandidate>? codeCandidates = codeStep.Candidates;
@@ -3031,6 +3055,10 @@ internal static class NetherAutoClimbController
             );
             return;
         }
+        NetherMonthlyCodeCollectionSnapshot? monthlySnapshot = BuildMonthlyCodeCollectionSnapshot(settings);
+        NetherCodePolicyEvidence effectiveEvidence = monthlySnapshot != null
+            ? evidence.Evidence! with { MonthlyCodeCollection = monthlySnapshot }
+            : evidence.Evidence!;
         NetherCodeDecision decision = CodePolicy.Decide(
             new NetherCodePortfolio
             {
@@ -3048,7 +3076,7 @@ internal static class NetherAutoClimbController
             },
             candidates.Candidates,
             settings,
-            evidence.Evidence!
+            effectiveEvidence
         );
         AuditCodeDecision(
             snapshot,
@@ -3057,6 +3085,7 @@ internal static class NetherAutoClimbController
             "direct",
             evidence.StrategyAudit
         );
+        AuditMonthlyCollectionDecision(decision, settings, monthlySnapshot, "RecoveredCodeFlow");
         if (decision.Kind == NetherCodeDecisionKind.Pause)
         {
             FailClosed(decision.PauseReason, decision.Detail);
@@ -3072,6 +3101,8 @@ internal static class NetherAutoClimbController
         }
 
         _lockedCombatLane = decision.LockedLane;
+        if (decision.Kind == NetherCodeDecisionKind.Select)
+            CapturePendingMonthlyBeforeOwned(snapshot, "RecoveredCodeFlow");
 
         NetherPlannedAction action = decision.Kind == NetherCodeDecisionKind.Reload
             ? new NetherPlannedAction(NetherActionKind.ReloadCode)
@@ -3929,12 +3960,208 @@ internal static class NetherAutoClimbController
         ShopMode = Config.NetherAutoClimbShopMode.Value,
         EquipmentRecoveryCodeTransformEnabled =
             Config.NetherAutoClimbEquipmentRecoveryCodeTransformEnabled.Value,
+        MonthlyCodeCollectionEnabled =
+            Config.NetherAutoClimbMonthlyCodeCollectionEnabled.Value,
         DetailedLogging = Config.NetherAutoClimbDetailedLogging.Value,
         Nether2MaxDepth = Config.Nether2MaximumDepth.Value,
         Nether2DifficultyLevel = Config.Nether2DifficultyLevel.Value,
         Nether2MaxErosionLimit = Config.Nether2MaxErosionLimit.Value,
         Nether2TreasureMode = Config.Nether2TreasureMode.Value,
     };
+
+    private static void TryStartMonthlyMissionSync(
+        NetherAutoClimbSettings settings,
+        string reason,
+        bool resetCooldown
+    )
+    {
+        if (!settings.MonthlyCodeCollectionEnabled)
+            return;
+        if (resetCooldown)
+            MonthlyMissionBridge.ResetCooldown();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        MonthlyCodeStore.EnsureLoaded(now);
+        if (!MonthlyMissionBridge.CanBegin(now))
+            return;
+        if (MonthlyMissionBridge.TryBegin(now, out string detail))
+        {
+            LogDiagnostic(
+                "monthly-mission-sync",
+                new("outcome", "started"),
+                new("reason", reason),
+                new("syncGeneration", MonthlyMissionBridge.SyncGeneration.ToString()),
+                new("detail", detail)
+            );
+        }
+    }
+
+    private static void PumpMonthlyMissionSync()
+    {
+        if (!Config.NetherAutoClimbMonthlyCodeCollectionEnabled.Value)
+            return;
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        FlushPendingMonthlyDelta(now);
+
+        if (MonthlyMissionBridge.IsInFlight)
+        {
+            NetherMonthlyMissionPollResult poll = MonthlyMissionBridge.Poll(
+                now,
+                MonthlyCodeStore.AcquiredCodeIds,
+                MonthlyCodeStore.SessionProvisionalAcquiredCodeIds
+            );
+            if (poll.State == NetherMonthlyMissionSyncState.InFlight)
+                return;
+
+            if (poll.State == NetherMonthlyMissionSyncState.Completed && poll.Input != null)
+            {
+                long previousTermId = MonthlyCodeStore.TermId;
+                int provisionalCount = MonthlyCodeStore.SessionProvisionalAcquiredCodeIds.Count;
+                NetherMonthlyCodeCollectionSnapshot updated = MonthlyCodeStore.ApplyMissionSync(poll.Input);
+                if (previousTermId != updated.TermId)
+                {
+                    LogDiagnostic(
+                        "monthly-ledger-reset",
+                        new("previousTermId", previousTermId.ToString()),
+                        new("newTermId", updated.TermId.ToString()),
+                        new("provisionalMergedCount", provisionalCount.ToString()),
+                        new("reason", previousTermId == 0 ? "initial-sync" : "term-changed")
+                    );
+                }
+                LogDiagnostic(
+                    "monthly-mission-sync",
+                    new("outcome", "ok"),
+                    new("syncGeneration", poll.SyncGeneration.ToString()),
+                    new("termId", updated.TermId.ToString()),
+                    new("hasAuthoritativeTerm", updated.HasAuthoritativeTerm.ToString()),
+                    new("codexCount", updated.CodexAvailable ? updated.CodexOwnedCodeIds.Count.ToString() : "unavailable"),
+                    new("detail", poll.Detail)
+                );
+            }
+            else if (poll.State is NetherMonthlyMissionSyncState.Faulted
+                or NetherMonthlyMissionSyncState.TimedOut
+                or NetherMonthlyMissionSyncState.Cancelled)
+            {
+                LogDiagnostic(
+                    "monthly-mission-sync",
+                    new("outcome", poll.State.ToString().ToLowerInvariant()),
+                    new("syncGeneration", poll.SyncGeneration.ToString()),
+                    new("detail", poll.Detail)
+                );
+            }
+            return;
+        }
+
+        MonthlyCodeStore.EnsureLoaded(now);
+        if (State.IsEnabled && !MonthlyCodeStore.HasAuthoritativeTerm && MonthlyMissionBridge.CanBegin(now))
+        {
+            TryStartMonthlyMissionSync(BuildSettings(), "term-missing-or-expired", resetCooldown: false);
+        }
+    }
+
+    private static NetherMonthlyCodeCollectionSnapshot? BuildMonthlyCodeCollectionSnapshot(
+        NetherAutoClimbSettings settings
+    )
+    {
+        if (!settings.MonthlyCodeCollectionEnabled)
+            return null;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        (bool codexAvailable, IReadOnlyCollection<long> codexIds) =
+            NetherMonthlyMissionBridge.TryReadPermanentCodexCodeIds();
+        return MonthlyCodeStore.BuildSnapshot(now, codexAvailable, codexIds);
+    }
+
+    private static void CapturePendingMonthlyBeforeOwned(NetherSnapshot snapshot, string sourceFlow)
+    {
+        if (!Config.NetherAutoClimbMonthlyCodeCollectionEnabled.Value)
+            return;
+        var ids = new HashSet<long>();
+        if (snapshot?.Codes != null)
+        {
+            foreach (NetherCodeState code in snapshot.Codes)
+            {
+                if (code != null && code.CodeId > 0 && code.PossessionAmount > 0)
+                    ids.Add(code.CodeId);
+            }
+        }
+        _pendingMonthlyBeforeOwnedIds = ids;
+        _pendingMonthlySourceFlow = sourceFlow;
+    }
+
+    private static void FlushPendingMonthlyDelta(DateTimeOffset now)
+    {
+        HashSet<long>? beforeOwned = _pendingMonthlyBeforeOwnedIds;
+        if (beforeOwned == null)
+            return;
+        NetherRuntimeSnapshotResult after = _bridge.TryCaptureSnapshot();
+        if (!after.IsSuccess || after.Snapshot?.Codes == null)
+            return;
+
+        var delta = new List<long>();
+        foreach (NetherCodeState code in after.Snapshot.Codes)
+        {
+            if (code != null
+                && code.CodeId > 0
+                && code.PossessionAmount > 0
+                && !beforeOwned.Contains(code.CodeId)
+                && !delta.Contains(code.CodeId))
+            {
+                delta.Add(code.CodeId);
+            }
+        }
+        if (delta.Count > 0)
+        {
+            string sourceFlow = _pendingMonthlySourceFlow;
+            ClearPendingMonthlyDelta();
+            RecordConfirmedMonthlyAcquisitionDelta(delta, sourceFlow);
+        }
+    }
+
+    private static void RecordConfirmedMonthlyAcquisitionDelta(
+        IReadOnlyCollection<long> codeIds,
+        string sourceFlow
+    )
+    {
+        if (!Config.NetherAutoClimbMonthlyCodeCollectionEnabled.Value || codeIds == null || codeIds.Count == 0)
+            return;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (MonthlyCodeStore.RecordAcquiredCodes(codeIds, now))
+        {
+            LogDiagnostic(
+                "monthly-code-recorded",
+                new("sourceFlow", sourceFlow),
+                new("codes", string.Join(",", codeIds)),
+                new("termId", MonthlyCodeStore.HasAuthoritativeTerm ? MonthlyCodeStore.TermId.ToString() : "provisional"),
+                new("acquiredCount", MonthlyCodeStore.AcquiredCodeIds.Count.ToString())
+            );
+        }
+    }
+
+    private static void ClearPendingMonthlyDelta()
+    {
+        _pendingMonthlyBeforeOwnedIds = null;
+        _pendingMonthlySourceFlow = string.Empty;
+    }
+
+    private static void AuditMonthlyCollectionDecision(
+        NetherCodeDecision decision,
+        NetherAutoClimbSettings settings,
+        NetherMonthlyCodeCollectionSnapshot? snapshot,
+        string sourceFlow
+    )
+    {
+        if (!settings.MonthlyCodeCollectionEnabled || decision.DecisionTier != NetherCodeDecisionTier.MonthlyCodeCollection)
+            return;
+        LogDiagnostic(
+            "monthly-collection-decision",
+            new("sourceFlow", sourceFlow),
+            new("kind", decision.Kind.ToString()),
+            new("selectedCodeId", decision.SelectedCodeId.ToString()),
+            new("removeCodeId", decision.RemoveCodeId.ToString()),
+            new("hasAuthoritativeTerm", (snapshot?.HasAuthoritativeTerm ?? false).ToString()),
+            new("detail", decision.Detail)
+        );
+    }
 
     private static NetherRuntimePopupContext ResolveCodeOverflowReplacePopup(
         NetherSnapshot snapshot,

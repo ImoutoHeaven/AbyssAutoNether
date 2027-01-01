@@ -108,3 +108,7 @@ Detailed logs identify mode/objective, snapshot and owner generation, candidate/
 Acceptance requires startup compatibility against current packaged assemblies, catalog coverage of patches and reflected mutations, policy and lifecycle regression tests, the full Docker test suite, a warning-free Release build, product-isolation and binary audits, and byte-identical deployment. See the architecture guide for verification commands.
 
 Automatic mode inference, guessed values, generic weighted DPS/EHP scores, additional controllers, mid-segment settlement without a native window, translation, F11 ownership, and a configuration UI are outside this contract.
+
+## Monthly Code Collection Overlay
+
+When `StrategyMode` is `Equipment` and `[AutoNether] MonthlyCodeCollectionEnabled` is `true` (default `false`), an opt-in overlay prioritizes uncollected Codes for incomplete monthly missions (`mission_type = 4`, `situation_type = 120001`) using hard-safety-only eligibility and a durable local ledger. See [monthly-code-collection.md](./monthly-code-collection.md) for the complete specification.

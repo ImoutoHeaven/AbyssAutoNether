@@ -19,7 +19,8 @@ internal static class NetherCodePolicyEvidenceAssembler
         IReadOnlyList<NetherCodeCandidate> candidates,
         IReadOnlyList<NetherStrategyNativeMechanic> candidateMechanics,
         NetherAutoClimbSettings settings,
-        NetherCodePolicyRouteEvidence? routeEvidence
+        NetherCodePolicyRouteEvidence? routeEvidence,
+        NetherMonthlyCodeCollectionSnapshot? monthlyCodeCollection = null
     )
     {
         if (package == null || snapshot == null || candidates == null
@@ -193,6 +194,7 @@ internal static class NetherCodePolicyEvidenceAssembler
             RecoverableToFiftySeventyBand =
                 routeEvidence?.RecoverableToFiftySeventyBand == true,
             RunKind = snapshot.RunKind,
+            MonthlyCodeCollection = monthlyCodeCollection,
         });
     }
 
