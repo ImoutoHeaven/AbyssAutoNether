@@ -184,7 +184,56 @@ public class NetherAutoClimbStateMachineTests
 
         Assert.Equal(NetherAutoClimbPhase.Paused, machine.Phase);
         Assert.Equal(NetherPauseReason.AmbiguousServerOutcome, machine.PauseReason);
+        Assert.Equal("ambiguous-server-outcome", machine.PauseDetail);
+        Assert.Null(machine.PendingAction);
         Assert.False(machine.TryBegin(new NetherPlannedAction(NetherActionKind.SelectFloor), after));
+    }
+
+    [Fact]
+    public void Applied_without_fingerprint_change_clears_pending_and_pauses_with_ambiguous_reason()
+    {
+        var machine = StableMachine();
+        NetherSnapshotFingerprint fingerprint = Fingerprint(NetherSessionStatus.Play, 10);
+
+        Assert.True(machine.TryBegin(new NetherPlannedAction(NetherActionKind.SelectFloor), fingerprint));
+
+        machine.ObserveActionResult(fingerprint, NetherActionOutcome.Applied);
+
+        Assert.Equal(NetherAutoClimbPhase.Paused, machine.Phase);
+        Assert.Equal(NetherPauseReason.AmbiguousServerOutcome, machine.PauseReason);
+        Assert.Equal("applied-without-fingerprint-change", machine.PauseDetail);
+        Assert.Null(machine.PendingAction);
+        Assert.False(machine.TryBegin(new NetherPlannedAction(NetherActionKind.SelectFloor), fingerprint));
+    }
+
+    [Fact]
+    public void Ambiguous_server_outcome_pause_recovers_cleanly_on_disable_then_reenable_at_wait_boundary()
+    {
+        var machine = StableMachine();
+        NetherSnapshotFingerprint before = Fingerprint(NetherSessionStatus.Play, 10);
+        NetherSnapshotFingerprint wait = Fingerprint(NetherSessionStatus.Wait, 10);
+
+        Assert.True(machine.TryBegin(new NetherPlannedAction(NetherActionKind.SelectFloor), before));
+        machine.ObserveActionResult(before, NetherActionOutcome.Ambiguous);
+
+        Assert.Equal(NetherAutoClimbPhase.Paused, machine.Phase);
+        Assert.Equal(NetherPauseReason.AmbiguousServerOutcome, machine.PauseReason);
+        Assert.Null(machine.PendingAction);
+
+        machine.Toggle(isInNether: true);
+
+        Assert.False(machine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Disabled, machine.Phase);
+        Assert.Equal(NetherPauseReason.UserDisabled, machine.PauseReason);
+        Assert.Null(machine.PendingAction);
+
+        machine.Toggle(isInNether: true);
+        machine.ObserveStable(wait);
+
+        Assert.True(machine.IsEnabled);
+        Assert.Equal(NetherAutoClimbPhase.Stable, machine.Phase);
+        Assert.Equal(NetherPauseReason.None, machine.PauseReason);
+        Assert.Null(machine.PendingAction);
     }
 
     [Fact]

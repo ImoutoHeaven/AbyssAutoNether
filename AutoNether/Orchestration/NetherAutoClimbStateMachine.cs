@@ -405,12 +405,12 @@ internal sealed class NetherAutoClimbStateMachine
         NetherSnapshotFingerprint before = _preActionFingerprint.Value;
         if (outcome == NetherActionOutcome.Ambiguous)
         {
-            Pause(NetherPauseReason.AmbiguousServerOutcome, "ambiguous-server-outcome");
+            TerminatePendingAndPause(NetherPauseReason.AmbiguousServerOutcome, "ambiguous-server-outcome");
             return;
         }
         if (outcome == NetherActionOutcome.Applied && fingerprint == before)
         {
-            Pause(NetherPauseReason.AmbiguousServerOutcome, "applied-without-fingerprint-change");
+            TerminatePendingAndPause(NetherPauseReason.AmbiguousServerOutcome, "applied-without-fingerprint-change");
             return;
         }
 

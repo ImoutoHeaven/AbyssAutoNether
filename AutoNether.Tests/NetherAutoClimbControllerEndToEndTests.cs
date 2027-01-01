@@ -1702,6 +1702,60 @@ public class NetherAutoClimbControllerEndToEndTests
     }
 
     [Fact]
+    public void Production_controller_toggle_recovers_cleanly_after_ambiguous_server_outcome_pause()
+    {
+        var bridge = new ScriptedRuntimeBridge();
+        bridge.CurrentSnapshot = bridge.PlayBeforeInteractive;
+        var lifecycle = new NetherBattleSettingsLeaseControllerLifecycle(
+            new RecordingLeaseDriver(),
+            retryIntervalUpdates: 1
+        );
+        using IDisposable scope = NetherAutoClimbController.PushRuntimeBridgeForTests(
+            bridge,
+            lifecycle
+        );
+
+        try
+        {
+            NetherAutoClimbController.Initialize();
+            NetherAutoClimbController.Toggle();
+            Assert.True(NetherAutoClimbController.IsEnabled);
+            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+
+            var state = (NetherAutoClimbStateMachine)typeof(NetherAutoClimbController)
+                .GetField("State", BindingFlags.Static | BindingFlags.NonPublic)!
+                .GetValue(null)!;
+            NetherSnapshotFingerprint fingerprint = bridge.CurrentSnapshot.Fingerprint;
+            Assert.True(state.TryBegin(new NetherPlannedAction(NetherActionKind.SelectFloor), fingerprint));
+
+            state.ObserveActionResult(fingerprint, NetherActionOutcome.Ambiguous);
+
+            Assert.Equal(NetherAutoClimbPhase.Paused, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherPauseReason.AmbiguousServerOutcome, NetherAutoClimbController.PauseReason);
+            Assert.Null(state.PendingAction);
+
+            NetherAutoClimbController.Toggle(); // F12 disable
+
+            Assert.False(NetherAutoClimbController.IsEnabled);
+            Assert.Equal(NetherAutoClimbPhase.Disabled, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherPauseReason.UserDisabled, NetherAutoClimbController.PauseReason);
+            Assert.Null(state.PendingAction);
+
+            bridge.CurrentSnapshot = bridge.WaitForInteractivePopup;
+            NetherAutoClimbController.Toggle(); // F12 re-enable
+
+            Assert.True(NetherAutoClimbController.IsEnabled);
+            Assert.Equal(NetherAutoClimbPhase.Stable, NetherAutoClimbController.Phase);
+            Assert.Equal(NetherPauseReason.None, NetherAutoClimbController.PauseReason);
+            Assert.Null(state.PendingAction);
+        }
+        finally
+        {
+            NetherAutoClimbController.OnPluginUnload();
+        }
+    }
+
+    [Fact]
     public void Production_controller_selects_raw_ordinary_code_offer_without_fake_lane_metadata()
     {
         bool previousDetailedLogging = Config.NetherAutoClimbDetailedLogging.Value;
