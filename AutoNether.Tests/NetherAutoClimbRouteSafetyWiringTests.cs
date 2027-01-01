@@ -53,7 +53,9 @@ public class NetherAutoClimbRouteSafetyWiringTests
         );
 
         Assert.False(soft90.Route.HasSelection);
-        Assert.False(hp299.Route.HasSelection);
+        Assert.True(hp299.Route.HasSelection);
+        Assert.True(hp299.Route.UsedHpFallback);
+        Assert.Equal("hp-soft-fallback", hp299.Route.SafetyFallbackDetail);
         Assert.False(unknownMaster.Route.HasSelection);
         Assert.False(unknownCode.Route.HasSelection);
         Assert.Null(soft90.SelectedBattleProjection);

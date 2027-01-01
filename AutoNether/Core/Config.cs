@@ -46,7 +46,7 @@ public static class Config
     internal static IConfigValue<string> CheckpointPreserveItemIds { get; private set; } = new DefaultConfigValue<string>(string.Empty);
     internal static IConfigValue<int> Nether2MaximumDepth { get; private set; } = new DefaultConfigValue<int>(30);
     internal static IConfigValue<int> Nether2DifficultyLevel { get; private set; } = new DefaultConfigValue<int>(0);
-    internal static IConfigValue<int> Nether2MaxErosionLimit { get; private set; } = new DefaultConfigValue<int>(99);
+    internal static IConfigValue<int> Nether2MaxErosionLimit { get; private set; } = new DefaultConfigValue<int>(999);
     internal static IConfigValue<NetherTreasureMode> Nether2TreasureMode { get; private set; } = new DefaultConfigValue<NetherTreasureMode>(NetherTreasureMode.Avoid);
 
     public static void Initialize()
@@ -91,7 +91,7 @@ public static class Config
             "AutoNether",
             "MinimumCharacterHpPermille",
             300,
-            "Minimum active-character HP in permille (1-1000) accepted by route safety checks."
+            "Minimum active-character HP in permille (0-1000) preferred by route safety checks. 0 disables HP threshold preference; 1-1000 prefers safe routes and falls back gracefully instead of hard-pausing."
         );
         NetherAutoClimbCombatLane = Bound(
             "AutoNether",
@@ -150,8 +150,8 @@ public static class Config
         Nether2MaxErosionLimit = Bound(
             "AutoNether",
             "Nether2MaxErosionLimit",
-            99,
-            "Maximum projected erosion percentage allowed in Nether2 (1-999)."
+            999,
+            "Preferred maximum projected erosion percentage in Nether2 (1-999). Treated as a soft ceiling that falls back gracefully to fewest Happening crossings when no route stays within the limit."
         );
         Nether2TreasureMode = Bound(
             "AutoNether",

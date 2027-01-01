@@ -606,7 +606,7 @@ internal sealed record NetherAutoClimbSettings
     public bool DetailedLogging { get; init; } = true;
     public int Nether2MaxDepth { get; init; } = 30;
     public int Nether2DifficultyLevel { get; init; } = 0;
-    public int Nether2MaxErosionLimit { get; init; } = 99;
+    public int Nether2MaxErosionLimit { get; init; } = 999;
     public NetherTreasureMode Nether2TreasureMode { get; init; } = NetherTreasureMode.Avoid;
 
     public int EffectiveMaxDepth(NetherRunKind runKind) =>

@@ -4333,6 +4333,7 @@ internal static class NetherAutoClimbController
                     new NetherDetailedAuditField("selectedNodeId", selectedNodeId.ToString()),
                     new NetherDetailedAuditField("pauseReason", route.PauseReason.ToString()),
                     new NetherDetailedAuditField("pauseDetail", route.PauseDetail),
+                    new NetherDetailedAuditField("safetyFallback", route.SafetyFallbackDetail),
                     new NetherDetailedAuditField("candidateAuditCount", candidateAudits.Length.ToString()),
                     new NetherDetailedAuditField("candidateAuditComplete", "true"),
                     new NetherDetailedAuditField("candidates", candidates),

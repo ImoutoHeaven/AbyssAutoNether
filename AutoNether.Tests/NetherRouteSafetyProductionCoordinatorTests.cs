@@ -387,7 +387,7 @@ public class NetherRouteSafetyProductionCoordinatorTests
     }
 
     [Fact]
-    public void ActivePartyMinimumOfTwoHundredNinetyNine_RejectsOptionalBattle()
+    public void ActivePartyMinimumOfTwoHundredNinetyNine_FallsBackGracefullyInsteadOfHardPausing()
     {
         NetherProductionRouteSafetyPlan plan = Plan(
             hpPermille: 299,
@@ -398,13 +398,15 @@ public class NetherRouteSafetyProductionCoordinatorTests
             }
         );
 
-        Assert.False(plan.Route.HasSelection);
+        Assert.True(plan.Route.HasSelection);
+        Assert.True(plan.Route.UsedHpFallback);
+        Assert.Equal("hp-soft-fallback", plan.Route.SafetyFallbackDetail);
     }
 
     [Theory]
-    [InlineData(299, false)]
-    [InlineData(300, true)]
-    public void NecessaryBoss_UsesHpBoundaryThroughTheProductionCoordinator(int hpPermille, bool expectedSelection)
+    [InlineData(299, true)]
+    [InlineData(300, false)]
+    public void NecessaryBoss_UsesHpSoftFallbackOnlyBelowBoundary(int hpPermille, bool expectHpFallback)
     {
         NetherSnapshot snapshot = SnapshotWithHp(
             erosion: 20,
@@ -423,9 +425,9 @@ public class NetherRouteSafetyProductionCoordinatorTests
             )
         );
 
-        Assert.Equal(expectedSelection, plan.Route.HasSelection);
-        if (expectedSelection)
-            Assert.Equal(2, Assert.IsType<NetherFloorNode>(plan.Route.SelectedNode).FloorId);
+        Assert.True(plan.Route.HasSelection);
+        Assert.Equal(expectHpFallback, plan.Route.UsedHpFallback);
+        Assert.Equal(2, Assert.IsType<NetherFloorNode>(plan.Route.SelectedNode).FloorId);
     }
 
     [Fact]

@@ -30,7 +30,7 @@ All keys are in `[AutoNether]`.
 | `ResearchPrimaryFamily` | `Unknown` | Required for Research: `Rush`, `Impact`, `Safe`, or `Risk`. |
 | `ResearchSecondaryFamily` | `Unknown` | Optional second family; `Unknown` disables it. Opposing pairs are invalid. |
 | `SoftErosionLimit` | `90` | `Nether1`-only projected erosion threshold, from 1 to 99. Mandatory Bosses may exceed the soft limit; `100` is always forbidden in `Nether1`. `Nether2` uses `Nether2MaxErosionLimit`. |
-| `MinimumCharacterHpPermille` | `300` | Route HP threshold, from 1 to 1000; 300 means 30%. |
+| `MinimumCharacterHpPermille` | `300` | Route HP preference, from 0 to 1000; 300 means 30%. `0` disables the threshold; `1–1000` prefers safe routes and falls back gracefully instead of pausing. |
 | `CombatLane` | `Auto` | Equipment preference: `Auto`, `Rush`, or `Impact`. |
 | `CodeReloadReserve` | `1` | Native rerolls to retain in Equipment mode. Research uses at most one fallback reroll per offer. |
 | `EquipmentRecoveryCodeTransformEnabled` | `false` | Opt into Equipment's tightly gated random Recovery transform. |
@@ -40,7 +40,7 @@ All keys are in `[AutoNether]`.
 | `CheckpointPreserveItemIds` | empty | Decimal item IDs to prioritize for return, separated by commas, semicolons, or spaces. Empty uses the native safe default. |
 | `Nether2MaximumDepth` | `30` | Maximum floor to climb in Nether2, bounded by master data. |
 | `Nether2DifficultyLevel` | `0` | Nether2 difficulty level; `0` selects the highest unlocked difficulty. |
-| `Nether2MaxErosionLimit` | `99` | Maximum projected erosion percentage allowed in Nether2 (1–999). |
+| `Nether2MaxErosionLimit` | `999` | Preferred maximum projected erosion percentage in Nether2 (1–999). Soft ceiling that falls back gracefully to fewest Happening crossings when no route stays within the limit. |
 | `Nether2TreasureMode` | `Avoid` | Nether2 Treasure policy: `Avoid` skips Treasure routes when possible; `KeyOnly` and `Off` match Nether1. |
 
 Research cannot pair `Rush` with `Impact`, or `Safe` with `Risk`. Invalid settings, ambiguous ownership, and insufficient safety evidence stop automation before the affected action.

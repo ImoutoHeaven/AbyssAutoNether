@@ -71,7 +71,7 @@ internal sealed class NetherAutoClimbSettingsSnapshotGate
             detail = "invalid-soft-erosion-limit";
             return false;
         }
-        if (candidate.MinimumCharacterHpPermille is < 1 or > 1000)
+        if (candidate.MinimumCharacterHpPermille is < 0 or > 1000)
         {
             detail = "invalid-minimum-character-hp-permille";
             return false;

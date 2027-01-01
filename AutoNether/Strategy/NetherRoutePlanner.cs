@@ -209,6 +209,9 @@ internal sealed record NetherRoutePlan
     public NetherRouteSelectionEvidence? SelectionEvidence { get; init; }
     public IReadOnlyDictionary<long, NetherRouteHorizonSafetyEvaluation> OptimalHorizonByFloorId { get; init; } =
         new Dictionary<long, NetherRouteHorizonSafetyEvaluation>();
+    public bool UsedHpFallback { get; init; }
+    public bool UsedNether2ErosionFallback { get; init; }
+    public string SafetyFallbackDetail { get; init; } = string.Empty;
     public bool HasSelection => SelectedNode != null;
 }
 
@@ -360,7 +363,7 @@ internal sealed class NetherRoutePlanner
                 continue;
             }
             int hardErosionLimit = context.RunKind == NetherRunKind.Nether2
-                ? (context.StrategySettings?.Nether2MaxErosionLimit ?? 99) + 1
+                ? (context.StrategySettings?.Nether2MaxErosionLimit ?? 999) + 1
                 : 100;
             if (!IsBelowHardErosionLimit(
                     snapshot.ErosionPoint,
